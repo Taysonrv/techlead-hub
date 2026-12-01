@@ -24,7 +24,7 @@ export function resolveCoordinationSlaHealth(
   const factoryScore = slaComplianceRate(factoryWithinOla, bugsWithTask) ?? 0;
   const components = health.components.map(component => component.key === "factory"
     ? {
-      ...component, label: "OLA Desenvolvimento", score: factoryScore,
+      ...component, score: factoryScore,
       detail: `${factoryWithinOla} de ${bugsWithTask} dentro do limite`,
     }
     : component);
@@ -34,6 +34,5 @@ export function resolveCoordinationSlaHealth(
     components,
     score,
     status: score >= 85 ? "stable" : score >= 70 ? "attention" : "critical",
-    formula: health.formula.replace("OLA Fábrica", "OLA Desenvolvimento"),
   };
 }

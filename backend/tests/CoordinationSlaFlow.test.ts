@@ -60,7 +60,7 @@ test("OLA Desenvolvimento usa todas as Tasks medidas e a cobertura explica cada 
   assert.equal(result.byPriority[0]?.factoryWithinOla, 13);
   assert.equal(result.rows.find(row => row.movideskId === 14)?.taskNumber, 114);
   assert.deepEqual(result.health.components.find(component => component.key === "factory"), {
-    key: "factory", label: "OLA Desenvolvimento", score: 92.9, weight: 30, detail: "13 de 14 dentro do limite",
+    key: "factory", label: "OLA Fábrica", score: 92.9, weight: 30, detail: "13 de 14 dentro do limite",
   });
   assert.equal(result.health.score, 75.3);
   assert.equal(result.health.status, "attention");

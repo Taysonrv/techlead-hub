@@ -30,7 +30,7 @@ test("Saúde SLA × OLA corrige a composição recebida de um backend antigo", (
   assert.equal(fixed.score, 75.3);
   assert.equal(fixed.status, "attention");
   assert.deepEqual(fixed.components[1], {
-    key: "factory", label: "OLA Desenvolvimento", score: 92.9, weight: 30, detail: "13 de 14 dentro do limite",
+    key: "factory", label: "OLA Fábrica", score: 92.9, weight: 30, detail: "13 de 14 dentro do limite",
   });
   assert.equal(formatSlaCompliance(13, 14), "92,9%");
   assert.equal(formatSlaCompliance(0, 14), "0%");

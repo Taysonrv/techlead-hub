@@ -466,7 +466,7 @@ export class CoordinationService {
     const missingAzure = coverageCases.length - missingTaskCreatedAt - missingPriority - invalidTimeline;
     const components = [
       { key: "support", label: "OLA Suporte", score: pct(summary.supportWithinOla, summary.bugsWithTask), weight: 25, detail: `${summary.supportWithinOla} de ${summary.bugsWithTask} dentro do limite` },
-      { key: "factory", label: "OLA Desenvolvimento", score: pct(summary.factoryWithinOla, summary.bugsWithTask), weight: 30, detail: `${summary.factoryWithinOla} de ${summary.bugsWithTask} dentro do limite` },
+      { key: "factory", label: "OLA Fábrica", score: pct(summary.factoryWithinOla, summary.bugsWithTask), weight: 30, detail: `${summary.factoryWithinOla} de ${summary.bugsWithTask} dentro do limite` },
       { key: "total", label: "SLA Total", score: pct(summary.totalWithinSla, summary.concluded), weight: 30, detail: `${summary.totalWithinSla} de ${summary.concluded} concluídas dentro do limite` },
       { key: "data", label: "Qualidade dos vínculos", score: bugTickets.length ? linkageRate : 100, weight: 15, detail: `${rows.length} de ${bugTickets.length} Bugs com dados suficientes para cálculo` },
     ];
@@ -474,7 +474,7 @@ export class CoordinationService {
     const health = {
       score:healthScore,
       status:healthScore>=85?"stable":healthScore>=70?"attention":"critical",
-      formula:"25% OLA Suporte + 30% OLA Desenvolvimento + 30% SLA Total + 15% Qualidade dos vínculos",
+      formula:"25% OLA Suporte + 30% OLA Fábrica + 30% SLA Total + 15% Qualidade dos vínculos",
       components,
       alerts:[
         ...(summary.openFactoryOverOla?[{severity:"warning",title:"Desenvolvimento acima do OLA",detail:`${summary.openFactoryOverOla} Task(s) aberta(s) acima do limite de desenvolvimento.`}]:[]),
