@@ -1,6 +1,8 @@
 import type { Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { WorkspaceService } from "../services/WorkspaceService";
+import { isWeeklyQualityTime, weeklyQualityIssues } from "../domain/WeeklyQualityRules";
+import { weeklyQualityReviewService } from "../services/WeeklyQualityReviewService";
 
 export class WorkspaceController {
   private readonly service = new WorkspaceService();
@@ -54,6 +56,26 @@ export class WorkspaceController {
       search: typeof request.query.search === "string" ? request.query.search.trim() : null,
       exportAll: request.query.exportAll === "true",
     }));
+
+  public weeklyQualityReview = async (request: AuthenticatedRequest, response: Response) => {
+    const requestedPage = Number(request.query.page);
+    const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+    const issue = weeklyQualityIssues.find(key => key === request.query.issue);
+    return response.json(await weeklyQualityReviewService.forUser(request.auth!.userId, page, issue));
+  };
+
+  public weeklyQualitySchedule = async (request: AuthenticatedRequest, response: Response) => {
+    const role = request.auth!.role;
+    return response.json(await weeklyQualityReviewService.scheduleStatus(role === "ADMIN" || role === "COORDENADOR"));
+  };
+
+  public updateWeeklyQualitySchedule = async (request: AuthenticatedRequest, response: Response) => {
+    const { enabled, time } = request.body ?? {};
+    if (typeof enabled !== "boolean" || !isWeeklyQualityTime(time)) {
+      return response.status(400).json({ message: "Informe um horário válido no formato HH:mm." });
+    }
+    return response.json(await weeklyQualityReviewService.updateSchedule({ enabled, time }, request.auth!.userId));
+  };
 
   public ticketDetail = async (request: AuthenticatedRequest, response: Response) => {
     const userId = request.auth?.userId;

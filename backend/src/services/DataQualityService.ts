@@ -7,6 +7,7 @@ import { analyzeMovideskIndicators } from "./MovideskPayloadAnalytics";
 import { reviewTicketClassification } from "./TicketClassificationReview";
 import { SIMER_SERVICE_CATALOG, suggestSimerService, type SimerServiceCatalogItem } from "../domain/SimerServiceCatalog";
 import { OPEN_TICKET_BASE_STATES, OPERATIONAL_AGING, hoursBefore, isOperationalTicketOpen, isTerminalWorkItemState, normalizeOperationalText, ticketLastRecordedMovement } from "../domain/OperationalLifecycleRules";
+import { groupWeeklyQualityItems, weeklyQualityIssues } from "../domain/WeeklyQualityRules";
 
 const dataQualityCache = new Map<string, { expiresAt: number; value: unknown }>();
 
@@ -20,23 +21,66 @@ export type DataQualityParams = {
 };
 
 export class DataQualityService {
-  public async analyze(params: {
-    type?: string | null;
-    client?: string | null;
-    user?: string | null;
-    issue?: string | null;
-    search?: string | null;
-    exportAll?: boolean;
-  } = {}) {
-    const multi = (value?: string | null) => (value ?? "").split("|||").map((item) => item.trim()).filter(Boolean);
-    const types = multi(params.type);
-    const clients = multi(params.client);
-    const users = multi(params.user);
-    const sampleLimit = <T,>(items: T[], limit: number) => params.exportAll ? items : items.slice(0, limit);
+  public async analyze(params: DataQualityParams = {}) {
     const cacheKey = JSON.stringify(params);
     const cached = dataQualityCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
     if (dataQualityCache.size > 40) dataQualityCache.clear();
+    const assessed = await this.evaluate(params);
+    if (assessed.kind === "overview") {
+      dataQualityCache.set(cacheKey, { expiresAt: Date.now() + 120_000, value: assessed.result });
+      return assessed.result;
+    }
+
+    const { result, occurrences, types, clients, users } = assessed;
+    const issue = params.issue;
+    type Sample = (typeof occurrences)[keyof typeof occurrences][number];
+    const rows = issue
+      ? (Object.hasOwn(occurrences, issue) ? occurrences[issue as keyof typeof occurrences] : [])
+      : [...new Map(
+        weeklyQualityIssues.flatMap<Sample>(key => occurrences[key]).map(row => [`${row.source}:${row.id}`, row] as const),
+      ).values()];
+    const trendFilterKey = JSON.stringify({ types: [...types].sort(), clients: [...clients].sort(), users: [...users].sort() });
+    const trendScopeKey = trendFilterKey === JSON.stringify({ types: [], clients: [], users: [] })
+      ? "SIMER_SUPPORT"
+      : `SIMER_${createHash("sha256").update(trendFilterKey).digest("hex").slice(0, 64)}`;
+    if (!params.search && !params.exportAll) {
+      const snapshotDate = new Date();
+      snapshotDate.setUTCHours(0, 0, 0, 0);
+      await prisma.dataQualitySnapshot.upsert({
+        where: { scopeKey_snapshotDate: { scopeKey: trendScopeKey, snapshotDate } },
+        create: { scopeKey: trendScopeKey, snapshotDate, metrics: result.summary },
+        update: { metrics: result.summary },
+      });
+    }
+    const snapshots = await prisma.dataQualitySnapshot.findMany({
+      where: { scopeKey: trendScopeKey },
+      orderBy: { snapshotDate: "desc" },
+      take: 30,
+      select: { snapshotDate: true, metrics: true },
+    });
+    const criticalKeys = ["ticketClosedTaskOpen", "ticketOpenTaskFinished", "ticketOpenTaskWithoutDelivery", "danglingTaskTickets"];
+    const trend = snapshots.reverse().map(snapshot => {
+      const metrics = (snapshot.metrics ?? {}) as Record<string, unknown>;
+      const total = coordinationMetricKeysForTrend.reduce((sum, key) => sum + Number(metrics[key] ?? 0), 0);
+      const critical = criticalKeys.reduce((sum, key) => sum + Number(metrics[key] ?? 0), 0);
+      return { date: snapshot.snapshotDate.toISOString(), total, critical };
+    });
+    const response = { ...result, samples: params.exportAll ? rows : rows.slice(0, 100), samplesTotal: rows.length, trend };
+    dataQualityCache.set(cacheKey, { expiresAt: Date.now() + 120_000, value: response });
+    return response;
+  }
+
+  public async weeklyReviewItems(now = new Date()) {
+    const assessed = await this.evaluate({}, now);
+    return assessed.kind === "quality" ? groupWeeklyQualityItems(assessed.occurrences) : [];
+  }
+
+  private async evaluate(params: DataQualityParams, now = new Date()) {
+    const multi = (value?: string | null) => (value ?? "").split("|||").map((item) => item.trim()).filter(Boolean);
+    const types = multi(params.type);
+    const clients = multi(params.client);
+    const users = multi(params.user);
 
     const [baseTickets, allTicketLinks] = await Promise.all([
       prisma.ticket.findMany({
@@ -62,9 +106,10 @@ export class DataQualityService {
         deliveredVersion: true, lastActionDate: true, lastUpdate: true,
         reopenedDate: true, resolvedInFirstCall: true, rawData: true,
       },
+      orderBy: { updatedAt: "desc" },
     }),
       prisma.ticket.findMany({
-        where: scopedTicketWhere({ AND: [ticketOperationalScope(), { taskNumber: { not: null } }] }),
+        where: scopedTicketWhere(),
         select: { taskNumber: true, movideskId: true },
       }),
     ]);
@@ -97,7 +142,7 @@ export class DataQualityService {
         || /conclu|fechad|encerrad|resolvid|cancelad/.test(normalize(ticket.status));
       const terminal = isTerminalWorkItemState;
       const support = (type: string) => normalize(type).includes("apoio");
-      const staleThreshold = hoursBefore(new Date(), OPERATIONAL_AGING.ticketStaleHours);
+      const staleThreshold = hoursBefore(now, OPERATIONAL_AGING.ticketStaleHours);
       const analytics = new Map(baseTickets.map((ticket) => [ticket.id, analyzeMovideskIndicators(ticket.rawData)]));
       const awaitingReturnOverdue = baseTickets.filter((ticket) => {
         const movement = ticket.lastActionDate ?? ticket.lastUpdate;
@@ -121,8 +166,7 @@ export class DataQualityService {
         samples: [],
         filters: { clients: [...SIMER_CLIENTS], users: [...SUPPORT_ANALYSTS], types: ["Correção Clientes", "Evolução", "APOIO"] },
       };
-      dataQualityCache.set(cacheKey, { expiresAt: Date.now() + 120_000, value: result });
-      return result;
+      return { kind: "overview" as const, result };
     }
 
     const scope: Prisma.AzureWorkItemWhereInput = {
@@ -215,7 +259,7 @@ export class DataQualityService {
     };
     const isMissingClassification = (value: string | null) => {
       const normalized = normalizeStatus(value ?? "");
-      return !normalized || ["nao informado", "sem causa", "sem categoria", "outros", "outro", "-"].includes(normalized);
+      return !normalized || ["nao informado", "sem causa", "sem categoria", "sem motivo", "outros", "outro", "-"].includes(normalized);
     };
     const isTicketFinalized = (ticket: { baseStatus: string | null; status: string }) => {
       const status = normalizeStatus(ticket.status);
@@ -238,16 +282,18 @@ export class DataQualityService {
         movideskLinkCounts.set(item.movideskTicket, (movideskLinkCounts.get(item.movideskTicket) ?? 0) + 1);
       }
     });
-    const duplicatedIds = [...movideskLinkCounts.entries()]
-      .filter(([, count]) => count > 1).map(([id]) => id);
+    const duplicatedTickets = scopedTickets.filter(ticket => (movideskLinkCounts.get(ticket.movideskId) ?? 0) > 1);
     const withoutTicket = activeLinkedTasks.filter((item) =>
       !item.movideskTicket && !item.participantMovideskTickets && !linkedTaskIdSet.has(item.id),
-    ).length;
+    );
     const withoutClient = activeLinkedTasks.filter((item) =>
-      !/apoio/i.test(item.workItemType) && !item.client && !item.participantClients,
-    ).length;
-    const withoutModule = activeLinkedTasks.filter((item) => !item.module).length;
-    const withoutOwner = activeLinkedTasks.filter((item) => !item.assignedToName).length;
+      !isSupportTask(item) && !item.client && !item.participantClients,
+    );
+    const withoutModule = activeLinkedTasks.filter((item) => !item.module);
+    const withoutOwner = activeLinkedTasks.filter((item) => !item.assignedToName);
+    const activeTaskWithVersion = activeLinkedTasks.filter((item) =>
+      !isSupportTask(item) && Boolean(item.deliveredVersion?.trim()),
+    );
     const sameClient = (left: string, right: string) => {
       const normalizedLeft = normalizeStatus(left).replace(/[^a-z0-9]+/g, " ").trim();
       const normalizedRight = normalizeStatus(right).replace(/[^a-z0-9]+/g, " ").trim();
@@ -330,7 +376,7 @@ export class DataQualityService {
       ticket.id,
       analyzeMovideskIndicators(ticket.rawData),
     ]));
-    const staleThreshold = hoursBefore(new Date(), OPERATIONAL_AGING.ticketStaleHours);
+    const staleThreshold = hoursBefore(now, OPERATIONAL_AGING.ticketStaleHours);
     const lastMovement = (ticket: (typeof scopedTickets)[number]) => ticketLastRecordedMovement(ticket);
     const awaitingReturnWithoutCause = scopedTickets.filter((ticket) =>
       isTicketOpen(ticket) && isAwaitingReturn(ticket) && isMissingClassification(ticket.cause),
@@ -348,7 +394,7 @@ export class DataQualityService {
     );
     const lowSatisfaction = scopedTickets.filter((ticket) => {
       const score = csatByTicket.get(ticket.movideskId)?.value;
-      return score !== null && score !== undefined && score <= 2;
+      return isTicketOpen(ticket) && score !== null && score !== undefined && score >= 1 && score <= 2;
     });
     const problemWithoutCause = scopedTickets.filter((ticket) =>
       isTicketOpen(ticket)
@@ -454,26 +500,6 @@ export class DataQualityService {
           return Boolean(current && current !== suggested && !suggested.includes(current));
         });
 
-    const derivedTicketIssues = ["danglingTaskTickets", "ticketOpenTaskFinished", "ticketOpenTaskWithoutDelivery", "ticketClosedTaskOpen", "clientMismatch", "supportLinkDivergence", "awaitingReturnWithoutCause", "awaitingReturnOverdue", "reopenedTickets", "excessiveOwnerHandoffs", "lowSatisfaction", "problemWithoutCause", "doubtWithoutReason", "withoutCategory", "suspectedClassification", "withoutService", "genericSimerService", "suspectedServiceMismatch"];
-    const matchesAzureIssue = (item: (typeof linkedTasks)[number]) => {
-      // A conclusão encerra a pendência operacional. O indicador de versão ausente
-      // fica disponível à parte como revisão de histórico, não como tarefa em aberto.
-      if (isTerminalTask(item.state) && params.issue !== "completedWithoutVersion") return false;
-      if (params.issue === "duplicatedMovideskLinks") return Boolean(item.movideskTicket && duplicatedIds.includes(item.movideskTicket));
-      if (params.issue === "withoutTicket") return !item.movideskTicket && !item.participantMovideskTickets && !linkedTaskIdSet.has(item.id);
-      if (params.issue === "withoutClient") return !isSupportTask(item) && !item.client && !item.participantClients;
-      if (params.issue === "completedWithoutVersion") return completedWithoutVersionTasks.some((task) => task.id === item.id);
-      if (params.issue === "activeTaskWithVersion") return !isSupportTask(item) && !isTerminalTask(item.state) && Boolean(item.deliveredVersion);
-      if (!params.issue) return (!item.movideskTicket && !item.participantMovideskTickets && !linkedTaskIdSet.has(item.id))
-        || (!isSupportTask(item) && !item.client && !item.participantClients) || !item.module || !item.assignedToName;
-      return true;
-    };
-    const azureSamples = params.issue === "supportLinkDivergence"
-      ? sampleLimit(supportDivergences, 100)
-      : params.issue && derivedTicketIssues.includes(params.issue)
-      ? []
-      : sampleLimit(linkedTasks.filter(matchesAzureIssue), 50);
-
     const toTicketSample = ({ ticket, task }: { ticket: (typeof scopedTickets)[number]; task: (typeof linkedTasks)[number] }) => ({
           id: ticket.id,
           workItemType: task.workItemType,
@@ -522,127 +548,49 @@ export class DataQualityService {
       satisfactionComment: csatByTicket.get(ticket.movideskId)?.commentary ?? null,
       source: "MOVIDESK" as const,
     });
-    const samples = params.issue === "problemWithoutCause"
-      ? sampleLimit(problemWithoutCause, 100).map(toClassificationSample)
-      : params.issue === "doubtWithoutReason"
-      ? sampleLimit(doubtWithoutReason, 100).map(toClassificationSample)
-      : params.issue === "withoutCategory"
-      ? sampleLimit(withoutCategory, 100).map(toClassificationSample)
-      : params.issue === "awaitingReturnWithoutCause"
-      ? sampleLimit(awaitingReturnWithoutCause, 100).map(toClassificationSample)
-      : params.issue === "awaitingReturnOverdue"
-      ? sampleLimit(awaitingReturnOverdue, 100).map(toClassificationSample)
-      : params.issue === "reopenedTickets"
-      ? sampleLimit(reopenedTickets, 100).map(toClassificationSample)
-      : params.issue === "excessiveOwnerHandoffs"
-      ? sampleLimit(excessiveOwnerHandoffs, 100).map(toClassificationSample)
-      : params.issue === "lowSatisfaction"
-      ? sampleLimit(lowSatisfaction, 100).map(toClassificationSample)
-      : params.issue === "suspectedClassification"
-      ? sampleLimit(suspectedClassification, 100).map(toClassificationSample)
-      : params.issue === "withoutService"
-      ? sampleLimit(withoutService, 100).map(toClassificationSample)
-      : params.issue === "genericSimerService"
-      ? sampleLimit(genericSimerService, 100).map(toClassificationSample)
-      : params.issue === "suspectedServiceMismatch"
-      ? sampleLimit(suspectedServiceMismatch, 100).map(toClassificationSample)
-      : params.issue === "ticketOpenTaskFinished"
-      ? sampleLimit(ticketsAwaitingClosure, 100).map(toTicketSample)
-      : params.issue === "ticketOpenTaskWithoutDelivery"
-      ? sampleLimit(ticketsFinishedWithoutDelivery, 100).map(toTicketSample)
-      : params.issue === "ticketClosedTaskOpen"
-      ? sampleLimit(closedTicketsWithActiveTask, 100).map(toTicketSample)
-      : params.issue === "clientMismatch"
-      ? sampleLimit(clientMismatches, 100).map(toTicketSample)
-      : params.issue === "danglingTaskTickets"
-      ? sampleLimit(danglingTickets, 50).map((ticket) => ({
-          id: ticket.id,
-          workItemType: "Ticket Movidesk",
-          title: ticket.subject,
-          state: ticket.status,
-          client: ticket.client,
-          module: null,
-          assignedToName: ticket.owner,
-          movideskTicket: ticket.movideskId,
-          registeredVersion: null,
-          deliveredVersion: null,
-          taskNumber: ticket.taskNumber,
-          source: "MOVIDESK" as const,
-        }))
-      : azureSamples.map((item) => ({ ...item, taskNumber: item.id, source: "AZURE" as const }));
+    const toAzureSample = (task: (typeof linkedTasks)[number]) => ({ ...task, taskNumber: task.id, source: "AZURE" as const });
+    const occurrences = {
+      problemWithoutCause: problemWithoutCause.map(toClassificationSample),
+      doubtWithoutReason: doubtWithoutReason.map(toClassificationSample),
+      withoutCategory: withoutCategory.map(toClassificationSample),
+      awaitingReturnWithoutCause: awaitingReturnWithoutCause.map(toClassificationSample),
+      awaitingReturnOverdue: awaitingReturnOverdue.map(toClassificationSample),
+      reopenedTickets: reopenedTickets.map(toClassificationSample),
+      excessiveOwnerHandoffs: excessiveOwnerHandoffs.map(toClassificationSample),
+      lowSatisfaction: lowSatisfaction.map(toClassificationSample),
+      suspectedClassification: suspectedClassification.map(toClassificationSample),
+      withoutService: withoutService.map(toClassificationSample),
+      genericSimerService: genericSimerService.map(toClassificationSample),
+      suspectedServiceMismatch: suspectedServiceMismatch.map(toClassificationSample),
+      danglingTaskTickets: danglingTickets.map(toClassificationSample),
+      duplicatedMovideskLinks: duplicatedTickets.map(toClassificationSample),
+      ticketOpenTaskFinished: ticketsAwaitingClosure.map(toTicketSample),
+      ticketOpenTaskWithoutDelivery: ticketsFinishedWithoutDelivery.map(toTicketSample),
+      ticketClosedTaskOpen: closedTicketsWithActiveTask.map(toTicketSample),
+      clientMismatch: clientMismatches.map(toTicketSample),
+      supportLinkDivergence: supportDivergences.map(toAzureSample),
+      withoutTicket: withoutTicket.map(toAzureSample),
+      withoutClient: withoutClient.map(toAzureSample),
+      withoutModule: withoutModule.map(toAzureSample),
+      withoutOwner: withoutOwner.map(toAzureSample),
+      activeTaskWithVersion: activeTaskWithVersion.map(toAzureSample),
+      completedWithoutVersion: completedWithoutVersionTasks.map(toAzureSample),
+    };
 
     const result = {
       summary: {
-        withoutTicket, withoutClient, withoutModule, withoutOwner,
-        completedWithoutVersion: completedWithoutVersionTasks.length,
-        danglingTaskTickets: danglingTickets.length,
-        duplicatedMovideskLinks: duplicatedIds.length,
-        ticketOpenTaskFinished: ticketsAwaitingClosure.length,
-        ticketOpenTaskWithoutDelivery: ticketsFinishedWithoutDelivery.length,
-        ticketClosedTaskOpen: closedTicketsWithActiveTask.length,
-        clientMismatch: clientMismatches.length,
-        supportLinkDivergence: supportDivergences.length,
-        awaitingReturnWithoutCause: awaitingReturnWithoutCause.length,
-        awaitingReturnOverdue: awaitingReturnOverdue.length,
-        reopenedTickets: reopenedTickets.length,
-        excessiveOwnerHandoffs: excessiveOwnerHandoffs.length,
-        lowSatisfaction: lowSatisfaction.length,
-        resolvedInFirstCall: scopedTickets.filter((ticket) => ticket.resolvedInFirstCall === true).length,
-        notResolvedInFirstCall: scopedTickets.filter((ticket) => ticket.resolvedInFirstCall === false).length,
-        problemWithoutCause: problemWithoutCause.length,
-        doubtWithoutReason: doubtWithoutReason.length,
-        withoutCategory: withoutCategory.length,
-        suspectedClassification: suspectedClassification.length,
-        withoutService: withoutService.length,
-        genericSimerService: genericSimerService.length,
-        suspectedServiceMismatch: suspectedServiceMismatch.length,
+        ...Object.fromEntries(Object.entries(occurrences).map(([issue, records]) => [issue, records.length])),
+        resolvedInFirstCall: scopedTickets.filter(ticket => ticket.resolvedInFirstCall === true).length,
+        notResolvedInFirstCall: scopedTickets.filter(ticket => ticket.resolvedInFirstCall === false).length,
         serviceCatalogSize: serviceCatalog.length,
-        activeTaskWithVersion: activeLinkedTasks.filter((task) =>
-          !isSupportTask(task) && Boolean(task.deliveredVersion?.trim()),
-        ).length,
       },
-      samples,
       filters: {
         clients: [...SIMER_CLIENTS],
         users: [...SUPPORT_ANALYSTS],
         types: ["Correção Clientes", "Evolução", "APOIO"],
       },
     };
-    const trendFilterKey = JSON.stringify({
-      types: [...types].sort(),
-      clients: [...clients].sort(),
-      users: [...users].sort(),
-    });
-    const trendScopeKey = trendFilterKey === JSON.stringify({ types: [], clients: [], users: [] })
-      ? "SIMER_SUPPORT"
-      : `SIMER_${createHash("sha256").update(trendFilterKey).digest("hex").slice(0, 64)}`;
-    let trend: Array<{ date: string; total: number; critical: number }> = [];
-    if (!params.search && !params.exportAll) {
-      const snapshotDate = new Date();
-      snapshotDate.setUTCHours(0, 0, 0, 0);
-      await prisma.dataQualitySnapshot.upsert({
-        where: { scopeKey_snapshotDate: { scopeKey: trendScopeKey, snapshotDate } },
-        create: { scopeKey: trendScopeKey, snapshotDate, metrics: result.summary },
-        update: { metrics: result.summary },
-      });
-    }
-    const snapshots = await prisma.dataQualitySnapshot.findMany({
-      where: { scopeKey: trendScopeKey },
-      orderBy: { snapshotDate: "desc" },
-      take: 30,
-      select: { snapshotDate: true, metrics: true },
-    });
-    const criticalKeys = ["ticketClosedTaskOpen", "ticketOpenTaskFinished", "ticketOpenTaskWithoutDelivery", "danglingTaskTickets"];
-    trend = snapshots.reverse().map((snapshot) => {
-      const snapshotMetrics = (snapshot.metrics ?? {}) as Record<string, unknown>;
-      const total = coordinationMetricKeysForTrend.reduce((sum, key) => sum + Number(snapshotMetrics[key] ?? 0), 0);
-      const critical = criticalKeys.reduce((sum, key) => sum + Number(snapshotMetrics[key] ?? 0), 0);
-      return { date: snapshot.snapshotDate.toISOString(), total, critical };
-    });
-
-    const response = { ...result, trend };
-    dataQualityCache.set(cacheKey, { expiresAt: Date.now() + 120_000, value: response });
-    return response;
+    return { kind: "quality" as const, result, occurrences, types, clients, users };
   }
 }
 

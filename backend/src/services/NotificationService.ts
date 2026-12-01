@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { filterKnownProblemsToScope } from "./KnownProblemScopeService";
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
+import { canAccessRoutine } from "../middlewares/roleMiddleware";
+import { weeklyQualityReviewService } from "./WeeklyQualityReviewService";
 import {
   prisma,
 } from "../database/prisma";
@@ -176,6 +178,8 @@ export class NotificationService {
           name: true,
           email: true,
           username: true,
+          role: true,
+          permissions: true,
         },
       });
 
@@ -484,8 +488,12 @@ export class NotificationService {
       path: "/chat",
     }));
 
-    const [preferences, teamActionNotifications] = await Promise.all([this.preferences(userId), this.teamActionNotificationsForUser(userId, user.name)]);
-    const notifications = [...teamActionNotifications, ...onlineNotifications, ...meetingNotifications, ...knownProblemNotifications, ...operationalAlerts, ...mentionNotifications, ...itemNotifications, ...followedNotifications, ...versionNotifications]
+    const [preferences, teamActionNotifications, weeklyDigest] = await Promise.all([
+      this.preferences(userId),
+      this.teamActionNotificationsForUser(userId, user.name),
+      canAccessRoutine(user, "data-quality") ? weeklyQualityReviewService.latestDigestForUser(userId) : null,
+    ]);
+    const regularNotifications = [...teamActionNotifications, ...onlineNotifications, ...meetingNotifications, ...knownProblemNotifications, ...operationalAlerts, ...mentionNotifications, ...itemNotifications, ...followedNotifications, ...versionNotifications]
       .filter((item) =>
         item.kind === "USER_ONLINE" || item.kind === "CHAT_MENTION" || item.kind === "OPERATION_ALERT" || item.kind === "KNOWN_PROBLEM" || item.kind === "MEETING_REMINDER" || item.kind === "TEAM_ACTION"
           ? true
@@ -498,7 +506,20 @@ export class NotificationService {
       .sort((left, right) =>
         right.occurredAt.getTime() - left.occurredAt.getTime(),
       )
-      .slice(0, 50);
+      .slice(0, weeklyDigest ? 49 : 50);
+
+    const notifications = [...regularNotifications];
+    if (weeklyDigest) {
+      notifications.push({
+        key: `weekly-quality:${weeklyDigest.scheduledDate.toISOString().slice(0, 10)}`,
+        kind: "OPERATION_ALERT",
+        title: "Revisão semanal · Qualidade Operacional",
+        message: `Sua fila tinha ${weeklyDigest.pendingItems} registro(s) e ${weeklyDigest.issues} pendência(s) na revisão de sexta-feira. Abra para consultar os casos atuais.`,
+        occurredAt: weeklyDigest.run.publishedAt,
+        path: "/pendencias-riscos/qualidade?review=mine",
+      });
+      notifications.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
+    }
 
     // Read status is needed only for the items sent to the client. Avoid
     // loading a user's entire read-key history on every notification poll.

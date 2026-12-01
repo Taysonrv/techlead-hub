@@ -14,6 +14,7 @@ import { AsyncState } from "../components/AsyncState";
 import { ContentState } from "../components/ContentState";
 import { useFilters } from "../context/FiltersContext";
 import { KpiCard } from "../components/KpiCard";
+import { WeeklyQualityReviewPanel } from "../components/WeeklyQualityReviewPanel";
 import { DetailFieldGrid, DetailPanelHeader, DetailSection } from "../components/DetailPanel";
 import { detailDrawerPaperSx } from "../theme/layoutTokens";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
@@ -36,6 +37,7 @@ type Sample = {
 type Data = {
   summary: Record<string, number>;
   samples: Sample[];
+  samplesTotal?: number;
   filters: { clients: string[]; users: string[]; types: string[] };
   trend?: Array<{ date: string; total: number; critical: number }>;
 };
@@ -46,11 +48,12 @@ const metrics = [
   ["awaitingReturnOverdue", "Retorno do cliente acima de 3 dias", "Atendimento aberto aguardando retorno do cliente, sem movimentação há mais de três dias. Permite cobrar, reavaliar ou encerrar conforme o processo.", "Prazo"],
   ["reopenedTickets", "Atendimentos reabertos", "Atendimentos ativos que já foram reabertos. Devem ser acompanhados para identificar falha na solução, recorrência ou validação incompleta.", "Recorrência"],
   ["excessiveOwnerHandoffs", "Muitas trocas de responsável", "Atendimentos ativos com três ou mais trocas de responsável. Pode indicar roteamento incorreto, falta de domínio ou quebra de continuidade.", "Coordenação"],
-  ["lowSatisfaction", "Baixa satisfação", "Atendimentos dos clientes SIMER com avaliação igual ou inferior a 2. Exige análise do histórico e plano de recuperação.", "Experiência"],
+  ["lowSatisfaction", "Baixa satisfação", "Atendimentos abertos dos clientes SIMER com avaliação de 1 ou 2. Revise o histórico e a tratativa.", "Experiência"],
   ["suspectedClassification", "Classificação possivelmente divergente", "Compara título e contexto recente do atendimento com Categoria e Causa informadas. Só sinaliza quando encontra evidência textual de classificação diferente; a sugestão exige validação humana.", "Classificação"],
+  ["withoutService", "Atendimento sem serviço", "Atendimento aberto com o campo Serviço e toda a hierarquia de serviço vazios.", "Serviço"],
   ["genericSimerService", "Serviço SIMER genérico", "Atendimentos abertos classificados somente em níveis genéricos como SIAGRI SIMER/SIMER, sem uma rotina específica. São candidatos à revisão do serviço informado.", "Serviço"],
   ["suspectedServiceMismatch", "Possível serviço incorreto", "Atendimentos cujo assunto, categoria e causa apontam para um Serviço SIMER diferente do atualmente classificado. A indicação é assistiva e deve ser validada pelo analista antes de qualquer ajuste.", "Serviço"],
-  ["ticketOpenTaskFinished", "Pronto para encerrar", "Ticket ainda pendente, mas a Tarefa foi cancelada ou concluída e possui versão efetivamente entregue. Aguardando validar versão não entra neste recorte.", "Fluxo"],
+  ["ticketOpenTaskFinished", "Pronto para encerrar", "Ticket pendente com Tarefa concluída e versão efetivamente entregue. Exclui tickets aguardando validação da versão.", "Fluxo"],
   ["ticketOpenTaskWithoutDelivery", "Tarefa finalizada sem entrega", "Tarefa concluída vinculada a ticket aberto, porém sem versão entregue registrada no Azure. Exige validar publicação antes de encerrar.", "Fluxo"],
   ["ticketClosedTaskOpen", "Ticket encerrado com Tarefa ativa", "Ticket concluído, fechado ou resolvido enquanto a Tarefa relacionada ainda está em andamento.", "Fluxo"],
   ["activeTaskWithVersion", "Tarefa ativa com versão entregue", "Tarefa não finalizada vinculada a atendimento que já possui versão entregue. Pode indicar estado desatualizado.", "Versão"],
@@ -62,6 +65,7 @@ const metrics = [
   ["withoutTicket", "Tarefa sem ticket", "Work Item sem atendimento principal, participante ou vínculo reverso no Movidesk.", "Cadastro"],
   ["withoutClient", "Tarefa sem cliente", "Work Item sem cliente principal e sem clientes participantes identificados.", "Cadastro"],
 ] as const;
+const qualityIssueLabels = Object.fromEntries(metrics.map(([key, label]) => [key, label]));
 
 const coordinationMetricKeys = new Set([
   "ticketOpenTaskFinished",
@@ -124,14 +128,20 @@ function priorityLevel(score: number) {
 export function DataQuality() {
   const theme = useTheme();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [type, setType] = useState<string[]>([]);
   const { clients: client, setClients: setClient, analysts: user, setAnalysts: setUser } = useFilters();
   const [search, setSearch] = useState("");
-  const [issue, setIssue] = useState(() => searchParams.get("issue") ?? "");
+  const issue = searchParams.get("issue") ?? "";
+  const setIssue = (value: string) => setSearchParams(current => {
+    const next = new URLSearchParams(current);
+    if (value) next.set("issue", value);
+    else next.delete("issue");
+    return next;
+  }, { replace: true });
   const [selected, setSelected] = useState<Sample | null>(null);
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -284,6 +294,7 @@ export function DataQuality() {
 
   return <Box sx={{ pb: 4 }}>
     <PageHeader eyebrow="Pendências e governança" title="Qualidade operacional" description="Inconsistências de tickets e tarefas, classificação, continuidade e vínculos entre Movidesk e Azure na operação SIMER." meta={issue ? `${selectedTotal} ocorrência(s) no recorte selecionado` : `${coordinationMetrics.reduce((total, [key]) => total + (data?.summary[key] ?? 0), 0)} sinal(is) prioritário(s)`} />
+    <WeeklyQualityReviewPanel issueLabels={qualityIssueLabels} workItemRoute={route} />
 
     <Card variant="outlined" sx={{ mt: 1.5, overflow: "visible" }}><CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
       <Stack direction={{ xs: "column", md: "row" }} spacing={1.25} sx={{ mb: 1.75, justifyContent: "space-between", alignItems: { md: "center" } }}>
@@ -293,10 +304,10 @@ export function DataQuality() {
             <Typography sx={{ fontWeight: 850 }}>Recorte das pendências</Typography>
             {filterCount > 0 && <Chip size="small" color="primary" variant="outlined" label={`${filterCount} filtro(s)`} />}
           </Stack>
-          <Typography variant="caption" color="text.secondary">Todos os indicadores respeitam o escopo SIMER. Tickets são atribuídos pelo responsável atual; tarefas, pelo criador ou responsável atual.</Typography>
+          <Typography variant="caption" color="text.secondary">Indicadores da carteira SIMER. As notificações vão para o responsável atual do ticket ou da Task. Se a Task estiver sem responsável, o Hub usa o criador.</Typography>
         </Box>
         <Stack direction="row" spacing={.75} useFlexGap sx={{ flexWrap: "wrap" }}>
-          {issue && <Chip size="small" color="warning" variant="outlined" label={`Drill-down · ${title}`} />}
+          {issue && <Chip size="small" color="warning" variant="outlined" label={`Pendência · ${title}`} onDelete={() => setIssue("")} />}
           <Button size="small" disabled={!hasFilters} onClick={() => { setType([]); setClient([]); setUser([]); setSearch(""); setIssue(""); }}>Limpar filtros</Button>
         </Stack>
       </Stack>
@@ -447,7 +458,7 @@ export function DataQuality() {
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { sm: "center" } }}>
         <Box>
           <Typography variant="h6" sx={{ fontWeight: 800 }}>{historicalReview ? "Revisão do histórico" : issue ? title : "Pendências encontradas"}</Typography>
-          <Typography variant="caption" color="text.secondary">{issue ? `${selectedTotal} ocorrência(s) no filtro · ${data?.samples.length ?? 0} exibida(s)` : `${data?.samples.length ?? 0} registro(s) no recorte atual`}</Typography>
+          <Typography variant="caption" color="text.secondary">{issue ? `${selectedTotal} ocorrência(s) no filtro` : `${data?.samplesTotal ?? data?.samples.length ?? 0} registro(s) no recorte`} · {data?.samples.length ?? 0} exibido(s)</Typography>
         </Box>
         <Button variant="outlined" startIcon={<DownloadOutlined />} disabled={!data?.samples.length || exporting} onClick={() => void exportPendingList()}>
           {exporting ? "Preparando relatório…" : issue && user.length === 1 ? "Exportar relatório completo do analista" : `Exportar lista${user.length ? " visível do analista" : " visível"}`}
