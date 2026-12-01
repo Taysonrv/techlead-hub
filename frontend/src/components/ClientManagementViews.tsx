@@ -78,10 +78,13 @@ function RankedTable({rows,title,metric="tickets",onInspect}:{rows:ClientManagem
   const label=dims.find(x=>x.key===title)?.label??title;
   const measureLabel=measures.find(x=>x.key===metric)?.label??metric;
   const total=shown.reduce((sum,item)=>sum+item.value,0);
+  const shownLabel = shown.length === ranking.length
+    ? `${number(top.length)} de ${number(ranking.length)} grupos no recorte`
+    : `${number(top.length)} de ${number(shown.length)} selecionados · ${number(ranking.length)} no recorte`;
   return <Box sx={panelSx}>
     <Stack direction="row" sx={{justifyContent:"space-between",alignItems:"center",mb:1.5}}>
       <Box><Typography variant="subtitle1" sx={{fontWeight:750}}>Ranking por {label.toLocaleLowerCase("pt-BR")}</Typography>
-        <Typography variant="caption" color="text.secondary">{number(top.length)} de {number(shown.length)} grupos selecionados · {number(ranking.length)} no recorte</Typography></Box>
+        <Typography variant="caption" color="text.secondary">{shownLabel}</Typography></Box>
       <Button size="small" variant="outlined" sx={{textTransform:"none"}} onClick={e=>setMenuAnchor(e.currentTarget)}>Campos</Button>
       <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={()=>setMenuAnchor(null)}
         slotProps={{paper:{sx:{maxWidth:"min(90vw,420px)",maxHeight:370}}}}>
@@ -95,13 +98,20 @@ function RankedTable({rows,title,metric="tickets",onInspect}:{rows:ClientManagem
         </MenuItem>)}
       </Menu>
     </Stack>
-    <TableContainer sx={{maxHeight:340}}><Table stickyHeader size="small">
-      <TableHead><TableRow>{["#","Grupo","Tickets",metric==="tickets"?"Correções":measureLabel,"Participação"].map(v=><TableCell key={v} sx={{fontWeight:750,whiteSpace:"nowrap"}}>{v}</TableCell>)}</TableRow></TableHead>
+    <TableContainer sx={{maxHeight:340}}><Table stickyHeader size="small"
+      sx={{ tableLayout:"fixed",minWidth:365,"& .MuiTableCell-root":{px:1} }}>
+      <colgroup>
+        <col style={{ width: 30 }} /><col /><col style={{ width: 65 }} />
+        <col style={{ width: 91 }} /><col style={{ width: 102 }} />
+      </colgroup>
+      <TableHead><TableRow>{["#","Grupo","Tickets",metric==="tickets"?"Correções":measureLabel,"Participação"].map((heading,index)=>
+        <TableCell key={heading} align={index > 1 ? "right" : "left"} sx={{fontWeight:750,overflowWrap:"anywhere"}}>{heading}</TableCell>
+      )}</TableRow></TableHead>
       <TableBody>{top.map((r,i)=><TableRow hover key={r.name}>
         <TableCell sx={{color:"text.secondary"}}>{i+1}</TableCell>
         <TableCell sx={{maxWidth:215}}>
           <Tooltip title={r.name}><Button size="small" color="inherit" onClick={()=>onInspect?.("Ranking — "+label+": "+r.name,rows.filter(ticket=>dimensionOf(ticket,title)===r.name && (metric==="tickets"||measured(ticket,metric)>0)))}
-            sx={{textTransform:"none",p:0,justifyContent:"flex-start",textAlign:"left",fontSize:12,fontWeight:500,maxWidth:"100%"}}>
+            sx={{textTransform:"none",p:0,justifyContent:"flex-start",textAlign:"left",fontSize:12,fontWeight:500,minWidth:0,maxWidth:"100%"}}>
             <Box component="span" sx={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{r.name}</Box>
           </Button></Tooltip>
         </TableCell>

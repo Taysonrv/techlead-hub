@@ -118,10 +118,10 @@ export function ClientExecutiveReportPanel({ onPeriodApply }: { onPeriodApply?: 
         </Box>
         <Stack direction="row" sx={{alignItems:"center",gap:1,flexWrap:"wrap"}}>
           <Button variant="outlined" startIcon={<RefreshOutlined/>} onClick={()=>void load()} disabled={loading}
-            sx={{textTransform:"none"}}>Atualizar</Button>
+            sx={{textTransform:"none",minWidth:0,overflowWrap:"anywhere"}}>Atualizar</Button>
           <Button variant="contained" startIcon={<FileDownloadOutlined/>} onClick={()=>void download()}
             disabled={!report||report.clientKey!==client||exporting||loading}
-            sx={{textTransform:"none"}}>{exporting?"Exportando...":"Excel da Diretoria"}</Button>
+            sx={{textTransform:"none",minWidth:0,overflowWrap:"anywhere"}}>{exporting?"Exportando...":"Excel da Diretoria"}</Button>
         </Stack>
       </Stack>
       <Box component="form" aria-label="Filtros do painel gerencial"
@@ -169,7 +169,8 @@ export function ClientExecutiveReportPanel({ onPeriodApply }: { onPeriodApply?: 
                 {formatCoordinationRange(applied)} · {slaTier === "auto" ? "SLA por contrato" : `Perfil de SLA simulado: ${slaTier}`}
               </Typography>
             </Box>
-            <Button type="submit" variant="contained" disabled={!changed || !validRange} sx={{ whiteSpace: "nowrap", textTransform: "none" }}>
+            <Button type="submit" variant="contained" disabled={!changed || !validRange}
+              sx={{ minWidth: 0, overflowWrap: "anywhere", whiteSpace: { sm: "nowrap" }, textTransform: "none" }}>
               Aplicar filtros
             </Button>
           </Stack>
