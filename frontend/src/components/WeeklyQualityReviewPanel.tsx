@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Alert, Box, Button, Chip, Drawer, LinearProgress, MenuItem, Pagination, Stack, Switch, TextField, Typography, FormControlLabel } from "@mui/material";
 import { EventRepeatOutlined, RefreshOutlined } from "@mui/icons-material";
+import { isAxiosError } from "axios";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api, getApiErrorMessage } from "../services/api";
@@ -22,6 +23,13 @@ type Review = {
 const reviewRoute = "/workspace/data-quality/weekly-review";
 const scheduleRoute = reviewRoute + "/schedule";
 const dateLabel = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
+
+function reviewErrorMessage(error: unknown, fallback: string) {
+  if (isAxiosError(error) && error.response?.status === 404) {
+    return "A revisão semanal está indisponível no backend conectado. Inicie o backend da versão atual do Hub e tente novamente.";
+  }
+  return getApiErrorMessage(error, fallback);
+}
 
 export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
   issueLabels: Record<string, string>; workItemRoute: (type: string) => string;
@@ -51,7 +59,7 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
     api.get<Schedule>(scheduleRoute, { signal: controller.signal })
       .then(response => { if (!controller.signal.aborted) setSchedule(response.data); })
       .catch(error => {
-        if (!controller.signal.aborted) setScheduleError(getApiErrorMessage(error, "Não foi possível consultar a programação da revisão."));
+        if (!controller.signal.aborted) setScheduleError(reviewErrorMessage(error, "Não foi possível consultar a programação da revisão."));
       });
     return () => controller.abort();
   }, [userId, refresh]);
@@ -64,7 +72,7 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
     api.get<Review>(reviewRoute, { signal: controller.signal, params: { page, issue: issue || undefined }, timeout: 45_000 })
       .then(response => { if (!controller.signal.aborted) setLoadedReview({ userId, review: response.data }); })
       .catch(error => {
-        if (!controller.signal.aborted) setReviewError(getApiErrorMessage(error, "Não foi possível consultar suas pendências."));
+        if (!controller.signal.aborted) setReviewError(reviewErrorMessage(error, "Não foi possível consultar suas pendências."));
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -89,7 +97,7 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
       setSchedule(response.data);
       setDraft(null);
     } catch (error) {
-      setSaveError(getApiErrorMessage(error, "Não foi possível salvar a programação."));
+      setSaveError(reviewErrorMessage(error, "Não foi possível salvar a programação."));
     } finally {
       setSaving(false);
     }
