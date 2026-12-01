@@ -316,8 +316,10 @@ export class CoordinationService {
   async slaDevelopmentFlow(days = 180, startDate?: string, endDate?: string) {
     const parseDate = (value?: string, endOfDay = false) => {
       if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-      const date = new Date(`${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}`);
-      return Number.isNaN(date.getTime()) ? null : date;
+      // The report and SLA timeline both use calendar dates in Brasília (UTC−03).
+      const startOfDay = Date.parse(`${value}T03:00:00.000Z`);
+      if (!Number.isFinite(startOfDay) || new Date(startOfDay).toISOString().slice(0, 10) !== value) return null;
+      return new Date(startOfDay + (endOfDay ? 86_400_000 - 1 : 0));
     };
     const customStart = parseDate(startDate);
     const customEnd = parseDate(endDate, true);
@@ -330,19 +332,58 @@ export class CoordinationService {
     const bugTickets=tickets.filter(t=>isBug(t.category,t.taskType));
     const ids=[...new Set(bugTickets.map(t=>t.taskNumber).filter((x):x is number=>Boolean(x)))];
     const movideskIds=bugTickets.map(t=>t.movideskId);
-    const items=await prisma.azureWorkItem.findMany({
+    const items=bugTickets.length ? await prisma.azureWorkItem.findMany({
       where:scopedAzureWhere({OR:[...(ids.length?[{id:{in:ids}}]:[]),...(movideskIds.length?[{movideskTicket:{in:movideskIds}}]:[])]}),
       select:{id:true,state:true,azureCreatedAt:true,stateChangedAt:true,azureChangedAt:true,azureClosedAt:true,title:true,movideskTicket:true,criticality:true}
-    });
+    }) : [];
     const byId=new Map(items.map(x=>[x.id,x]));
     const byTicket=new Map(items.filter(x=>x.movideskTicket).map(x=>[x.movideskTicket!,x]));
     let missingAzure=0,missingTaskCreatedAt=0,missingPriority=0,invalidTimeline=0;
-    const rows=bugTickets.flatMap(t=>{const w=(t.taskNumber?byId.get(t.taskNumber):undefined)??byTicket.get(t.movideskId);if(!w){missingAzure++;return[]}if(!w.azureCreatedAt){missingTaskCreatedAt++;return[]}const p=mapPriority(t.urgency,w.criticality);if(!p){missingPriority++;return[]}const concluded=isConcluded(w.state,t.taskStatus);// Para o estado atual Concluída, stateChangedAt representa a transição que encerrou a Task.
-      // azureClosedAt fica como fallback porque pode refletir outro marco de fechamento do Work Item.
-      const end=concluded?(w.stateChangedAt??w.azureClosedAt??w.azureChangedAt):null;if(w.azureCreatedAt<t.createdDate||(end&&end<w.azureCreatedAt)){invalidTimeline++;return[]}const support=slaBusinessMinutes(t.createdDate,w.azureCreatedAt);const factoryEnd=end??until;const factory=slaBusinessMinutes(w.azureCreatedAt,factoryEnd);const total=support+factory;const rule=SLA_PRIORITY[p];const tg={support:rule.supportMinutes,factory:rule.factoryMinutes,total:rule.totalMinutes};const supportPct=Math.round(support/tg.support*1000)/10;const factoryPct=Math.round(factory/tg.factory*1000)/10;const totalPct=Math.round(total/tg.total*1000)/10;const bottleneck=factoryPct>supportPct?"Fábrica":"Suporte";return[{movideskId:t.movideskId,subject:t.subject,client:t.client,owner:t.owner??"Sem responsável",taskNumber:w.id,taskTitle:w.title??t.taskTitle,taskState:w.state??t.taskStatus,urgency:p,taskCreatedAt:w.azureCreatedAt,taskConcludedAt:end,supportMinutes:support,factoryMinutes:factory,totalMinutes:total,supportTargetMinutes:tg.support,factoryTargetMinutes:tg.factory,totalTargetMinutes:tg.total,supportPct,factoryPct,totalPct,bottleneck}]} );
+    const rows = bugTickets.flatMap(ticket => {
+      const workItem = (ticket.taskNumber ? byId.get(ticket.taskNumber) : undefined) ?? byTicket.get(ticket.movideskId);
+      if (!workItem) { missingAzure++; return []; }
+      if (!workItem.azureCreatedAt) { missingTaskCreatedAt++; return []; }
+      const priority = mapPriority(ticket.urgency, workItem.criticality);
+      if (!priority) { missingPriority++; return []; }
+      // stateChangedAt registra a transição para Concluída. A data de fechamento é um fallback.
+      const concludedAt = isConcluded(workItem.state, ticket.taskStatus)
+        ? workItem.stateChangedAt ?? workItem.azureClosedAt ?? workItem.azureChangedAt : null;
+      if (workItem.azureCreatedAt < ticket.createdDate || (concludedAt && concludedAt < workItem.azureCreatedAt)) {
+        invalidTimeline++;
+        return [];
+      }
+      const supportMinutes = slaBusinessMinutes(ticket.createdDate, workItem.azureCreatedAt);
+      const factoryMinutes = slaBusinessMinutes(workItem.azureCreatedAt, concludedAt ?? until);
+      const totalMinutes = supportMinutes + factoryMinutes;
+      const target = SLA_PRIORITY[priority];
+      const supportPct = Math.round(supportMinutes / target.supportMinutes * 1_000) / 10;
+      const factoryPct = Math.round(factoryMinutes / target.factoryMinutes * 1_000) / 10;
+      const totalPct = Math.round(totalMinutes / target.totalMinutes * 1_000) / 10;
+      return [{
+        movideskId: ticket.movideskId, subject: ticket.subject, client: ticket.client, owner: ticket.owner ?? "Sem responsável",
+        taskNumber: workItem.id, taskTitle: workItem.title ?? ticket.taskTitle, taskState: workItem.state ?? ticket.taskStatus,
+        urgency: priority, ticketCreatedAt: ticket.createdDate, taskCreatedAt: workItem.azureCreatedAt, taskConcludedAt: concludedAt,
+        supportMinutes, factoryMinutes, totalMinutes,
+        supportTargetMinutes: target.supportMinutes, factoryTargetMinutes: target.factoryMinutes, totalTargetMinutes: target.totalMinutes,
+        supportPct, factoryPct, totalPct, bottleneck: factoryPct > supportPct ? "Fábrica" : "Suporte",
+      }];
+    });
     const done=rows.filter(r=>r.taskConcludedAt);
     const avg=(xs:number[])=>xs.length?Math.round(xs.reduce((a,b)=>a+b,0)/xs.length):0;
-    const summarize=(group:any[])=>{const completed=group.filter(r=>r.taskConcludedAt);return{total:group.length,concluded:completed.length,openDevelopment:group.length-completed.length,avgSupportMinutes:avg(group.map(r=>r.supportMinutes)),avgFactoryMinutes:avg(group.map(r=>r.factoryMinutes!)),avgTotalMinutes:avg(group.map(r=>r.totalMinutes!)),supportWithinOla:group.filter(r=>r.supportPct<=100).length,factoryWithinOla:completed.filter(r=>(r.factoryPct??Infinity)<=100).length,totalWithinSla:completed.filter(r=>(r.totalPct??Infinity)<=100).length,supportBottleneck:group.filter(r=>r.bottleneck==="Suporte").length,factoryBottleneck:group.filter(r=>r.bottleneck==="Fábrica").length}};
+    const summarize = (group: typeof rows) => {
+      const completed = group.filter(row => row.taskConcludedAt);
+      return {
+        total: group.length, concluded: completed.length, openDevelopment: group.length - completed.length,
+        avgSupportMinutes: avg(group.map(row => row.supportMinutes)),
+        avgFactoryMinutes: avg(group.map(row => row.factoryMinutes)),
+        avgTotalMinutes: avg(group.map(row => row.totalMinutes)),
+        supportWithinOla: group.filter(row => row.supportPct <= 100).length,
+        factoryWithinOla: group.filter(row => row.factoryPct <= 100).length,
+        totalWithinSla: completed.filter(row => row.totalPct <= 100).length,
+        supportBottleneck: group.filter(row => row.bottleneck === "Suporte").length,
+        factoryBottleneck: group.filter(row => row.bottleneck === "Fábrica").length,
+      };
+    };
     const outlierRows=rows.map(r=>{const supportOver=Math.max(0,r.supportPct-100);const factoryOver=r.factoryPct===null?0:Math.max(0,r.factoryPct-100);const totalOver=r.totalPct===null?0:Math.max(0,r.totalPct-100);const severity=Math.max(supportOver,factoryOver,totalOver);return{...r,severity,outlierStage:totalOver>=factoryOver&&totalOver>=supportOver?"SLA total":factoryOver>supportOver?"Fábrica":"Suporte"}}).filter(r=>r.severity>0).sort((a,b)=>b.severity-a.severity);
     const outliers={
       total:outlierRows.length,
@@ -362,7 +403,7 @@ export class CoordinationService {
     const pct=(value:number,total:number)=>total?Math.round(value/total*1000)/10:0;
     const linkageRate=bugTickets.length?Math.round(rows.length/bugTickets.length*1000)/10:0;
     const supportRate=pct(summary.supportWithinOla,rows.length);
-    const factoryRate=pct(summary.factoryWithinOla,done.length);
+    const factoryRate=pct(summary.factoryWithinOla,rows.length);
     const totalRate=pct(summary.totalWithinSla,done.length);
     const dataQualityRate=bugTickets.length?Math.round(rows.length/bugTickets.length*1000)/10:100;
     const healthScore=Math.round((supportRate*.25+factoryRate*.30+totalRate*.30+dataQualityRate*.15)*10)/10;
@@ -372,7 +413,7 @@ export class CoordinationService {
       formula:"25% OLA Suporte + 30% OLA Fábrica + 30% SLA Total + 15% Qualidade dos vínculos",
       components:[
         {key:"support",label:"OLA Suporte",score:supportRate,weight:25,detail:`${summary.supportWithinOla} de ${rows.length} dentro do limite`},
-        {key:"factory",label:"OLA Fábrica",score:factoryRate,weight:30,detail:`${summary.factoryWithinOla} de ${done.length} concluídas dentro do limite`},
+        {key:"factory",label:"OLA Fábrica",score:factoryRate,weight:30,detail:`${summary.factoryWithinOla} de ${rows.length} dentro do limite`},
         {key:"total",label:"SLA Total",score:totalRate,weight:30,detail:`${summary.totalWithinSla} de ${done.length} concluídas dentro do limite`},
         {key:"data",label:"Qualidade dos vínculos",score:dataQualityRate,weight:15,detail:`${rows.length} de ${bugTickets.length} Bugs com dados suficientes para cálculo`}
       ],

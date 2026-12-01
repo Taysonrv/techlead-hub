@@ -7,7 +7,7 @@ import ListAltOutlined from "@mui/icons-material/ListAltOutlined";
 
 type Part={name:string;value:number;color:string};
 type Series={key:string;name:string;color:string};
-type Period={month:string;[key:string]:string|number};
+type Period={month:string;[key:string]:string|number|null};
 type Props={title:string;description:string;embedded?:boolean};
 
 const readable=(count:number)=>count.toLocaleString("pt-BR");
@@ -111,13 +111,27 @@ export function SelectableHorizontalBars({title,description,parts,onInspect,embe
   <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>Clique no nome para ocultar ou reexibir; na barra, consulte os registros.</Typography>
  </Box>;
 }
-export function SelectableLines({title,description,data,series,onInspect,embedded=false}:Props&{data:Period[];series:Series[];onInspect?:(period:string,seriesKey:string)=>void}){
- const keys=useMemo(()=>series.map(s=>s.key),[series]);const choice=useSelection(keys);
- return <Box sx={embedded?{minWidth:0}:surface}>
-  {title&&<Typography variant="subtitle1" sx={{fontWeight:750}}>{title}</Typography>}
-  {description&&<Typography variant="caption" color="text.secondary">{description}</Typography>}
-  <AnalyticalLinePlot data={data.map(row=>({...row,key:row.month,label:typeof row.label==="string"?row.label:row.month}))} series={series.filter(s=>choice.visible.has(s.key))} onInspect={onInspect}/>
-  {onInspect&&<Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>Clique no ponto do gráfico para consultar o período e a série.</Typography>}
-  <Selector parts={series.map(s=>({name:s.name,key:s.key,color:s.color}))} visible={choice.visible} toggle={choice.toggle} all={choice.all} clear={choice.clear}/>
- </Box>;
+export function SelectableLines({title,description,data,series,onInspect,embedded=false,percent,emptyMessage}:Props&{
+  data:Period[];series:Series[];onInspect?:(period:string,seriesKey:string)=>void;percent?:boolean;emptyMessage?:string;
+}){
+  const keys = useMemo(() => series.map(s => s.key), [series]);
+  const choice = useSelection(keys);
+  return <Box sx={embedded ? {minWidth:0} : surface}>
+    {title && <Typography variant="subtitle1" sx={{fontWeight:750}}>{title}</Typography>}
+    {description && <Typography variant="caption" color="text.secondary">{description}</Typography>}
+    <AnalyticalLinePlot
+      data={data.map(row => ({...row, key:row.month, label:typeof row.label==="string" ? row.label : row.month}))}
+      series={series.filter(item => choice.visible.has(item.key))}
+      onInspect={onInspect}
+      percent={percent}
+      emptyMessage={emptyMessage}
+    />
+    {data.length > 0 && <>
+      {onInspect && <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>
+        Clique no ponto do gráfico para consultar o período e a série.
+      </Typography>}
+      <Selector parts={series.map(s => ({name:s.name,key:s.key,color:s.color}))} visible={choice.visible}
+        toggle={choice.toggle} all={choice.all} clear={choice.clear}/>
+    </>}
+  </Box>;
 }

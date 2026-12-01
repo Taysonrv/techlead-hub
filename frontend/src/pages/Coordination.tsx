@@ -1,5 +1,6 @@
 import { KpiGrid } from "../components/KpiGrid";
 import { ClientExecutiveReportPanel } from "../components/BomJesusReportPanel";
+import { CoordinationSlaTrend, type SlaMonthlyTrend } from "../components/CoordinationSlaTrend";
 import { AsyncState } from "../components/AsyncState";
 import { ContentState } from "../components/ContentState";
 import {
@@ -37,7 +38,9 @@ import { PageHeader } from "../components/PageHeader";
 import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { api, getApiErrorMessage } from "../services/api";
 import { aliareColors } from "../theme/theme";
-import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, ReferenceLine, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
+import { coordinationPresetRange, coordinationRangeDays, formatCoordinationRange, type CoordinationRange } from "../utils/coordinationPeriod";
+import type { CoordinationSlaMeasurement } from "../utils/coordinationSlaTrend";
+import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 
 type Data = {
   generatedAt: string;
@@ -98,14 +101,19 @@ type SlaDevelopment = {
   health?:{score:number;status:"stable"|"attention"|"critical";formula:string;components:Array<{key:string;label:string;score:number;weight:number;detail:string}>;alerts:Array<{severity:"warning"|"error";title:string;detail:string}>};
   summary: { bugsWithTask: number; concluded: number; openDevelopment: number; avgSupportMinutes: number; avgFactoryMinutes: number; avgTotalMinutes: number; supportWithinOla: number; factoryWithinOla: number; totalWithinSla: number; openFactoryOverOla?: number; openTotalOverSla?: number };
   byPriority: Array<{ priority: string; total: number; concluded: number; avgSupportMinutes: number; avgFactoryMinutes: number; avgTotalMinutes: number; supportWithinOla: number; factoryWithinOla: number; totalWithinSla: number; rows:number[] }>;
-  monthly: Array<{ month: string; label: string; total: number; concluded: number; supportWithinPct: number; factoryWithinPct: number; totalWithinPct: number }>;
+  monthly: SlaMonthlyTrend[];
   owners: Array<SlaBreakdown & { owner:string; rows:number[] }>;
   clients: Array<SlaBreakdown & { client:string; rows:number[] }>;
   outliers: { total: number; support: number; factory: number; totalSla: number; critical: number; top: Array<SlaRow> };
   rows: SlaRow[];
 };
 
-type SlaRow = { movideskId:number; subject:string; client:string|null; owner:string; taskNumber:number; taskTitle?:string|null; taskState?:string|null; urgency:string; supportMinutes:number; factoryMinutes:number|null; totalMinutes:number|null; supportPct:number; factoryPct:number|null; totalPct:number|null; bottleneck:string };
+type SlaRow = CoordinationSlaMeasurement & { subject:string; client:string|null; owner:string; taskNumber:number; taskTitle?:string|null; taskState?:string|null; urgency:string; supportMinutes:number; factoryMinutes:number|null; totalMinutes:number|null; bottleneck:string };
+type SlaPeriod = "report" | "cockpit" | "month" | "lastMonth" | "30d" | "custom";
+const slaPeriods: ReadonlyArray<readonly [SlaPeriod, string]> = [
+  ["report", "Período do painel"], ["cockpit", "Período do cockpit"], ["month", "Este mês"], ["lastMonth", "Mês passado"],
+  ["30d", "Últimos 30 dias"], ["custom", "Personalizado"],
+];
 type CsatDetail = { periodDays:number; total:number; truncated:boolean; items:Array<{ id:string; ticketId:number|null; subject:string; client:string|null; owner:string|null; taskNumber:number|null; service:string; value:number|null; commentary:string|null; responseDate:string|null }> };
 
 type DetailKind = "backlog" | "critical" | "stale" | "dueSoon" | "overdue" | "blocked" | "unassigned" | "analyst" | "service" | "serviceThirdLevel" | "serviceModule" | "serviceClient" | "serviceAnalyst";
@@ -153,12 +161,12 @@ export function Coordination() {
   const [analyticPeriod, setAnalyticPeriod] = useState<"7d" | "30d" | "60d" | "90d" | "thisMonth" | "lastMonth" | "semester" | "year" | "custom">("thisMonth");
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
-  const [slaDays, setSlaDays] = useState(30);
-  const [slaPeriod, setSlaPeriod] = useState<"thisMonth" | "lastMonth" | "30d" | "custom">("thisMonth");
-  const [slaCustomStart, setSlaCustomStart] = useState("");
-  const [slaCustomEnd, setSlaCustomEnd] = useState("");
+  const [reportRange, setReportRange] = useState(() => coordinationPresetRange("semester"));
+  const [slaPeriod, setSlaPeriod] = useState<SlaPeriod>("report");
+  const [slaCustomRange, setSlaCustomRange] = useState<CoordinationRange | null>(null);
   const [slaDevelopment, setSlaDevelopment] = useState<SlaDevelopment | null>(null);
-  const [slaLoading, setSlaLoading] = useState(false);
+  const [slaLoading, setSlaLoading] = useState(true);
+  const [slaError, setSlaError] = useState("");
   const [csat, setCsat] = useState<CsatOverview | null>(null);
   const [csatLoading, setCsatLoading] = useState(false);
   const [integrationHealth, setIntegrationHealth] = useState<IntegrationHealth | null>(null);
@@ -187,6 +195,20 @@ export function Coordination() {
   }, [analyticPeriod, customStartDate, customEndDate, serviceDays]);
 
   const analyticPeriodLabel = ({ "7d":"Últimos 7 dias", "30d":"Últimos 30 dias", "60d":"Últimos 60 dias", "90d":"Últimos 90 dias", thisMonth:"Este mês", lastMonth:"Mês passado", semester:"Este semestre", year:"Este ano", custom:"Personalizado" } as const)[analyticPeriod];
+  const cockpitSlaRange = analyticPeriod === "custom" ? { startDate: customStartDate, endDate: customEndDate } : analyticParams;
+  const slaRange = slaPeriod === "report" ? reportRange
+    : slaPeriod === "cockpit" ? cockpitSlaRange
+    : slaPeriod === "custom" ? slaCustomRange ?? reportRange
+    : coordinationPresetRange(slaPeriod);
+  const { startDate: slaStartDate, endDate: slaEndDate } = slaRange;
+  const slaRangeValid = coordinationRangeDays(slaRange) > 0;
+
+  function selectSlaPeriod(period: SlaPeriod) {
+    if (period === "custom" && !slaCustomRange && slaRangeValid) {
+      setSlaCustomRange({ startDate: slaStartDate, endDate: slaEndDate });
+    }
+    setSlaPeriod(period);
+  }
 
   const summaryRequest = useRef<AbortController | null>(null);
   const load = useCallback(async (showLoading = false) => {
@@ -248,24 +270,27 @@ export function Coordination() {
   }, [integrationDrawerOpen, integrationDetailKey, analyticParams.days, analyticParams.endDate, analyticParams.startDate]);
 
   useEffect(() => {
+    if (!slaRangeValid) return;
     const controller = new AbortController();
     setSlaLoading(true);
-    const now = new Date();
-    const iso = (date: Date) => [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-");
-    let params: Record<string, string | number> = { days: slaDays };
-    if (slaPeriod === "thisMonth") params = { startDate: iso(new Date(now.getFullYear(), now.getMonth(), 1)), endDate: iso(now) };
-    if (slaPeriod === "lastMonth") params = { startDate: iso(new Date(now.getFullYear(), now.getMonth()-1, 1)), endDate: iso(new Date(now.getFullYear(), now.getMonth(), 0)) };
-    if (slaPeriod === "custom" && slaCustomStart && slaCustomEnd) params = { startDate: slaCustomStart, endDate: slaCustomEnd };
-    api.get<SlaDevelopment>("/coordination/sla-development", { params, signal: controller.signal })
-      .then((response) => setSlaDevelopment(response.data))
-      .catch(() => { if (!controller.signal.aborted) setSlaDevelopment(null); })
+    setSlaError("");
+    api.get<SlaDevelopment>("/coordination/sla-development", {
+      params: { startDate: slaStartDate, endDate: slaEndDate }, signal: controller.signal,
+    })
+      .then(response => { if (!controller.signal.aborted) setSlaDevelopment(response.data); })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setSlaDevelopment(null);
+        setSlaError(getApiErrorMessage(error, "Não foi possível carregar a análise SLA × OLA."));
+      })
       .finally(() => { if (!controller.signal.aborted) setSlaLoading(false); });
     return () => controller.abort();
-  }, [slaDays, slaPeriod, slaCustomStart, slaCustomEnd, refreshVersion]);
+  }, [slaStartDate, slaEndDate, slaRangeValid, refreshVersion]);
 
   const formatHours = (minutes: number) => minutes ? `${(minutes / 60).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}h` : "—";
   const clampPercent = (value: number) => Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
   const rate = (within: number, total: number) => total ? clampPercent(Math.round(within / total * 1000) / 10) : 0;
+  const rateLabel = (within: number, total: number) => total ? `${rate(within, total).toLocaleString("pt-BR")}%` : "N/D";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -339,7 +364,7 @@ export function Coordination() {
         meta={data ? `Coordenação: ${data.scope.coordinator} · ${data.scope.analysts.length} analistas · ${data.scope.clients.length} clientes · Atualizado ${new Date(data.generatedAt).toLocaleTimeString("pt-BR")}` : undefined}
       />
 
-      <ClientExecutiveReportPanel />
+      <ClientExecutiveReportPanel onPeriodApply={setReportRange} />
 
       <Card variant="outlined" sx={{ overflow: "hidden", borderRadius: 2.5, backgroundColor: "background.paper", mb: 2 }}>
         <Box sx={{ p: { xs: 1.5, md: 2 }, borderBottom: "1px solid", borderColor: "divider", background: theme.palette.mode === "dark" ? "linear-gradient(110deg,rgba(24,199,122,.055),rgba(47,111,237,.035),transparent)" : "linear-gradient(110deg,rgba(24,199,122,.045),rgba(47,111,237,.025),transparent)" }}>
@@ -351,7 +376,7 @@ export function Coordination() {
             <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
               <FormControl size="small" sx={{minWidth:{xs:"100%",sm:210}}}>
                 <InputLabel id="coordination-period-label">Período</InputLabel>
-                <Select labelId="coordination-period-label" label="Período" value={analyticPeriod} onChange={(event)=>{const value=event.target.value as typeof analyticPeriod;setAnalyticPeriod(value);const days=({"7d":7,"30d":30,"60d":60,"90d":90,thisMonth:30,lastMonth:30,semester:180,year:365,custom:serviceDays} as const)[value];setServiceDays(days);setSlaPeriod("30d");setSlaDays(days);}}>
+                <Select labelId="coordination-period-label" label="Período" value={analyticPeriod} onChange={(event)=>{const value=event.target.value as typeof analyticPeriod;setAnalyticPeriod(value);const days=({"7d":7,"30d":30,"60d":60,"90d":90,thisMonth:30,lastMonth:30,semester:180,year:365,custom:serviceDays} as const)[value];setServiceDays(days);setSlaPeriod("cockpit");}}>
                   <MenuItem value="7d">Últimos 7 dias</MenuItem><MenuItem value="30d">Últimos 30 dias</MenuItem><MenuItem value="60d">Últimos 60 dias</MenuItem><MenuItem value="90d">Últimos 90 dias</MenuItem><MenuItem value="thisMonth">Este mês</MenuItem><MenuItem value="lastMonth">Mês passado</MenuItem><MenuItem value="semester">Este semestre</MenuItem><MenuItem value="year">Este ano</MenuItem><MenuItem value="custom">Personalizado</MenuItem>
                 </Select>
               </FormControl>
@@ -400,15 +425,29 @@ export function Coordination() {
                   <Typography variant="body2" color="text.secondary" sx={{ mt: .35 }}>
                     Ticket Movidesk → abertura da Task → conclusão no Azure, calculado em horas úteis.
                   </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Carteira SIMER{slaRangeValid && ` · ${formatCoordinationRange(slaRange)}`}
+                  </Typography>
                 </Box>
                 <Stack direction="row" spacing={.6} useFlexGap sx={{ flexWrap: "wrap" }}>
-                  {([["thisMonth","Este mês"],["lastMonth","Mês passado"],["30d","Últimos 30 dias"],["custom","Personalizado"]] as const).map(([value,label]) => <Chip key={value} clickable size="small" label={label} color={slaPeriod === value ? "primary" : "default"} variant={slaPeriod === value ? "filled" : "outlined"} onClick={() => { setSlaPeriod(value); if(value==="30d") setSlaDays(30); }} />)}
-                  {slaPeriod === "custom" && <><TextField size="small" type="date" value={slaCustomStart} onChange={(e)=>setSlaCustomStart(e.target.value)} sx={{width:145}}/><TextField size="small" type="date" value={slaCustomEnd} onChange={(e)=>setSlaCustomEnd(e.target.value)} sx={{width:145}}/></>}
+                  {slaPeriods.map(([value, label]) => <Chip key={value} clickable size="small" label={label}
+                    aria-pressed={slaPeriod === value} color={slaPeriod === value ? "primary" : "default"}
+                    variant={slaPeriod === value ? "filled" : "outlined"} onClick={() => selectSlaPeriod(value)} />)}
+                  {slaPeriod === "custom" && <>
+                    <TextField size="small" type="date" label="De" value={slaStartDate} error={!slaRangeValid}
+                      slotProps={{ inputLabel: { shrink: true } }} sx={{width:145}}
+                      onChange={event => setSlaCustomRange({ startDate: event.target.value, endDate: slaEndDate })}/>
+                    <TextField size="small" type="date" label="Até" value={slaEndDate} error={!slaRangeValid}
+                      slotProps={{ inputLabel: { shrink: true } }} sx={{width:145}}
+                      onChange={event => setSlaCustomRange({ startDate: slaStartDate, endDate: event.target.value })}/>
+                  </>}
                 </Stack>
               </Stack>
-              {slaLoading ? <LinearProgress sx={{ borderRadius: 2 }} /> : slaDevelopment ? (
+              {!slaRangeValid ? <Alert severity="warning">Informe as duas datas do período de SLA × OLA, com início até a data final.</Alert>
+                : slaLoading ? <LinearProgress aria-label="Carregando análise SLA × OLA" sx={{ borderRadius: 2 }} />
+                : slaDevelopment ? (
                 <Stack spacing={1.5}>
-                  {slaDevelopment.health&&<Box sx={{...analyticsPanelSx,p:1.5}}>
+                  {slaDevelopment.health && slaDevelopment.rows.length > 0 && <Box sx={{...analyticsPanelSx,p:1.5}}>
                     <Stack direction={{xs:"column",md:"row"}} spacing={1.5} sx={{justifyContent:"space-between",alignItems:{md:"center"},mb:1.25}}>
                       <Box><Typography sx={{fontWeight:900}}>Saúde SLA × OLA</Typography><Typography variant="body2" color="text.secondary">Índice transparente para leitura executiva; cada componente permanece disponível separadamente.</Typography></Box>
                       <Stack direction="row" spacing={1} sx={{alignItems:"center"}}><Chip color={slaDevelopment.health.status==="stable"?"success":slaDevelopment.health.status==="attention"?"warning":"error"} label={`${slaDevelopment.health.score}% · ${slaDevelopment.health.status==="stable"?"Estável":slaDevelopment.health.status==="attention"?"Atenção":"Crítico"}`}/><Tooltip title={slaDevelopment.health.formula}><InfoOutlined sx={{fontSize:18,color:"text.secondary"}}/></Tooltip></Stack>
@@ -416,13 +455,14 @@ export function Coordination() {
                     <KpiGrid>{slaDevelopment.health.components.map(component=><KpiCard key={component.key} title={component.label} value={`${component.score}%`} subtitle={`${component.detail} · ver composição`} info={`${component.weight}% de peso no índice. ${slaDevelopment.health?.formula ?? ""}`} progress={component.score} onClick={()=>setSlaComponentDetail({label:component.label,detail:component.detail,weight:component.weight,score:component.score})}/>)}</KpiGrid>
                     {slaDevelopment.health.alerts.length>0&&<Stack spacing={.7} sx={{mt:1}}>{slaDevelopment.health.alerts.map((alert,i)=><Alert key={i} severity={alert.severity} variant="outlined"><Typography sx={{fontWeight:800}}>{alert.title}</Typography><Typography variant="body2">{alert.detail}</Typography></Alert>)}</Stack>}
                   </Box>}
-                  <Alert severity={slaDevelopment.dataQuality.missingAzure || slaDevelopment.dataQuality.missingTaskCreatedAt || slaDevelopment.dataQuality.missingPriority || slaDevelopment.dataQuality.invalidTimeline ? "warning" : "success"} variant="outlined">
+                  {slaDevelopment.dataQuality.bugsInPeriod > 0 && <Alert
+                    severity={slaDevelopment.dataQuality.linked < slaDevelopment.dataQuality.bugsInPeriod ? "warning" : "success"} variant="outlined">
                     Cobertura: {slaDevelopment.dataQuality.linked}/{slaDevelopment.dataQuality.bugsInPeriod} correções vinculadas. Sem Azure: {slaDevelopment.dataQuality.missingAzure} · sem abertura da Task: {slaDevelopment.dataQuality.missingTaskCreatedAt} · sem prioridade: {slaDevelopment.dataQuality.missingPriority} · linha temporal inválida: {slaDevelopment.dataQuality.invalidTimeline ?? 0}.
-                  </Alert>
+                  </Alert>}
                   <KpiGrid>
-                    <KpiCard title="OLA Suporte" value={`${rate(slaDevelopment.summary.supportWithinOla, slaDevelopment.summary.bugsWithTask)}%`} subtitle={`${formatHours(slaDevelopment.summary.avgSupportMinutes)} em média · clique para listar`} info="Da abertura do ticket Movidesk até a abertura da Task no Azure. Considera todas as correções com Task válida." accent={aliareColors.info} onClick={()=>openSlaRows("OLA Suporte · itens fora da meta",slaDevelopment.rows.filter(row=>row.supportPct>100).map(row=>row.movideskId))} />
-                    <KpiCard title="OLA Desenvolvimento" value={`${rate(slaDevelopment.summary.factoryWithinOla, slaDevelopment.summary.bugsWithTask)}%`} subtitle={`${formatHours(slaDevelopment.summary.avgFactoryMinutes)} consumidas em média · clique para listar`} info="Da abertura da Task até a conclusão; para itens ainda abertos, mede o consumo acumulado até o fim do recorte." accent={aliareColors.green} onClick={()=>openSlaRows("OLA Desenvolvimento · itens fora da meta",slaDevelopment.rows.filter(row=>row.factoryPct!==null && row.factoryPct!==undefined && row.factoryPct>100).map(row=>row.movideskId))} />
-                    <KpiCard title="SLA concluídos" value={slaDevelopment.summary.concluded ? `${rate(slaDevelopment.summary.totalWithinSla, slaDevelopment.summary.concluded)}%` : "—"} subtitle={`${slaDevelopment.summary.concluded} concluída(s) · ${formatHours(slaDevelopment.summary.avgTotalMinutes)} média · clique para listar`} info="SLA final calculado somente para correções cuja Task já foi concluída." accent={aliareColors.warning} onClick={()=>openSlaRows("SLA · Tasks concluídas",slaDevelopment.rows.filter(row=>row.taskState?.toLocaleLowerCase("pt-BR").includes("conclu") || row.totalMinutes!==null).map(row=>row.movideskId))} />
+                    <KpiCard title="OLA Suporte" value={rateLabel(slaDevelopment.summary.supportWithinOla, slaDevelopment.summary.bugsWithTask)} subtitle={`${formatHours(slaDevelopment.summary.avgSupportMinutes)} em média · clique para listar`} info="Da abertura do ticket Movidesk até a abertura da Task no Azure. Considera todas as correções com Task válida." accent={aliareColors.info} onClick={()=>openSlaRows("OLA Suporte · itens fora da meta",slaDevelopment.rows.filter(row=>row.supportPct>100).map(row=>row.movideskId))} />
+                    <KpiCard title="OLA Desenvolvimento" value={rateLabel(slaDevelopment.summary.factoryWithinOla, slaDevelopment.summary.bugsWithTask)} subtitle={`${formatHours(slaDevelopment.summary.avgFactoryMinutes)} consumidas em média · clique para listar`} info="Da abertura da Task até a conclusão; para itens ainda abertos, mede o consumo acumulado até o fim do recorte." accent={aliareColors.green} onClick={()=>openSlaRows("OLA Desenvolvimento · itens fora da meta",slaDevelopment.rows.filter(row=>row.factoryPct!==null && row.factoryPct!==undefined && row.factoryPct>100).map(row=>row.movideskId))} />
+                    <KpiCard title="SLA concluídos" value={rateLabel(slaDevelopment.summary.totalWithinSla, slaDevelopment.summary.concluded)} subtitle={`${slaDevelopment.summary.concluded} concluída(s) · ${formatHours(slaDevelopment.summary.avgTotalMinutes)} média · clique para listar`} info="SLA final calculado somente para correções cuja Task já foi concluída." accent={aliareColors.warning} onClick={()=>openSlaRows("SLA · Tasks concluídas",slaDevelopment.rows.filter(row=>row.taskConcludedAt).map(row=>row.movideskId))} />
                     <KpiCard title="Em desenvolvimento" value={slaDevelopment.summary.openDevelopment} subtitle={`${slaDevelopment.summary.openFactoryOverOla ?? 0} acima do OLA Dev · clique para listar os ${slaDevelopment.summary.openDevelopment} abertos`} info="Correções com Task ainda aberta. O clique lista todos os itens em desenvolvimento; o número acima do OLA é um subconjunto." accent={aliareColors.purple} onClick={()=>openSlaRows("Em desenvolvimento · Tasks abertas",slaDevelopment.rows.filter(row=>!/(conclu|closed|done|resolved)/i.test(row.taskState ?? "")).map(row=>row.movideskId))} />
                     <KpiCard title="Fora da meta" value={slaDevelopment.outliers.total} subtitle={`${slaDevelopment.outliers.support} suporte · ${slaDevelopment.outliers.factory} desenvolvimento · clique para listar`} info="Itens que já ultrapassaram pelo menos uma meta operacional, incluindo Tasks ainda abertas." accent={aliareColors.error} onClick={()=>openSlaRows("Fora da meta · SLA × OLA",slaDevelopment.outliers.top.map(row=>row.movideskId))} />
                   </KpiGrid>
@@ -434,7 +474,7 @@ export function Coordination() {
                           <Box key={item.priority} onClick={()=>openSlaRows(`SLA × OLA · ${item.priority}`,item.rows)} sx={{ cursor:"pointer", borderRadius:1.5, p:.45, mx:-.45, "&:hover":{ bgcolor:"action.hover" } }}>
                             <Stack direction="row" sx={{ justifyContent: "space-between", mb: .35 }}>
                               <Typography variant="body2" sx={{ fontWeight: 800 }}>{item.priority} · {item.total} item(ns)</Typography>
-                              <Typography variant="caption" color="text.secondary">Suporte {rate(item.supportWithinOla,item.total)}% · Dev {rate(item.factoryWithinOla,item.total)}% · SLA concluído {rate(item.totalWithinSla,item.concluded)}%</Typography>
+                              <Typography variant="caption" color="text.secondary">Suporte {rateLabel(item.supportWithinOla,item.total)} · Dev {rateLabel(item.factoryWithinOla,item.total)} · SLA concluído {rateLabel(item.totalWithinSla,item.concluded)}</Typography>
                             </Stack>
                             <Stack spacing={.35}>
                               <LinearProgress variant="determinate" value={rate(item.supportWithinOla,item.total)} sx={{height:4,borderRadius:4,"& .MuiLinearProgress-bar":{bgcolor:aliareColors.info}}}/>
@@ -445,28 +485,14 @@ export function Coordination() {
                         ))}
                       </Stack>
                     </Box>
-                    <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5, p: 1.5, minHeight: 250 }}>
-                      <Typography sx={{ fontWeight: 850, mb: 1 }}>Tendência mensal de cumprimento</Typography>
-                      <ResponsiveContainer width="100%" height={210}>
-                        <LineChart data={slaDevelopment.monthly} margin={{ top: 8, right: 16, left: -8, bottom: 4 }}>
-                          <CartesianGrid vertical={false} stroke={theme.palette.divider} strokeDasharray="3 3" opacity={.55} />
-                          <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{fontSize:11,fill:theme.palette.text.secondary}} />
-                          <YAxis domain={[0,100]} tickFormatter={(value)=>`${value}%`} axisLine={false} tickLine={false} tick={{fontSize:11,fill:theme.palette.text.secondary}} />
-                          <ReferenceLine y={100} stroke={theme.palette.text.disabled} strokeDasharray="5 5" />
-                          <ChartTooltip contentStyle={{borderRadius:12,border:`1px solid ${theme.palette.divider}`,backgroundColor:theme.palette.background.paper,color:theme.palette.text.primary}} formatter={(value)=>[`${Number(value).toLocaleString("pt-BR",{maximumFractionDigits:1})}%`]} />
-                          <Legend iconType="circle" wrapperStyle={{fontSize:11,paddingTop:8}} />
-                          <Line type="linear" dataKey="supportWithinPct" name="OLA Suporte" stroke={aliareColors.info} strokeWidth={2.5} dot={{r:2}} activeDot={{r:5}} />
-                          <Line type="linear" dataKey="factoryWithinPct" name="OLA Desenvolvimento" stroke={aliareColors.green} strokeWidth={2.5} dot={{r:2}} activeDot={{r:5}} />
-                          <Line type="linear" dataKey="totalWithinPct" name="SLA concluído" stroke={aliareColors.warning} strokeWidth={2.5} dot={{r:2}} activeDot={{r:5}} />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </Box>
+                    <CoordinationSlaTrend rows={slaDevelopment.rows} monthly={slaDevelopment.monthly}
+                      startDate={slaStartDate} endDate={slaEndDate} onInspect={openSlaRows} />
                   </Box>
                   <Box sx={{ display:"grid", gridTemplateColumns:{ xs:"1fr", xl:"1fr 1fr" }, gap:1.25 }}>
                     {[{title:"Por analista",items:slaDevelopment.owners.map(x=>({name:x.owner,...x}))},{title:"Por cliente",items:slaDevelopment.clients.map(x=>({name:x.client,...x}))}].map((group)=>(
                       <Box key={group.title} sx={{ border:"1px solid", borderColor:"divider", borderRadius:2.5, p:1.5 }}>
                         <Typography sx={{ fontWeight:850, mb:1 }}>{group.title}</Typography>
-                        <Stack spacing={.8}>{group.items.slice(0,8).map((item,index)=><Box key={`${item.name}-${index}`} onClick={()=>openSlaRows(`${group.title} · ${item.name}`,item.rows)} sx={{ cursor:"pointer", borderRadius:1.5, p:.45, mx:-.45, "&:hover":{ bgcolor:"action.hover" } }}><Stack direction="row" sx={{ justifyContent:"space-between", gap:1 }}><Typography variant="body2" noWrap sx={{ fontWeight:750 }}>{item.name}</Typography><Typography variant="caption" color="text.secondary">{item.total} · SLA {rate(item.totalWithinSla,item.concluded)}%</Typography></Stack><LinearProgress variant="determinate" value={rate(item.totalWithinSla,item.concluded)} sx={{ height:6,borderRadius:4,mt:.3 }}/></Box>)}</Stack>
+                        <Stack spacing={.8}>{group.items.slice(0,8).map((item,index)=><Box key={`${item.name}-${index}`} onClick={()=>openSlaRows(`${group.title} · ${item.name}`,item.rows)} sx={{ cursor:"pointer", borderRadius:1.5, p:.45, mx:-.45, "&:hover":{ bgcolor:"action.hover" } }}><Stack direction="row" sx={{ justifyContent:"space-between", gap:1 }}><Typography variant="body2" noWrap sx={{ fontWeight:750 }}>{item.name}</Typography><Typography variant="caption" color="text.secondary">{item.total} · SLA {rateLabel(item.totalWithinSla,item.concluded)}</Typography></Stack><LinearProgress variant="determinate" value={rate(item.totalWithinSla,item.concluded)} sx={{ height:6,borderRadius:4,mt:.3 }}/></Box>)}</Stack>
                       </Box>
                     ))}
                   </Box>
@@ -474,7 +500,7 @@ export function Coordination() {
                     Regra operacional: {slaDevelopment.rule.schedule} · conclusão da Task: {slaDevelopment.rule.taskEndState}. Suporte = {slaDevelopment.rule.supportStart ?? "abertura do ticket"} → {slaDevelopment.rule.supportEnd ?? "abertura da Task"}. Fábrica = {slaDevelopment.rule.factoryStart ?? "abertura da Task"} → {slaDevelopment.rule.factoryEnd ?? "Task Concluída"}; enquanto aberta, o consumo é atualizado até o fim do recorte. SLA final usa apenas Tasks concluídas. O índice de saúde é explicável pela fórmula exibida no card e não substitui os indicadores individuais.
                   </Typography>
                 </Stack>
-              ) : <Alert severity="warning">Não foi possível carregar a análise SLA × OLA.</Alert>}
+              ) : <Alert severity="error">{slaError || "Não foi possível carregar a análise SLA × OLA."}</Alert>}
             </CardContent>
           </Card>
           <Card variant="outlined" sx={{ mb: 2, overflow: "hidden" }}>

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { SelectableDonut, SelectableLines } from "./ExecutiveChartControls";
-import type { ClientManagementTicket, ClientInspect } from "./ClientManagementViews";
+import { SelectableDonut } from "./ExecutiveChartControls";
+import { ClientManagementTrend, type ClientManagementTimeline, type ClientManagementTicket, type ClientInspect } from "./ClientManagementViews";
+import { coordinationGrainAdjective } from "../utils/coordinationPeriod";
 import {
   Alert, Box, Card, CardContent, Chip, Divider, FormControl, InputLabel, Link, MenuItem,
   Select, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
@@ -37,10 +38,9 @@ const indicator=(label:string,value:string|number,note?:string,onClick?:()=>void
   {note&&<Typography variant="caption" color="text.secondary">{note}</Typography>}
 </Box>;
 
-type Props={executive:BomJesusExecutiveAudit; clientName:string;rows:ClientManagementTicket[];onInspect?:ClientInspect};
-export function BomJesusExecutiveDashboard({executive:a,clientName,rows,onInspect}:Props){
+type Props={executive:BomJesusExecutiveAudit; clientName:string;rows:ClientManagementTicket[];timeline:ClientManagementTimeline;onInspect?:ClientInspect};
+export function BomJesusExecutiveDashboard({executive:a,clientName,rows,timeline,onInspect}:Props){
   const inspect=(title:string,filter:(row:ClientManagementTicket)=>boolean)=>onInspect?.(title,rows.filter(filter));
-  const month=(iso:string)=>new Date(Date.parse(iso)-3*3600000).toISOString().slice(0,7);
   const [tab,setTab]=useState(0);
   const [query,setQuery]=useState("");
   const [olaStatus,setOlaStatus]=useState("TODOS");
@@ -82,18 +82,8 @@ export function BomJesusExecutiveDashboard({executive:a,clientName,rows,onInspec
         {name:"Não mensurável",value:a.ola.unmeasurable,color:"#97A69B"},
         {name:"Canceladas",value:a.ola.cancelled,color:"#9B3C36"},
       ]} onInspect={name=>inspect("OLA — "+name,r=>r.olaStatus===(name==="Dentro da meta"?"DENTRO":name==="Alertas"?"ALERTA":name==="Canceladas"?"CANCELADA":"NAO_MENSURAVEL"))}/>
-      <SelectableLines title="Evolução mensal da carteira" description="Aberturas e correções vinculadas por mês"
-        data={a.monthly} series={[
-          {key:"tickets",name:"Atendimentos",color:"#197350"},
-          {key:"corrections",name:"Correções",color:"#316885"},
-        ]}
-        onInspect={(m,key)=>inspect("Evolução mensal — "+m,r=>month(r.createdDate)===m&&(key!=="corrections"||r.isCorrectionTask))}/>
-      <SelectableLines title="Tendência dos alertas de OLA" description="Mês de abertura e alertas sujeitos à auditoria"
-        data={a.monthly} series={[
-          {key:"olaAlerts",name:"Alertas OLA",color:"#BD7229"},
-          {key:"corrections",name:"Correções",color:"#197350"},
-        ]}
-        onInspect={(m,key)=>inspect("OLA mensal — "+m,r=>month(r.createdDate)===m&&(key!=="olaAlerts"||r.olaStatus==="ALERTA")&&(key!=="corrections"||r.isCorrectionTask))}/>
+      <ClientManagementTrend title={`Evolução ${coordinationGrainAdjective[timeline.grain]} da carteira`} timeline={timeline} onInspect={onInspect}/>
+      <ClientManagementTrend title={`Tendência ${coordinationGrainAdjective[timeline.grain]} dos alertas de OLA`} timeline={timeline} showOla onInspect={onInspect}/>
     </Box>
     <Alert severity="info" sx={{mb:2}}>Os alertas de OLA usam a criação da Task como referência de passagem. Pausas, urgência histórica e perfil contratual precisam de validação. As reclassificações anteriores ao primeiro registro do HUB não são recuperadas automaticamente pela API pública.</Alert>
     <Box sx={{borderBottom:1,borderColor:"divider",mb:2}}>

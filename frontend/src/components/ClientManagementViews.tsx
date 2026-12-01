@@ -6,6 +6,7 @@ import {
 } from "@mui/material";
 import { SelectableDonut, SelectableHorizontalBars, SelectableLines } from "./ExecutiveChartControls";
 import type { BomJesusExecutiveAudit } from "./BomJesusExecutiveDashboard";
+import { coordinationGrainAdjective, formatCoordinationRange, type groupCoordinationTimeline } from "../utils/coordinationPeriod";
 
 export type ClientManagementTicket = {
   id:number; subject:string; createdDate:string; client:string; category:string;
@@ -62,18 +63,25 @@ const metricCard=(label:string,value:string|number,note:string,attention=false,o
   <Typography variant="caption" color="text.secondary">{note}</Typography>
 </Box>;
 const panelSx={p:2.2,border:"1px solid",borderColor:"divider",borderRadius:2.5,backgroundColor:"background.paper",minWidth:0};
+const rankingGridSx = {
+  display: "grid",
+  gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(2,minmax(0,1fr))" },
+  gap: 2,
+  "& > :last-child:nth-child(odd)": { gridColumn: "1 / -1" },
+};
 function RankedTable({rows,title,metric="tickets",onInspect}:{rows:ClientManagementTicket[];title:Dimension;metric?:Measure;onInspect?:ClientInspect}){
   const ranking=rankTickets(rows,title,metric);
   const [hidden,setHidden]=useState<string[]>([]);
   const [menuAnchor,setMenuAnchor]=useState<HTMLElement|null>(null);
   const shown=ranking.filter(x=>!hidden.includes(x.name));
+  const top=shown.slice(0,10);
   const label=dims.find(x=>x.key===title)?.label??title;
   const measureLabel=measures.find(x=>x.key===metric)?.label??metric;
   const total=shown.reduce((sum,item)=>sum+item.value,0);
   return <Box sx={panelSx}>
     <Stack direction="row" sx={{justifyContent:"space-between",alignItems:"center",mb:1.5}}>
       <Box><Typography variant="subtitle1" sx={{fontWeight:750}}>Ranking por {label.toLocaleLowerCase("pt-BR")}</Typography>
-        <Typography variant="caption" color="text.secondary">{number(shown.length)} de {number(ranking.length)} grupos • base do cliente selecionado</Typography></Box>
+        <Typography variant="caption" color="text.secondary">{number(top.length)} de {number(shown.length)} grupos selecionados · {number(ranking.length)} no recorte</Typography></Box>
       <Button size="small" variant="outlined" sx={{textTransform:"none"}} onClick={e=>setMenuAnchor(e.currentTarget)}>Campos</Button>
       <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={()=>setMenuAnchor(null)}
         slotProps={{paper:{sx:{maxWidth:"min(90vw,420px)",maxHeight:370}}}}>
@@ -89,7 +97,7 @@ function RankedTable({rows,title,metric="tickets",onInspect}:{rows:ClientManagem
     </Stack>
     <TableContainer sx={{maxHeight:340}}><Table stickyHeader size="small">
       <TableHead><TableRow>{["#","Grupo","Tickets",metric==="tickets"?"Correções":measureLabel,"Participação"].map(v=><TableCell key={v} sx={{fontWeight:750,whiteSpace:"nowrap"}}>{v}</TableCell>)}</TableRow></TableHead>
-      <TableBody>{shown.slice(0,10).map((r,i)=><TableRow hover key={r.name}>
+      <TableBody>{top.map((r,i)=><TableRow hover key={r.name}>
         <TableCell sx={{color:"text.secondary"}}>{i+1}</TableCell>
         <TableCell sx={{maxWidth:215}}>
           <Tooltip title={r.name}><Button size="small" color="inherit" onClick={()=>onInspect?.("Ranking — "+label+": "+r.name,rows.filter(ticket=>dimensionOf(ticket,title)===r.name && (metric==="tickets"||measured(ticket,metric)>0)))}
@@ -101,16 +109,61 @@ function RankedTable({rows,title,metric="tickets",onInspect}:{rows:ClientManagem
         <TableCell align="right">{total?(r.value/total*100).toLocaleString("pt-BR",{maximumFractionDigits:1}):"0"}%</TableCell>
       </TableRow>)}</TableBody>
     </Table></TableContainer>
-    {!shown.length&&<Typography sx={{py:3,textAlign:"center"}} color="text.secondary">Sem registros no período.</Typography>}
+    {!shown.length&&<Typography sx={{py:3,textAlign:"center"}} color="text.secondary">{ranking.length?"Nenhum grupo selecionado.":"Sem registros no período."}</Typography>}
   </Box>;
 }
 
 export type ClientInspect=(title:string,tickets:ClientManagementTicket[])=>void;
-export function ClientManagementOverview({rows,audit,onInspect}:{rows:ClientManagementTicket[];audit:BomJesusExecutiveAudit;onInspect?:ClientInspect}){
+export type ClientManagementTimeline = ReturnType<typeof groupCoordinationTimeline<ClientManagementTicket>>;
+
+const volumeSeries = [
+  { key: "tickets", name: "Atendimentos", color: "#197350" },
+  { key: "corrections", name: "Correções", color: "#316885" },
+];
+const olaSeries = [
+  { key: "olaAlerts", name: "Alertas OLA", color: "#BD7229" },
+  { key: "corrections", name: "Correções", color: "#197350" },
+];
+
+export function ClientManagementTrend({ title, timeline, showOla = false, onInspect }: {
+  title: string;
+  timeline: ClientManagementTimeline;
+  showOla?: boolean;
+  onInspect?: ClientInspect;
+}) {
+  const series = showOla ? olaSeries : volumeSeries;
+  const data = timeline.buckets.map(bucket => ({
+    month: bucket.startDate,
+    label: bucket.label,
+    tickets: bucket.items.length,
+    corrections: bucket.items.filter(ticket => ticket.isCorrectionTask).length,
+    olaAlerts: bucket.items.filter(ticket => ticket.olaStatus === "ALERTA").length,
+  }));
+
+  return <SelectableLines
+    title={title}
+    description={showOla ? "Alertas preliminares e correções, pela data de abertura do atendimento" : "Atendimentos pela data de abertura e correções técnicas vinculadas"}
+    data={data}
+    series={series}
+    emptyMessage="Nenhum atendimento no recorte selecionado."
+    onInspect={onInspect && ((key, seriesKey) => {
+      const bucket = timeline.buckets.find(item => item.startDate === key);
+      const selected = series.find(item => item.key === seriesKey);
+      if (!bucket || !selected) return;
+      const tickets = bucket.items.filter(ticket => {
+        if (seriesKey === "corrections") return ticket.isCorrectionTask;
+        if (seriesKey === "olaAlerts") return ticket.olaStatus === "ALERTA";
+        return true;
+      });
+      onInspect(`${selected.name} · ${formatCoordinationRange(bucket)}`, tickets);
+    })}
+  />;
+}
+
+export function ClientManagementOverview({rows,audit,timeline,onInspect}:{rows:ClientManagementTicket[];audit:BomJesusExecutiveAudit;timeline:ClientManagementTimeline;onInspect?:ClientInspect}){
   const categoryRanking=useMemo(()=>rankTickets(rows,"category"),[rows]);
   const correctionsByTicket=useMemo(()=>new Map(audit.corrections.rows.map(x=>[x.ticketId,x.outcome])),[audit]);
   const inspect=(title:string,filter:(r:ClientManagementTicket)=>boolean)=>onInspect?.(title,rows.filter(filter));
-  const month=(iso:string)=>new Date(Date.parse(iso)-3*3600000).toISOString().slice(0,7);
   return <Stack spacing={2}>
     <Box sx={{display:"grid",gridTemplateColumns:{xs:"repeat(2,minmax(0,1fr))",md:"repeat(3,minmax(0,1fr))",xl:"repeat(6,minmax(0,1fr))"},gap:1.5}}>
       {metricCard("Tickets do período",number(rows.length),"Clique para consultar",false,()=>onInspect?.("Todos os atendimentos",rows))}
@@ -147,19 +200,12 @@ export function ClientManagementOverview({rows,audit,onInspect}:{rows:ClientMana
         onInspect={name=>inspect("OLA — "+name,r=>r.olaStatus===(name==="Dentro da meta"?"DENTRO":name==="Alerta"?"ALERTA":name==="Canceladas"?"CANCELADA":"NAO_MENSURAVEL"))}
       />
     </Box>
-    <SelectableLines title="Evolução mensal de atendimentos e correções"
-      description="Volume de tickets abertos no mês e correções técnicas vinculadas"
-      data={audit.monthly} series={[
-        {key:"tickets",name:"Atendimentos",color:"#197350"},
-        {key:"corrections",name:"Correções",color:"#316885"},
-      ]}
-      onInspect={(selectedMonth,series)=>inspect("Evolução "+selectedMonth+" — "+series,r=>
-        month(r.createdDate)===selectedMonth&&(series!=="corrections"||r.isCorrectionTask))}
-    />
-    <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",lg:"1fr 1fr"},gap:2}}>
+    <ClientManagementTrend title={`Evolução ${coordinationGrainAdjective[timeline.grain]} de atendimentos e correções`} timeline={timeline} onInspect={onInspect}/>
+    <Box sx={rankingGridSx}>
       {new Set(rows.map(r=>r.client)).size>1&&<RankedTable rows={rows} title="client" onInspect={onInspect}/>}
       <RankedTable rows={rows} title="status" onInspect={onInspect}/>
       <RankedTable rows={rows} title="service" onInspect={onInspect}/>
+      <RankedTable rows={rows} title="owner" onInspect={onInspect}/>
     </Box>
     <Typography variant="caption" color="text.secondary">
       Percentuais recalculados entre os campos marcados; valores originais preservados. Clique nos indicadores, gráficos ou rankings para consultar os tickets no painel lateral.
@@ -176,7 +222,7 @@ export function ClientManagementRankings({rows,onInspect}:{rows:ClientManagement
         {measures.map(x=><MenuItem key={x.key} value={x.key}>{x.label}</MenuItem>)}
       </TextField>
     </Stack>
-    <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",lg:"repeat(2,minmax(0,1fr))"},gap:2}}>
+    <Box sx={rankingGridSx}>
       {dims.map(d=><RankedTable key={d.key} rows={rows} title={d.key} metric={metric} onInspect={onInspect}/>)}
     </Box>
   </Stack>;
