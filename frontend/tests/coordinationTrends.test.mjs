@@ -12,7 +12,30 @@ const { coordinationPresetRange, coordinationRangeDays, groupCoordinationTimelin
 const { buildCoordinationSlaTrend, measuredCoordinationSlaRows } = await import(moduleUrl(
   compile("coordinationSlaTrend").replace('"./coordinationPeriod"', JSON.stringify(periodUrl)),
 ));
+const { formatSlaCompliance, resolveCoordinationSlaHealth } = await import(moduleUrl(compile("coordinationSlaHealth")));
 const november = { startDate: "2026-11-01", endDate: "2026-11-30" };
+
+test("Saúde SLA × OLA corrige a composição recebida de um backend antigo", () => {
+  const health = {
+    score: 90.7, status: "stable", formula: "25% OLA Suporte + 30% OLA Fábrica + 30% SLA Total + 15% Qualidade dos vínculos",
+    components: [
+      { key: "support", score: 42.9, weight: 25 },
+      { key: "factory", label: "OLA Fábrica", score: 144.4, weight: 30, detail: "13 de 9 concluídas dentro do limite" },
+      { key: "total", score: 88.9, weight: 30 },
+      { key: "data", score: 66.7, weight: 15 },
+    ],
+    alerts: [],
+  };
+  const fixed = resolveCoordinationSlaHealth(health, { factoryWithinOla: 13, bugsWithTask: 14 });
+  assert.equal(fixed.score, 75.3);
+  assert.equal(fixed.status, "attention");
+  assert.deepEqual(fixed.components[1], {
+    key: "factory", label: "OLA Desenvolvimento", score: 92.9, weight: 30, detail: "13 de 14 dentro do limite",
+  });
+  assert.equal(formatSlaCompliance(13, 14), "92,9%");
+  assert.equal(formatSlaCompliance(0, 14), "0%");
+  assert.equal(formatSlaCompliance(0, 0), "N/D");
+});
 
 test("Mês passado usa o mês civil em Brasília, incluindo virada do ano e fevereiro bissexto", () => {
   assert.deepEqual(coordinationPresetRange("lastMonth", new Date("2026-12-01T03:00:00Z")), november);

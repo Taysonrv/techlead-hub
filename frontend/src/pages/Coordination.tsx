@@ -1,6 +1,7 @@
 import { KpiGrid } from "../components/KpiGrid";
 import { ClientExecutiveReportPanel } from "../components/BomJesusReportPanel";
 import { CoordinationFilters } from "../components/CoordinationFilters";
+import { CoordinationSlaCoverage, type CoordinationSlaDataQuality } from "../components/CoordinationSlaCoverage";
 import { CoordinationSlaTrend } from "../components/CoordinationSlaTrend";
 import { ExecutiveSection } from "../components/ExecutiveSection";
 import { AsyncState } from "../components/AsyncState";
@@ -42,6 +43,7 @@ import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { api, getApiErrorMessage } from "../services/api";
 import { aliareColors } from "../theme/theme";
 import { coordinationRangeDays, defaultCoordinationFilters, formatCoordinationRange, type CoordinationFilterValues } from "../utils/coordinationPeriod";
+import { formatSlaCompliance as rateLabel, resolveCoordinationSlaHealth, slaComplianceRate, type CoordinationSlaHealth } from "../utils/coordinationSlaHealth";
 import type { CoordinationSlaMeasurement, SlaMonthlyTrend } from "../utils/coordinationSlaTrend";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 
@@ -101,8 +103,8 @@ type SlaBreakdown = { total:number; concluded:number; openDevelopment:number; av
 type SlaDevelopment = {
   periodDays: number;
   rule: { taskEndState: string; schedule: string; profile: string; supportStart?:string;supportEnd?:string;factoryStart?:string;factoryEnd?:string };
-  dataQuality: { bugsInPeriod: number; linked: number; linkageRate?:number; missingAzure: number; missingTaskCreatedAt: number; missingPriority: number; invalidTimeline?: number };
-  health?:{score:number;status:"stable"|"attention"|"critical";formula:string;components:Array<{key:string;label:string;score:number;weight:number;detail:string}>;alerts:Array<{severity:"warning"|"error";title:string;detail:string}>};
+  dataQuality: CoordinationSlaDataQuality;
+  health?: CoordinationSlaHealth;
   summary: { bugsWithTask: number; concluded: number; openDevelopment: number; avgSupportMinutes: number; avgFactoryMinutes: number; avgTotalMinutes: number; supportWithinOla: number; factoryWithinOla: number; totalWithinSla: number; openFactoryOverOla?: number; openTotalOverSla?: number };
   byPriority: Array<{ priority: string; total: number; concluded: number; avgSupportMinutes: number; avgFactoryMinutes: number; avgTotalMinutes: number; supportWithinOla: number; factoryWithinOla: number; totalWithinSla: number; rows:number[] }>;
   monthly: SlaMonthlyTrend[];
@@ -202,6 +204,7 @@ export function Coordination() {
       setIntegrationHealth(null);
       setSlaLoading(true);
       setSlaDevelopment(null);
+      setSlaError("");
       setCsatLoading(true);
       setCsat(null);
       setSlaDetail(null);
@@ -218,16 +221,21 @@ export function Coordination() {
     const controller = new AbortController();
     summaryRequest.current = controller;
     try {
-      if (showLoading) setLoading(true);
-      setError("");
+      if (showLoading) {
+        setLoading(true);
+        setError("");
+      }
       const response = await api.get<Data>("/coordination/summary", {
         signal: controller.signal, params: { ...periodParams, serviceDays: periodParams.days },
       });
-      if (!controller.signal.aborted) setData(response.data);
-      if (!controller.signal.aborted && !showLoading) setRefreshVersion(value => value + 1);
-    } catch (requestError: unknown) {
       if (controller.signal.aborted) return;
-      setError(getApiErrorMessage(requestError, "Não foi possível carregar a central."));
+      setData(response.data);
+      setError("");
+      if (!showLoading) setRefreshVersion(value => value + 1);
+    } catch (requestError: unknown) {
+      if (!controller.signal.aborted && showLoading) {
+        setError(getApiErrorMessage(requestError, "Não foi possível carregar a central."));
+      }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
@@ -238,24 +246,25 @@ export function Coordination() {
     return () => summaryRequest.current?.abort();
   }, [load]);
 
-  useVisiblePolling(() => load(), 120_000);
+  useVisiblePolling(load, 120_000, { refreshOnFocus: false });
 
+  const hasSummary = data !== null;
   useEffect(() => {
-    if (!data) return;
+    if (!hasSummary) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       api.get("/coordination/productivity-capacity", { params: periodParams, signal: controller.signal })
         .then(response => { if (!controller.signal.aborted) setCapacity(response.data); })
-        .catch(() => { if (!controller.signal.aborted) setCapacity(null); });
+        .catch(() => undefined);
     }, 120);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [data, periodParams, refreshVersion]);
+  }, [hasSummary, periodParams, refreshVersion]);
 
   useEffect(() => {
     const controller = new AbortController();
     api.get<IntegrationHealth>("/coordination/integration-health", { params: periodParams, signal: controller.signal })
       .then(response => { if (!controller.signal.aborted) setIntegrationHealth(response.data); })
-      .catch(() => { if (!controller.signal.aborted) setIntegrationHealth(null); });
+      .catch(() => undefined);
     return () => controller.abort();
   }, [periodParams, refreshVersion]);
 
@@ -275,15 +284,16 @@ export function Coordination() {
 
   useEffect(() => {
     const controller = new AbortController();
-    setSlaLoading(true);
-    setSlaError("");
     api.get<SlaDevelopment>("/coordination/sla-development", {
       params: periodParams, signal: controller.signal,
     })
-      .then(response => { if (!controller.signal.aborted) setSlaDevelopment(response.data); })
+      .then(response => {
+        if (controller.signal.aborted) return;
+        setSlaDevelopment(response.data);
+        setSlaError("");
+      })
       .catch(error => {
         if (controller.signal.aborted) return;
-        setSlaDevelopment(null);
         setSlaError(getApiErrorMessage(error, "Não foi possível carregar a análise SLA × OLA."));
       })
       .finally(() => { if (!controller.signal.aborted) setSlaLoading(false); });
@@ -292,15 +302,14 @@ export function Coordination() {
 
   const formatHours = (minutes: number) => minutes ? `${(minutes / 60).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}h` : "—";
   const clampPercent = (value: number) => Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
-  const rate = (within: number, total: number) => total ? clampPercent(Math.round(within / total * 1000) / 10) : 0;
-  const rateLabel = (within: number, total: number) => total ? `${rate(within, total).toLocaleString("pt-BR")}%` : "N/D";
+  const slaHealth = slaDevelopment ? resolveCoordinationSlaHealth(slaDevelopment.health, slaDevelopment.summary) : undefined;
+  const slaAlerts = slaHealth?.alerts.filter(alert => alert.title !== "Cobertura insuficiente") ?? [];
 
   useEffect(() => {
     const controller = new AbortController();
-    setCsatLoading(true);
     api.get<CsatOverview>("/coordination/csat", { params: periodParams, signal: controller.signal })
       .then(response => { if (!controller.signal.aborted) setCsat(response.data); })
-      .catch(() => { if (!controller.signal.aborted) setCsat(null); })
+      .catch(() => undefined)
       .finally(() => { if (!controller.signal.aborted) setCsatLoading(false); });
     return () => controller.abort();
   }, [periodParams, refreshVersion]);
@@ -453,32 +462,28 @@ export function Coordination() {
         >
           {slaLoading ? <LinearProgress aria-label="Carregando análise SLA × OLA" sx={{ borderRadius: 2 }} /> : slaDevelopment ? (
             <Stack spacing={2}>
-              {slaDevelopment.health && slaDevelopment.rows.length > 0 && <ExecutiveSection
+              {slaHealth && slaDevelopment.rows.length > 0 && <ExecutiveSection
                 title="Saúde SLA × OLA"
                 subtitle="Composição do índice de saúde"
                 action={<Chip size="small"
-                  color={slaDevelopment.health.status === "stable" ? "success" : slaDevelopment.health.status === "attention" ? "warning" : "error"}
-                  label={slaDevelopment.health.score.toLocaleString("pt-BR") + "% · " + ({ stable: "Estável", attention: "Atenção", critical: "Crítico" } as const)[slaDevelopment.health.status]} />}
+                  color={slaHealth.status === "stable" ? "success" : slaHealth.status === "attention" ? "warning" : "error"}
+                  label={slaHealth.score.toLocaleString("pt-BR") + "% · " + ({ stable: "Estável", attention: "Atenção", critical: "Crítico" } as const)[slaHealth.status]} />}
                 accent={aliareColors.green} compact
               >
                 <KpiGrid sx={fourCardGridSx}>
-                  {slaDevelopment.health.components.map(component => <KpiCard key={component.key} density="compact"
+                  {slaHealth.components.map(component => <KpiCard key={component.key} density="compact"
                     title={component.label} value={component.score.toLocaleString("pt-BR") + "%"} subtitle={component.detail}
-                    info={component.weight + "% de peso no índice. " + (slaDevelopment.health?.formula ?? "")}
+                    info={component.weight + "% de peso no índice. " + slaHealth.formula}
                     progress={component.score} onClick={() => setSlaComponentDetail(component)} />)}
                 </KpiGrid>
-                {slaDevelopment.health.alerts.length > 0 && <Stack spacing={.75} sx={{ mt: 1.5 }}>
-                  {slaDevelopment.health.alerts.map((alert, index) => <Alert key={index} severity={alert.severity} variant="outlined">
+                {slaAlerts.length > 0 && <Stack spacing={.75} sx={{ mt: 1.5 }}>
+                  {slaAlerts.map(alert => <Alert key={alert.title} severity={alert.severity} variant="outlined">
                     <Typography sx={{ fontWeight: 800 }}>{alert.title}</Typography>
                     <Typography variant="body2">{alert.detail}</Typography>
                   </Alert>)}
                 </Stack>}
               </ExecutiveSection>}
-              {slaDevelopment.dataQuality.bugsInPeriod > 0 && <Alert
-                severity={slaDevelopment.dataQuality.linked < slaDevelopment.dataQuality.bugsInPeriod ? "warning" : "success"} variant="outlined">
-                Cobertura: {slaDevelopment.dataQuality.linked}/{slaDevelopment.dataQuality.bugsInPeriod} correções vinculadas.
-                Sem Azure: {slaDevelopment.dataQuality.missingAzure} · sem abertura da Task: {slaDevelopment.dataQuality.missingTaskCreatedAt} · sem prioridade: {slaDevelopment.dataQuality.missingPriority} · linha temporal inválida: {slaDevelopment.dataQuality.invalidTimeline ?? 0}.
-              </Alert>}
+              <CoordinationSlaCoverage data={slaDevelopment.dataQuality} />
               <KpiGrid sx={fiveCardGridSx}>
                 <KpiCard density="compact" title="OLA Suporte" value={rateLabel(slaDevelopment.summary.supportWithinOla, slaDevelopment.summary.bugsWithTask)}
                   subtitle={formatHours(slaDevelopment.summary.avgSupportMinutes) + " em média"} info="Da abertura do ticket até a abertura da Task."
@@ -494,7 +499,7 @@ export function Coordination() {
                 <KpiCard density="compact" title="Em desenvolvimento" value={slaDevelopment.summary.openDevelopment}
                   subtitle={(slaDevelopment.summary.openFactoryOverOla ?? 0) + " acima do OLA"}
                   info="Correções com Task ainda aberta." accent={aliareColors.purple}
-                  onClick={() => openSlaRows("Em desenvolvimento · Tasks abertas", slaDevelopment.rows.filter(row => !/(conclu|closed|done|resolved)/i.test(row.taskState ?? "")).map(row => row.movideskId))} />
+                  onClick={() => openSlaRows("Em desenvolvimento · Tasks abertas", slaDevelopment.rows.filter(row => !row.taskConcludedAt).map(row => row.movideskId))} />
                 <KpiCard density="compact" title="Fora da meta" value={slaDevelopment.outliers.total}
                   subtitle={slaDevelopment.outliers.support + " suporte · " + slaDevelopment.outliers.factory + " desenvolvimento"}
                   info="Itens que ultrapassaram pelo menos uma meta operacional, incluindo Tasks abertas." accent={aliareColors.error}
@@ -541,7 +546,7 @@ export function Coordination() {
                             {item.total} · {rateLabel(item.totalWithinSla, item.concluded)}
                           </Typography>
                         </Stack>
-                        {item.concluded > 0 && <LinearProgress variant="determinate" value={rate(item.totalWithinSla, item.concluded)}
+                        {item.concluded > 0 && <LinearProgress variant="determinate" value={slaComplianceRate(item.totalWithinSla, item.concluded) ?? 0}
                           sx={{ mt: .5, height: 5, borderRadius: 4 }} />}
                       </Box>
                     </Button>)}
@@ -951,8 +956,26 @@ export function Coordination() {
         <DetailPanelHeader eyebrow="Metodologia" title="SLA × OLA · Suporte x Desenvolvimento" onClose={()=>setSlaInfoDrawerOpen(false)}/>
         <Stack spacing={1.5} sx={{p:2}}>
           <Alert severity="info" variant="outlined">Análise preliminar, dependente da qualidade dos vínculos e timestamps disponíveis.</Alert>
-          <DetailSection title="Etapas da linha do tempo"><DetailFieldGrid fields={[["OLA Suporte","Abertura do ticket Movidesk → abertura da Task no Azure"],["OLA Desenvolvimento","Abertura da Task → conclusão no Azure"],["SLA final","Tempo total; calculado apenas para Tasks concluídas"],["Tasks abertas","Consumo acumulado até o fim do recorte para identificar risco"]]}/></DetailSection>
-          {slaDevelopment&&<DetailSection title="Qualidade dos dados"><DetailFieldGrid fields={[["Correções no período",slaDevelopment.dataQuality.bugsInPeriod],["Vinculadas",slaDevelopment.dataQuality.linked],["Sem Azure",slaDevelopment.dataQuality.missingAzure],["Sem abertura da Task",slaDevelopment.dataQuality.missingTaskCreatedAt],["Sem prioridade",slaDevelopment.dataQuality.missingPriority],["Linha temporal inválida",slaDevelopment.dataQuality.invalidTimeline??0],["Calendário",slaDevelopment.rule.schedule],["Estado de conclusão",slaDevelopment.rule.taskEndState]]}/></DetailSection>}
+          <DetailSection title="Etapas da linha do tempo">
+            <DetailFieldGrid fields={[
+              ["OLA Suporte", "Abertura do ticket Movidesk → abertura da Task no Azure"],
+              ["OLA Desenvolvimento", "Tasks com medição dentro do limite ÷ Tasks com medição, incluindo abertas"],
+              ["SLA final", "Tempo total das Tasks concluídas"],
+              ["Tasks abertas", "Tempo de desenvolvimento acumulado até o fim do recorte"],
+            ]} />
+          </DetailSection>
+          {slaDevelopment && <DetailSection title="Qualidade dos dados">
+            <DetailFieldGrid fields={[
+              ["Bugs no período", slaDevelopment.dataQuality.bugsInPeriod],
+              ["Bugs com medição", slaDevelopment.dataQuality.linked],
+              ["Sem Task Azure elegível", slaDevelopment.dataQuality.missingAzure],
+              ["Sem abertura da Task", slaDevelopment.dataQuality.missingTaskCreatedAt],
+              ["Sem prioridade", slaDevelopment.dataQuality.missingPriority],
+              ["Linha temporal inválida", slaDevelopment.dataQuality.invalidTimeline ?? 0],
+              ["Calendário", slaDevelopment.rule.schedule],
+              ["Estado de conclusão", slaDevelopment.rule.taskEndState],
+            ]} />
+          </DetailSection>}
           <Typography variant="body2" color="text.secondary">Feriados, pausas e exceções precisam ser validados antes de tratar os resultados como SLA oficial.</Typography>
         </Stack>
       </Drawer>

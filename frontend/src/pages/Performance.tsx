@@ -79,6 +79,7 @@ import {
   type DeadlineLevel,
   type ServiceLevelResult,
 } from "../utils/serviceLevel";
+import { formatSlaCompliance } from "../utils/coordinationSlaHealth";
 import { calculateTimestampSla } from "../utils/timestampSla";
 import { auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
 
@@ -674,7 +675,11 @@ export function Performance() {
       {executiveQuality && <>
         <PerformanceKpi title="Nota CSAT média" value={executiveQuality.csat.summary.responses ? executiveQuality.csat.summary.average.toLocaleString("pt-BR",{maximumFractionDigits:2}) : "—"} description={`${executiveQuality.csat.summary.responses} resposta(s) · ${executiveQuality.csat.summary.positivePct}% notas 4–5`} accent={aliareColors.green} info={{ title:"CSAT", summary:"Média das avaliações de satisfação vinculadas aos tickets SIMER.", calculation:"Média das notas respondidas; o percentual positivo considera notas 4 e 5.", source:"Pesquisa de Satisfação Movidesk", reference:"MovideskSurveyResponse", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
         <PerformanceKpi title="OLA Suporte" value={executiveQuality.sla.summary.bugsWithTask ? `${Math.round(executiveQuality.sla.summary.supportWithinOla/executiveQuality.sla.summary.bugsWithTask*1000)/10}%` : "—"} description="Ticket → abertura da Task" accent={aliareColors.info} info={{ title:"OLA Suporte", summary:"Cumprimento do prazo interno da etapa de suporte antes do encaminhamento ao desenvolvimento.", calculation:"Ticket aberto → abertura da Task, conforme meta da prioridade.", source:"Movidesk + Azure DevOps", reference:"Timestamps do Ticket e da Task", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
-        <PerformanceKpi title="OLA Desenvolvimento" value={executiveQuality.sla.summary.concluded ? `${Math.round(executiveQuality.sla.summary.factoryWithinOla/executiveQuality.sla.summary.concluded*1000)/10}%` : "—"} description="Task → conclusão no Azure" accent={aliareColors.green} info={{ title:"OLA Desenvolvimento", summary:"Cumprimento do prazo interno da etapa de desenvolvimento.", calculation:"Abertura da Task → estado Concluída, conforme meta da prioridade.", source:"Azure DevOps", reference:"Timestamps da Task", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
+        <PerformanceKpi title="OLA Desenvolvimento"
+          value={formatSlaCompliance(executiveQuality.sla.summary.factoryWithinOla, executiveQuality.sla.summary.bugsWithTask)}
+          description="Tasks abertas e concluídas" accent={aliareColors.green}
+          info={{ title:"OLA Desenvolvimento", summary:"Cumprimento do prazo interno da etapa de desenvolvimento.", calculation:"Da abertura da Task até a conclusão. Para Tasks abertas, considera o tempo até o fim do período.", source:"Azure DevOps", reference:"Timestamps da Task", periodRule:"Visão consolidada dos últimos 180 dias." }}
+          onClick={()=>navigate("/coordenacao")} />
         <PerformanceKpi title="SLA ponta a ponta" value={executiveQuality.sla.summary.concluded ? `${Math.round(executiveQuality.sla.summary.totalWithinSla/executiveQuality.sla.summary.concluded*1000)/10}%` : "—"} description="Suporte + Desenvolvimento" accent={aliareColors.warning} info={{ title:"SLA ponta a ponta", summary:"Cumprimento do prazo total do fluxo dos tickets vinculados ao desenvolvimento.", calculation:"Tempo de Suporte + tempo de Desenvolvimento, conforme meta da prioridade.", source:"Movidesk + Azure DevOps", reference:"Ticket → Task → Concluída", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
       </>}
       </KpiGrid>

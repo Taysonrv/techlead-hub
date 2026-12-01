@@ -330,28 +330,76 @@ export class CoordinationService {
       where: scopedTicketWhere({ AND: [{ isDeleted: false, createdDate: { gte: since, lte: until } }, simerClientTicketScope()] }),
       select: { movideskId:true, subject:true, category:true, client:true, owner:true, urgency:true, createdDate:true, taskNumber:true, taskStatus:true, taskTitle:true, taskType:true }
     });
-    const bugTickets=tickets.filter(t=>isBug(t.category,t.taskType));
-    const ids=[...new Set(bugTickets.map(t=>t.taskNumber).filter((x):x is number=>Boolean(x)))];
-    const movideskIds=bugTickets.map(t=>t.movideskId);
-    const items=bugTickets.length ? await prisma.azureWorkItem.findMany({
-      where:scopedAzureWhere({OR:[...(ids.length?[{id:{in:ids}}]:[]),...(movideskIds.length?[{movideskTicket:{in:movideskIds}}]:[])]}),
-      select:{id:true,state:true,azureCreatedAt:true,stateChangedAt:true,azureChangedAt:true,azureClosedAt:true,title:true,movideskTicket:true,criticality:true}
+    const bugTickets = tickets.filter(ticket => isBug(ticket.category, ticket.taskType));
+    const taskIds = [...new Set(bugTickets.flatMap(ticket => ticket.taskNumber ? [ticket.taskNumber] : []))];
+    const movideskIds = bugTickets.map(ticket => ticket.movideskId);
+    const ticketIds = new Set(movideskIds);
+    const items = bugTickets.length ? await prisma.azureWorkItem.findMany({
+      where: scopedAzureWhere({ OR: [
+        { id: { in: taskIds } },
+        { movideskTicket: { in: movideskIds } },
+        { participantMovideskTickets: { not: null } },
+      ] }),
+      orderBy: { id: "asc" },
+      select: {
+        id: true, state: true, azureCreatedAt: true, stateChangedAt: true, azureChangedAt: true, azureClosedAt: true,
+        title: true, movideskTicket: true, participantMovideskTickets: true, criticality: true,
+      },
     }) : [];
-    const byId=new Map(items.map(x=>[x.id,x]));
-    const byTicket=new Map(items.filter(x=>x.movideskTicket).map(x=>[x.movideskTicket!,x]));
-    let missingAzure=0,missingTaskCreatedAt=0,missingPriority=0,invalidTimeline=0;
-    const rows = bugTickets.flatMap(ticket => {
-      const workItem = (ticket.taskNumber ? byId.get(ticket.taskNumber) : undefined) ?? byTicket.get(ticket.movideskId);
-      if (!workItem) { missingAzure++; return []; }
-      if (!workItem.azureCreatedAt) { missingTaskCreatedAt++; return []; }
+    const byId = new Map(items.map(item => [item.id, item]));
+    const byTicket = new Map<number, (typeof items)[number]>();
+    const byParticipant = new Map<number, (typeof items)[number] | null>();
+    for (const item of items) {
+      if (item.movideskTicket && ticketIds.has(item.movideskTicket)) byTicket.set(item.movideskTicket, item);
+      const participants = new Set((item.participantMovideskTickets?.match(/\d+/g) ?? []).map(Number));
+      for (const id of participants) {
+        if (ticketIds.has(id)) byParticipant.set(id, byParticipant.has(id) ? null : item);
+      }
+    }
+    const matches = bugTickets.map(ticket => ({
+      ticket,
+      workItem: (ticket.taskNumber ? byId.get(ticket.taskNumber) : undefined)
+        ?? byTicket.get(ticket.movideskId) ?? byParticipant.get(ticket.movideskId),
+    }));
+    const unmatched = matches.filter(({ workItem }) => workItem === undefined);
+    // Para diagnosticar um vínculo excluído pelo escopo, só precisamos saber se a referência existe.
+    const localReferences = unmatched.length ? await prisma.azureWorkItem.findMany({
+      where: { OR: [
+        { id: { in: unmatched.flatMap(({ ticket }) => ticket.taskNumber ? [ticket.taskNumber] : []) } },
+        { movideskTicket: { in: unmatched.map(({ ticket }) => ticket.movideskId) } },
+      ] },
+      select: { id: true, movideskTicket: true },
+    }) : [];
+    const localTaskIds = new Set(localReferences.map(item => item.id));
+    const localTicketIds = new Set(localReferences.map(item => item.movideskTicket));
+    type CoverageReason = "noTaskLink" | "taskNotInLocalBase" | "taskOutsideScope" | "ambiguousTaskLink"
+      | "missingTaskCreatedAt" | "missingPriority" | "invalidTimeline";
+    const coverageCases: Array<{
+      movideskId: number; subject: string; client: string | null; taskNumber: number | null; reason: CoverageReason;
+    }> = [];
+    const rows = matches.flatMap(({ ticket, workItem }) => {
+      function exclude(reason: CoverageReason) {
+        coverageCases.push({
+          movideskId: ticket.movideskId, subject: ticket.subject, client: ticket.client,
+          taskNumber: workItem?.id ?? ticket.taskNumber, reason,
+        });
+        return [];
+      }
+      if (workItem === null) return exclude("ambiguousTaskLink");
+      if (!workItem) {
+        if ((ticket.taskNumber && localTaskIds.has(ticket.taskNumber)) || localTicketIds.has(ticket.movideskId)) {
+          return exclude("taskOutsideScope");
+        }
+        return exclude(ticket.taskNumber ? "taskNotInLocalBase" : "noTaskLink");
+      }
+      if (!workItem.azureCreatedAt) return exclude("missingTaskCreatedAt");
       const priority = mapPriority(ticket.urgency, workItem.criticality);
-      if (!priority) { missingPriority++; return []; }
+      if (!priority) return exclude("missingPriority");
       // stateChangedAt registra a transição para Concluída. A data de fechamento é um fallback.
       const concludedAt = isConcluded(workItem.state, ticket.taskStatus)
         ? workItem.stateChangedAt ?? workItem.azureClosedAt ?? workItem.azureChangedAt : null;
       if (workItem.azureCreatedAt < ticket.createdDate || (concludedAt && concludedAt < workItem.azureCreatedAt)) {
-        invalidTimeline++;
-        return [];
+        return exclude("invalidTimeline");
       }
       const supportMinutes = slaBusinessMinutes(ticket.createdDate, workItem.azureCreatedAt);
       const factoryMinutes = slaBusinessMinutes(workItem.azureCreatedAt, concludedAt ?? until);
@@ -400,31 +448,45 @@ export class CoordinationService {
     const monthKey=(date:Date)=>date.toISOString().slice(0,7);
     const monthLabel=(key:string)=>{const [year,month]=key.split("-");return new Intl.DateTimeFormat("pt-BR",{month:"short",year:"2-digit",timeZone:"UTC"}).format(new Date(Date.UTC(Number(year),Number(month)-1,1))).replace(".","");};
     const monthly=[...new Set(rows.map(r=>monthKey(r.taskCreatedAt)))].sort().map(month=>{const group=rows.filter(r=>monthKey(r.taskCreatedAt)===month);const completed=group.filter(r=>r.taskConcludedAt);return{month,label:monthLabel(month),total:group.length,concluded:completed.length,avgSupportMinutes:avg(group.map(r=>r.supportMinutes)),avgFactoryMinutes:avg(completed.map(r=>r.factoryMinutes!)),avgTotalMinutes:avg(completed.map(r=>r.totalMinutes!)),supportWithinPct:group.length?Math.round(group.filter(r=>r.supportPct<=100).length/group.length*1000)/10:0,factoryWithinPct:completed.length?Math.round(completed.filter(r=>(r.factoryPct??Infinity)<=100).length/completed.length*1000)/10:0,totalWithinPct:completed.length?Math.round(completed.filter(r=>(r.totalPct??Infinity)<=100).length/completed.length*1000)/10:0}});
-    const summary={bugsWithTask:rows.length,concluded:done.length,openDevelopment:rows.length-done.length,avgSupportMinutes:avg(rows.map(r=>r.supportMinutes)),avgFactoryMinutes:avg(rows.map(r=>r.factoryMinutes!)),avgTotalMinutes:avg(done.map(r=>r.totalMinutes!)),supportWithinOla:rows.filter(r=>r.supportPct<=100).length,factoryWithinOla:rows.filter(r=>(r.factoryPct??Infinity)<=100).length,totalWithinSla:done.filter(r=>(r.totalPct??Infinity)<=100).length,openFactoryOverOla:rows.filter(r=>!r.taskConcludedAt&&(r.factoryPct??0)>100).length,openTotalOverSla:rows.filter(r=>!r.taskConcludedAt&&(r.totalPct??0)>100).length};
-    const pct=(value:number,total:number)=>total?Math.round(value/total*1000)/10:0;
-    const linkageRate=bugTickets.length?Math.round(rows.length/bugTickets.length*1000)/10:0;
-    const supportRate=pct(summary.supportWithinOla,rows.length);
-    const factoryRate=pct(summary.factoryWithinOla,rows.length);
-    const totalRate=pct(summary.totalWithinSla,done.length);
-    const dataQualityRate=bugTickets.length?Math.round(rows.length/bugTickets.length*1000)/10:100;
-    const healthScore=Math.round((supportRate*.25+factoryRate*.30+totalRate*.30+dataQualityRate*.15)*10)/10;
-    const health={
+    const totals = summarize(rows);
+    const summary = {
+      bugsWithTask: totals.total, concluded: totals.concluded, openDevelopment: totals.openDevelopment,
+      avgSupportMinutes: totals.avgSupportMinutes, avgFactoryMinutes: totals.avgFactoryMinutes,
+      avgTotalMinutes: avg(done.map(row => row.totalMinutes)),
+      supportWithinOla: totals.supportWithinOla, factoryWithinOla: totals.factoryWithinOla, totalWithinSla: totals.totalWithinSla,
+      openFactoryOverOla: rows.filter(row => !row.taskConcludedAt && row.factoryPct > 100).length,
+      openTotalOverSla: rows.filter(row => !row.taskConcludedAt && row.totalPct > 100).length,
+    };
+    const pct = (within: number, total: number) => total ? Math.round(within / total * 1_000) / 10 : 0;
+    const linkageRate = pct(rows.length, bugTickets.length);
+    const coverageThreshold = 80;
+    const missingTaskCreatedAt = coverageCases.filter(item => item.reason === "missingTaskCreatedAt").length;
+    const missingPriority = coverageCases.filter(item => item.reason === "missingPriority").length;
+    const invalidTimeline = coverageCases.filter(item => item.reason === "invalidTimeline").length;
+    const missingAzure = coverageCases.length - missingTaskCreatedAt - missingPriority - invalidTimeline;
+    const components = [
+      { key: "support", label: "OLA Suporte", score: pct(summary.supportWithinOla, summary.bugsWithTask), weight: 25, detail: `${summary.supportWithinOla} de ${summary.bugsWithTask} dentro do limite` },
+      { key: "factory", label: "OLA Desenvolvimento", score: pct(summary.factoryWithinOla, summary.bugsWithTask), weight: 30, detail: `${summary.factoryWithinOla} de ${summary.bugsWithTask} dentro do limite` },
+      { key: "total", label: "SLA Total", score: pct(summary.totalWithinSla, summary.concluded), weight: 30, detail: `${summary.totalWithinSla} de ${summary.concluded} concluídas dentro do limite` },
+      { key: "data", label: "Qualidade dos vínculos", score: bugTickets.length ? linkageRate : 100, weight: 15, detail: `${rows.length} de ${bugTickets.length} Bugs com dados suficientes para cálculo` },
+    ];
+    const healthScore = Math.round(components.reduce((sum, item) => sum + item.score * item.weight, 0) / 10) / 10;
+    const health = {
       score:healthScore,
       status:healthScore>=85?"stable":healthScore>=70?"attention":"critical",
-      formula:"25% OLA Suporte + 30% OLA Fábrica + 30% SLA Total + 15% Qualidade dos vínculos",
-      components:[
-        {key:"support",label:"OLA Suporte",score:supportRate,weight:25,detail:`${summary.supportWithinOla} de ${rows.length} dentro do limite`},
-        {key:"factory",label:"OLA Fábrica",score:factoryRate,weight:30,detail:`${summary.factoryWithinOla} de ${rows.length} dentro do limite`},
-        {key:"total",label:"SLA Total",score:totalRate,weight:30,detail:`${summary.totalWithinSla} de ${done.length} concluídas dentro do limite`},
-        {key:"data",label:"Qualidade dos vínculos",score:dataQualityRate,weight:15,detail:`${rows.length} de ${bugTickets.length} Bugs com dados suficientes para cálculo`}
-      ],
+      formula:"25% OLA Suporte + 30% OLA Desenvolvimento + 30% SLA Total + 15% Qualidade dos vínculos",
+      components,
       alerts:[
-        ...(summary.openFactoryOverOla?[{severity:"warning",title:"Fábrica acima do OLA",detail:`${summary.openFactoryOverOla} item(ns) ainda aberto(s) já ultrapassaram o limite de Fábrica.`}]:[]),
+        ...(summary.openFactoryOverOla?[{severity:"warning",title:"Desenvolvimento acima do OLA",detail:`${summary.openFactoryOverOla} Task(s) aberta(s) acima do limite de desenvolvimento.`}]:[]),
         ...(summary.openTotalOverSla?[{severity:"error",title:"SLA total em risco",detail:`${summary.openTotalOverSla} item(ns) aberto(s) já ultrapassaram o limite total.`}]:[]),
-        ...(linkageRate<80?[{severity:"warning",title:"Cobertura insuficiente",detail:`Apenas ${linkageRate}% dos Bugs do período possuem dados completos para o fluxo Ticket → Task.`}]:[])
+        ...(bugTickets.length && linkageRate < coverageThreshold?[{severity:"warning",title:"Cobertura insuficiente",detail:`Apenas ${linkageRate.toLocaleString("pt-BR")}% dos Bugs do período possuem dados completos para o fluxo Ticket → Task.`}]:[])
       ]
     };
-    return { periodDays: days, period:{start:since,end:until}, rule:{taskEndState:"Concluida",schedule:"Seg-Sex 08:00-18:00",profile:"PADRAO",supportStart:"Abertura do Ticket",supportEnd:"Abertura da Task",factoryStart:"Abertura da Task",factoryEnd:"Task Concluída"}, dataQuality:{bugsInPeriod:bugTickets.length,linked:rows.length,linkageRate,missingAzure,missingTaskCreatedAt,missingPriority,invalidTimeline}, summary, health, byPriority, owners, clients, monthly, outliers, rows };
+    const dataQuality = {
+      bugsInPeriod: bugTickets.length, linked: rows.length, linkageRate, coverageThreshold,
+      missingAzure, missingTaskCreatedAt, missingPriority, invalidTimeline, cases: coverageCases,
+    };
+    return { periodDays: days, period:{start:since,end:until}, rule:{taskEndState:"Concluida",schedule:"Seg-Sex 08:00-18:00",profile:"PADRAO",supportStart:"Abertura do Ticket",supportEnd:"Abertura da Task",factoryStart:"Abertura da Task",factoryEnd:"Task Concluída"}, dataQuality, summary, health, byPriority, owners, clients, monthly, outliers, rows };
   }
 
   async serviceIntelligence(filters: { client?: string; analyst?: string; months?: number; startDate?: string; endDate?: string } = {}) {
