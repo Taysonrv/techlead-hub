@@ -31,12 +31,7 @@ function Selector({parts,visible,toggle,all,clear,onInspect}:{
   parts:Array<{name:string;color:string;detail?:string;key?:string}>;
   visible:Set<string>;toggle:(key:string)=>void;all:()=>void;clear:()=>void;onInspect?:(key:string)=>void;
 }){
-  return <Stack spacing={.65} sx={{mt:1.2}}>
-    <Stack direction="row" sx={{gap:.8,flexWrap:"wrap",alignItems:"center"}}>
-      <Button size="small" variant="text" onClick={all} sx={{textTransform:"none",fontWeight:700}}>Mostrar todos</Button>
-      <Button size="small" variant="text" color="inherit" onClick={clear} sx={{textTransform:"none"}}>Ocultar todos</Button>
-      <Typography variant="caption" color="text.secondary">Clique na legenda para ocultar ou reexibir</Typography>
-    </Stack>
+  return <Stack direction={{ xs: "column", md: "row" }} sx={{ mt: 1, gap: .65, alignItems: { md: "center" }, justifyContent: "space-between" }}>
     <Stack direction="row" sx={{gap:.4,flexWrap:"wrap",alignItems:"center",maxHeight:170,overflowY:"auto"}}>
       {parts.map(part=><Tooltip key={part.key??part.name} title={part.detail??""} disableHoverListener={!part.detail}>
         <Box component="span" sx={{display:"inline-flex",alignItems:"center",minWidth:0}}>
@@ -59,6 +54,10 @@ function Selector({parts,visible,toggle,all,clear,onInspect}:{
           </IconButton>}
         </Box>
       </Tooltip>)}
+    </Stack>
+    <Stack direction="row" sx={{gap:.5,flexWrap:"wrap",alignItems:"center",flexShrink:0}}>
+      <Button size="small" variant="text" onClick={all} sx={{textTransform:"none",fontWeight:700}}>Mostrar todos</Button>
+      <Button size="small" variant="text" color="inherit" onClick={clear} sx={{textTransform:"none"}}>Ocultar todos</Button>
     </Stack>
   </Stack>;
 }
@@ -128,7 +127,7 @@ export function SelectableLines({title,description,data,series,onInspect,embedde
     />
     {data.length > 0 && <>
       {onInspect && <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>
-        Clique no ponto do gráfico para consultar o período e a série.
+        Selecione uma medição para consultar os registros.
       </Typography>}
       <Selector parts={series.map(s => ({name:s.name,key:s.key,color:s.color}))} visible={choice.visible}
         toggle={choice.toggle} all={choice.all} clear={choice.clear}/>

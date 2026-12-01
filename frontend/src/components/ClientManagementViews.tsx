@@ -5,8 +5,13 @@ import {
   TableRow, TextField, Tooltip, Typography,
 } from "@mui/material";
 import { SelectableDonut, SelectableHorizontalBars, SelectableLines } from "./ExecutiveChartControls";
+import { ExecutiveSection } from "./ExecutiveSection";
+import { KpiCard } from "./KpiCard";
+import { KpiGrid } from "./KpiGrid";
 import type { BomJesusExecutiveAudit } from "./BomJesusExecutiveDashboard";
 import { coordinationGrainAdjective, formatCoordinationRange, type groupCoordinationTimeline } from "../utils/coordinationPeriod";
+import { aliareColors } from "../theme/theme";
+import { analyticalPanelSx } from "../theme/layoutTokens";
 
 export type ClientManagementTicket = {
   id:number; subject:string; createdDate:string; client:string; category:string;
@@ -54,15 +59,7 @@ const rankTickets=(rows:ClientManagementTicket[],dim:Dimension,measure:Measure="
 const number=(n:number)=>n.toLocaleString("pt-BR");
 const formatDate=(iso:string)=>new Date(iso).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"});
 const ticketLink=(id:number)=><Link href={`/tickets?movidesk=${id}`} underline="hover" sx={{fontWeight:700}}>#{id}</Link>;
-const metricCard=(label:string,value:string|number,note:string,attention=false,onClick?:()=>void)=><Box key={label}
-  role={onClick?"button":undefined} tabIndex={onClick?0:undefined} onClick={onClick}
-  onKeyDown={onClick?event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();onClick();}}:undefined}
-  sx={{minWidth:0,p:2,borderRadius:2.5,border:"1px solid",borderColor:"divider",backgroundColor:"background.paper",display:"flex",flexDirection:"column",gap:1,cursor:onClick?"pointer":undefined,"&:hover":onClick?{borderColor:"primary.main",boxShadow:2}:undefined}}>
-  <Typography variant="caption" color="text.secondary" sx={{fontWeight:600}}>{label}</Typography>
-  <Typography variant="h5" sx={{fontWeight:800,color:attention?"warning.main":"text.primary",fontVariantNumeric:"tabular-nums"}}>{value}</Typography>
-  <Typography variant="caption" color="text.secondary">{note}</Typography>
-</Box>;
-const panelSx={p:2.2,border:"1px solid",borderColor:"divider",borderRadius:2.5,backgroundColor:"background.paper",minWidth:0};
+const panelSx = { ...analyticalPanelSx, height: "auto", p: { xs: 1.5, md: 2 } } as const;
 const rankingGridSx = {
   display: "grid",
   gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(2,minmax(0,1fr))" },
@@ -150,24 +147,27 @@ export function ClientManagementTrend({ title, timeline, showOla = false, onInsp
     olaAlerts: bucket.items.filter(ticket => ticket.olaStatus === "ALERTA").length,
   }));
 
-  return <SelectableLines
+  return <ExecutiveSection
     title={title}
-    description={showOla ? "Alertas preliminares e correções, pela data de abertura do atendimento" : "Atendimentos pela data de abertura e correções técnicas vinculadas"}
-    data={data}
-    series={series}
-    emptyMessage="Nenhum atendimento no recorte selecionado."
-    onInspect={onInspect && ((key, seriesKey) => {
-      const bucket = timeline.buckets.find(item => item.startDate === key);
-      const selected = series.find(item => item.key === seriesKey);
-      if (!bucket || !selected) return;
-      const tickets = bucket.items.filter(ticket => {
-        if (seriesKey === "corrections") return ticket.isCorrectionTask;
-        if (seriesKey === "olaAlerts") return ticket.olaStatus === "ALERTA";
-        return true;
-      });
-      onInspect(`${selected.name} · ${formatCoordinationRange(bucket)}`, tickets);
-    })}
-  />;
+    subtitle={showOla ? "Alertas preliminares e correções pela abertura do atendimento" : "Atendimentos pela data de abertura e correções técnicas vinculadas"}
+    accent={showOla ? aliareColors.warning : aliareColors.green}
+    compact
+  >
+    <SelectableLines title="" description="" embedded data={data} series={series}
+      emptyMessage="Nenhum atendimento no recorte selecionado."
+      onInspect={onInspect && ((key, seriesKey) => {
+        const bucket = timeline.buckets.find(item => item.startDate === key);
+        const selected = series.find(item => item.key === seriesKey);
+        if (!bucket || !selected) return;
+        const tickets = bucket.items.filter(ticket => {
+          if (seriesKey === "corrections") return ticket.isCorrectionTask;
+          if (seriesKey === "olaAlerts") return ticket.olaStatus === "ALERTA";
+          return true;
+        });
+        onInspect(`${selected.name} · ${formatCoordinationRange(bucket)}`, tickets);
+      })}
+    />
+  </ExecutiveSection>;
 }
 
 export function ClientManagementOverview({rows,audit,timeline,onInspect}:{rows:ClientManagementTicket[];audit:BomJesusExecutiveAudit;timeline:ClientManagementTimeline;onInspect?:ClientInspect}){
@@ -175,14 +175,27 @@ export function ClientManagementOverview({rows,audit,timeline,onInspect}:{rows:C
   const correctionsByTicket=useMemo(()=>new Map(audit.corrections.rows.map(x=>[x.ticketId,x.outcome])),[audit]);
   const inspect=(title:string,filter:(r:ClientManagementTicket)=>boolean)=>onInspect?.(title,rows.filter(filter));
   return <Stack spacing={2}>
-    <Box sx={{display:"grid",gridTemplateColumns:{xs:"repeat(2,minmax(0,1fr))",md:"repeat(3,minmax(0,1fr))",xl:"repeat(6,minmax(0,1fr))"},gap:1.5}}>
-      {metricCard("Tickets do período",number(rows.length),"Clique para consultar",false,()=>onInspect?.("Todos os atendimentos",rows))}
-      {metricCard("Categorias Bug",number(audit.matrix.bugCategory),"Categoria atual Movidesk",false,()=>inspect("Categoria Bug",r=>r.category.toLocaleLowerCase("pt-BR").trim()==="bug"))}
-      {metricCard("Correções vinculadas",number(audit.corrections.tickets),String(audit.corrections.distinctTasks)+" Tasks distintas",false,()=>inspect("Correções vinculadas",r=>r.isCorrectionTask))}
-      {metricCard("Correções concluídas",number(audit.corrections.concluded),String(audit.corrections.concludedWithVersion)+" com versão",false,()=>inspect("Correções concluídas",r=>correctionsByTicket.get(r.id)==="CONCLUIDA"))}
-      {metricCard("OLA no prazo",audit.ola.withinTargetPercent===null?"N/D":String(audit.ola.withinTargetPercent)+"%",String(audit.ola.measured)+" casos mensuráveis",false,()=>inspect("OLA dentro da meta",r=>r.olaStatus==="DENTRO"))}
-      {metricCard("Alertas de OLA",number(audit.ola.alerts),"Sujeitos à auditoria",true,()=>inspect("Alertas de OLA",r=>r.olaStatus==="ALERTA"))}
-    </Box>
+    <KpiGrid>
+      <KpiCard density="compact" title="Tickets do período" value={number(rows.length)} subtitle="Aberturas Movidesk"
+        info="Atendimentos abertos no período aplicado para o cliente ou carteira selecionada." accent={aliareColors.info}
+        onClick={() => onInspect?.("Todos os atendimentos", rows)} />
+      <KpiCard density="compact" title="Categorias Bug" value={number(audit.matrix.bugCategory)} subtitle="Categoria atual Movidesk"
+        info="Atendimentos que estão classificados como Bug no Movidesk." accent={aliareColors.info}
+        onClick={() => inspect("Categoria Bug", row => row.category.toLocaleLowerCase("pt-BR").trim() === "bug")} />
+      <KpiCard density="compact" title="Correções vinculadas" value={number(audit.corrections.tickets)}
+        subtitle={number(audit.corrections.distinctTasks) + " Tasks distintas"}
+        info="Quantidade de tickets vinculados a uma Task de correção técnica." onClick={() => inspect("Correções vinculadas", row => row.isCorrectionTask)} />
+      <KpiCard density="compact" title="Correções concluídas" value={number(audit.corrections.concluded)}
+        subtitle={number(audit.corrections.concludedWithVersion) + " com versão"}
+        info="Correções vinculadas com Task concluída no Azure." onClick={() => inspect("Correções concluídas", row => correctionsByTicket.get(row.id) === "CONCLUIDA")} />
+      <KpiCard density="compact" title="OLA no prazo" value={audit.ola.withinTargetPercent === null ? "N/D" : audit.ola.withinTargetPercent.toLocaleString("pt-BR") + "%"}
+        subtitle={number(audit.ola.measured) + " casos mensuráveis"} info="Percentual do OLA de suporte dentro do limite entre os casos mensuráveis."
+        onClick={() => inspect("OLA dentro da meta", row => row.olaStatus === "DENTRO")} />
+      <KpiCard density="compact" title="Alertas de OLA" value={number(audit.ola.alerts)} subtitle="Excedentes preliminares"
+        info="Casos com OLA de suporte acima da meta, sujeitos à auditoria." accent={aliareColors.warning}
+        onClick={() => inspect("Alertas de OLA", row => row.olaStatus === "ALERTA")} />
+    </KpiGrid>
+    <ClientManagementTrend title={`Evolução ${coordinationGrainAdjective[timeline.grain]} de atendimentos e correções`} timeline={timeline} onInspect={onInspect}/>
     <SelectableHorizontalBars
       title="Composição dos atendimentos por categoria"
       description="Categorias atuais do Movidesk • marque/desmarque campos e clique em uma barra"
@@ -210,7 +223,6 @@ export function ClientManagementOverview({rows,audit,timeline,onInspect}:{rows:C
         onInspect={name=>inspect("OLA — "+name,r=>r.olaStatus===(name==="Dentro da meta"?"DENTRO":name==="Alerta"?"ALERTA":name==="Canceladas"?"CANCELADA":"NAO_MENSURAVEL"))}
       />
     </Box>
-    <ClientManagementTrend title={`Evolução ${coordinationGrainAdjective[timeline.grain]} de atendimentos e correções`} timeline={timeline} onInspect={onInspect}/>
     <Box sx={rankingGridSx}>
       {new Set(rows.map(r=>r.client)).size>1&&<RankedTable rows={rows} title="client" onInspect={onInspect}/>}
       <RankedTable rows={rows} title="status" onInspect={onInspect}/>
@@ -218,7 +230,7 @@ export function ClientManagementOverview({rows,audit,timeline,onInspect}:{rows:C
       <RankedTable rows={rows} title="owner" onInspect={onInspect}/>
     </Box>
     <Typography variant="caption" color="text.secondary">
-      Percentuais recalculados entre os campos marcados; valores originais preservados. Clique nos indicadores, gráficos ou rankings para consultar os tickets no painel lateral.
+      Os percentuais dos rankings consideram os grupos selecionados.
     </Typography>
   </Stack>;
 }

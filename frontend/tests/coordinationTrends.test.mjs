@@ -28,6 +28,9 @@ test("Mês passado usa o mês civil em Brasília, incluindo virada do ano e feve
   assert.equal(coordinationRangeDays(november), 30);
   assert.equal(coordinationRangeDays({ startDate: "2026-02-30", endDate: "2026-03-05" }), 0);
   assert.equal(coordinationRangeDays({ startDate: "2026-11-30", endDate: "2026-11-01" }), 0);
+  assert.equal(coordinationRangeDays(coordinationPresetRange("7d", new Date("2026-12-01T03:00:00Z"))), 7);
+  assert.equal(coordinationRangeDays(coordinationPresetRange("60d", new Date("2026-12-01T03:00:00Z"))), 60);
+  assert.equal(coordinationPresetRange("year", new Date("2026-12-01T03:00:00Z")).startDate, "2026-01-01");
 });
 
 test("recorte de um mês gera semanas com limites locais e mantém semanas sem abertura", () => {
@@ -72,4 +75,32 @@ test("SLA por abertura usa a base mensurável de cada indicador e diferencia aus
   const rates = trend.data.map(row => [row.supportWithinPct, row.factoryWithinPct, row.totalWithinPct]);
   assert.deepEqual(rates.slice(0, 4), [[null, null, null], [50, 100, 0], [100, 0, null], [null, null, null]]);
   assert.deepEqual(measuredCoordinationSlaRows(trend.buckets[1].items, "totalWithinPct").map(row => row.movideskId), [2]);
+});
+
+test("resposta SLA legada usa as datas das Tasks quando disponíveis e mantém o recorte", () => {
+  const rows = [
+    { movideskId: 1, taskCreatedAt: "2026-11-03T14:00:00Z", taskConcludedAt: null, supportPct: 10, factoryPct: 10, totalPct: 10 },
+    { movideskId: 2, taskCreatedAt: "2026-11-04T14:00:00Z", taskConcludedAt: "2026-11-05T16:00:00Z", supportPct: 120, factoryPct: 140, totalPct: 140 },
+    { movideskId: 3, taskCreatedAt: "2026-12-01T03:00:00Z", taskConcludedAt: null, supportPct: 20, factoryPct: 10, totalPct: 20 },
+  ];
+  const trend = buildCoordinationSlaTrend(rows, november);
+  assert.equal(trend.source, "task");
+  assert.equal(trend.grain, "week");
+  assert.deepEqual(trend.data[1], {
+    month: "2026-11-02", label: "02/11–08/11", supportWithinPct: 50, factoryWithinPct: 0, totalWithinPct: 0,
+  });
+  assert.deepEqual(measuredCoordinationSlaRows(trend.buckets[1].items, "factoryWithinPct", true).map(row => row.movideskId), [2]);
+  assert.equal(trend.buckets.flatMap(bucket => bucket.items).length, 2);
+});
+
+test("resposta SLA só com totais mensais preserva as três séries e retira meses de fora", () => {
+  const monthly = [
+    { month: "2026-10", label: "out de 26", total: 1, concluded: 0, supportWithinPct: 100, factoryWithinPct: 0, totalWithinPct: 0 },
+    { month: "2026-11", label: "nov de 26", total: 14, concluded: 9, supportWithinPct: 42.9, factoryWithinPct: 88.9, totalWithinPct: 88.9 },
+  ];
+  const trend = buildCoordinationSlaTrend([], november, monthly);
+  assert.equal(trend.source, "monthly");
+  assert.deepEqual(trend.data, [{
+    month: "2026-11", label: "nov de 26", supportWithinPct: 42.9, factoryWithinPct: 88.9, totalWithinPct: 88.9,
+  }]);
 });

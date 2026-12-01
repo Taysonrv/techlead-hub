@@ -1,5 +1,25 @@
 export type CoordinationRange = { startDate: string; endDate: string };
-export type CoordinationPreset = "semester" | "month" | "lastMonth" | "30d" | "90d" | "custom";
+export const coordinationPeriodOptions = [
+  ["month", "Este mês"],
+  ["lastMonth", "Mês passado"],
+  ["7d", "Últimos 7 dias"],
+  ["30d", "Últimos 30 dias"],
+  ["60d", "Últimos 60 dias"],
+  ["90d", "Últimos 90 dias"],
+  ["semester", "Este semestre"],
+  ["year", "Este ano"],
+  ["custom", "Personalizado"],
+] as const;
+export type CoordinationPreset = typeof coordinationPeriodOptions[number][0];
+export type CoordinationFilterValues = CoordinationRange & {
+  periodPreset: CoordinationPreset;
+  client: string;
+  slaTier: "auto" | "PADRAO" | "VIP";
+};
+
+export const defaultCoordinationClient = "BOM JESUS COOPERATIVA AGROINDUSTRIAL - LAPA-PR";
+export const allCoordinationClients = "__ALL__";
+export const coordinationClientLabel = (client: string) => client === allCoordinationClients ? "Todos os clientes da carteira SIMER" : client;
 
 const dayMs = 86_400_000;
 const brasiliaOffsetMs = 3 * 3_600_000;
@@ -26,10 +46,17 @@ export function coordinationPresetRange(preset: Exclude<CoordinationPreset, "cus
       startDate = dayKey(Date.UTC(year, month - 1, 1));
       endDate = dayKey(Date.UTC(year, month, 0));
       break;
+    case "year":
+      startDate = dayKey(Date.UTC(year, 0, 1));
+      break;
     default:
-      startDate = dayKey(dayTimestamp(endDate) - (preset === "30d" ? 29 : 89) * dayMs);
+      startDate = dayKey(dayTimestamp(endDate) - (parseInt(preset, 10) - 1) * dayMs);
   }
   return { startDate, endDate };
+}
+
+export function defaultCoordinationFilters(): CoordinationFilterValues {
+  return { client: defaultCoordinationClient, slaTier: "auto", periodPreset: "semester", ...coordinationPresetRange("semester") };
 }
 
 export function coordinationRangeDays({ startDate, endDate }: CoordinationRange) {

@@ -36,6 +36,18 @@ test('tendência de cumprimento exibe 0% medido, mantém lacunas e usa escala at
  assert.ok(empty.includes('Sem medições de SLA.'));
  assert.ok(!empty.includes('<svg'));
 });
+test('um único período de cumprimento exibe percentuais iguais em séries distintas',()=>{
+ const html=renderToStaticMarkup(React.createElement(AnalyticalLinePlot,{
+  data:[{key:'2026-11',label:'nov de 26',support:42.9,development:88.9,closed:88.9}],
+  series:[{key:'support',name:'OLA Suporte',color:'#316885'},{key:'development',name:'OLA Desenvolvimento',color:'#197350'},
+   {key:'closed',name:'SLA concluído',color:'#C88422'}],percent:true,
+ }));
+ assert.ok(html.includes('>42,9%</'));
+ assert.equal((html.match(/>88,9%</g)||[]).length,2);
+ assert.ok(html.includes('>OLA Desenvolvimento<'));
+ assert.ok(html.includes('>SLA concluído<'));
+ assert.ok(!html.includes('<svg'));
+});
 test('donut renderiza a composição colorida e legendas por nome sem checkbox',()=>{
  const html=renderToStaticMarkup(React.createElement(SelectableDonut,{title:'Carteira',description:'Atual',parts}));
  assert.ok(html.includes('conic-gradient'));assert.ok(html.includes('#197350'));assert.ok(html.includes('Ocultar Alan'));assert.ok(html.includes('aria-pressed="true"'));assert.ok(!html.includes('type="checkbox"'));

@@ -1,4 +1,5 @@
-import { Box, Typography } from "@mui/material";
+import { useEffect, useRef, useState } from "react";
+import { Box, Stack, Typography } from "@mui/material";
 
 export type PlotRow = { key: string; label: string; [field: string]: string | number | null };
 export type PlotSeries = { key: string; name: string; color: string };
@@ -12,12 +13,35 @@ type Props = {
 };
 
 export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMessage = "Sem dados neste intervalo." }: Props) {
+  const container = useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = useState(720);
   const values = series.map(item => data.map(row => {
     const value = row[item.key];
     return typeof value === "number" && Number.isFinite(value) ? value : null;
   }));
   const maximum = values.flat().reduce<number>((max, value) => Math.max(max, value ?? 0), 0);
-  if (!values.some(line => line.some(value => value !== null))) {
+  const measuredIndexes = data.flatMap((_, index) => values.some(line => line[index] !== null) ? [index] : []);
+  const singleInterval = percent && measuredIndexes.length === 1;
+  const drawLines = measuredIndexes.length > 0 && !singleInterval;
+
+  useEffect(() => {
+    const element = container.current;
+    if (!drawLines || !element) return;
+    const update = () => {
+      const width = Math.round(element.clientWidth);
+      if (width > 0) setMeasuredWidth(width);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [drawLines]);
+
+  if (!measuredIndexes.length) {
     return <Box sx={{ py: 4, textAlign: "center" }}>
       <Typography variant="body2" color="text.secondary">
         {series.length ? emptyMessage : "Nenhuma série selecionada."}
@@ -25,17 +49,50 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
     </Box>;
   }
 
-  const width = 720, height = 280, left = 48, right = 30, top = 18, bottom = 44;
+  const format = (value: number) => value.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + (percent ? "%" : "");
+  if (singleInterval) {
+    const index = measuredIndexes[0]!;
+    const row = data[index]!;
+    return <Stack spacing={1.25} sx={{ py: 1.5 }}>
+      <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 700 }}>{row.label}</Typography>
+      {series.map((item, seriesIndex) => {
+        const value = values[seriesIndex]?.[index] ?? null;
+        const inspect = onInspect && value !== null ? () => onInspect(row.key, item.key) : undefined;
+        const formatted = value === null ? "N/D" : format(value);
+        return <Box key={item.key} component={inspect ? "button" : "div"} type={inspect ? "button" : undefined}
+          onClick={inspect} aria-label={inspect ? `Consultar ${item.name} em ${row.label}: ${formatted}` : undefined}
+          sx={{
+            width: "100%", minWidth: 0, border: 0, borderRadius: 1.5, bgcolor: "action.hover",
+            textAlign: "left", px: 1.5, py: 1, color: "text.primary", cursor: inspect ? "pointer" : undefined,
+            "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main" },
+          }}>
+          <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "baseline", gap: 1 }}>
+            <Typography variant="body2" sx={{ fontWeight: 650 }}>{item.name}</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 850, fontVariantNumeric: "tabular-nums" }}>{formatted}</Typography>
+          </Stack>
+          {value !== null && <Box aria-hidden="true" sx={{ height: 6, mt: .6, borderRadius: 3, bgcolor: "divider", overflow: "hidden" }}>
+            <Box sx={{ width: `${value}%`, height: "100%", bgcolor: item.color }} />
+          </Box>}
+        </Box>;
+      })}
+    </Stack>;
+  }
+
+  const width = Math.max(180, measuredWidth);
+  const height = width < 500 ? 242 : Math.min(350, Math.max(265, Math.round(width * .25)));
+  const left = percent ? 48 : 44, right = 38, top = 18, bottom = 38;
+  const plotWidth = width - left - right;
   const ceiling = percent ? 100 : Math.max(4, Math.ceil(maximum / 4) * 4);
   const x = (index: number) => data.length === 1
-    ? (left + width - right) / 2
-    : left + index / (data.length - 1) * (width - left - right);
+    ? left + plotWidth / 2
+    : left + index / (data.length - 1) * plotWidth;
   const y = (value: number) => height - bottom - Math.max(0, Math.min(ceiling, value)) / ceiling * (height - top - bottom);
-  const tickEvery = Math.max(1, Math.ceil((data.length - 1) / 6));
-  const format = (value: number) => value.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + (percent ? "%" : "");
+  const labelCount = Math.min(data.length, Math.max(2, Math.floor(plotWidth / 88) + 1));
+  const labelIndexes = new Set(Array.from({ length: labelCount }, (_, index) =>
+    Math.round(index * (data.length - 1) / Math.max(1, labelCount - 1))));
 
-  return <Box sx={{ width: "100%", minWidth: 0, lineHeight: 0 }}>
-    <svg viewBox={`0 0 ${width} ${height}`} width="100%" height={260} role={onInspect ? "group" : "img"}
+  return <Box ref={container} sx={{ width: "100%", minWidth: 0, lineHeight: 0 }}>
+    <svg viewBox={`0 0 ${width} ${height}`} width="100%" height={height} role={onInspect ? "group" : "img"}
       aria-label="Evolução dos indicadores no período" style={{ display: "block", overflow: "visible" }}
       onClick={event => {
         if (!onInspect || percent) return;
@@ -46,7 +103,7 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
         point.y = event.clientY;
         const local = point.matrixTransform(matrix.inverse());
         if (local.x < left || local.x > width - right || local.y < top || local.y > height - bottom) return;
-        const index = Math.round((local.x - left) / (width - left - right) * (data.length - 1));
+        const index = Math.round((local.x - left) / plotWidth * (data.length - 1));
         onInspect(data[index]!.key, series.length === 1 ? series[0]!.key : "tickets");
       }}>
       {[0, 1, 2, 3, 4].map(tick => {
@@ -56,7 +113,7 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
           <text x={left - 9} y={y(value) + 4} textAnchor="end" fill="currentColor" fontSize={12}>{format(value)}</text>
         </g>;
       })}
-      {data.map((row, index) => (index % tickEvery === 0 || index === data.length - 1)
+      {data.map((row, index) => labelIndexes.has(index)
         && <text key={row.key} x={x(index)} y={height - 14} textAnchor="middle" fill="currentColor" fontSize={12}>{row.label}</text>)}
       {series.map((item, seriesIndex) => {
         const points = values[seriesIndex]!;
@@ -74,7 +131,9 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
             if (value === null) return null;
             const row = data[index]!;
             const label = `${item.name} em ${row.label}: ${format(value)}`;
-            return <circle key={row.key} cx={x(index)} cy={y(value)} r={5} fill={item.color} stroke="white" strokeWidth={1.5}
+            const matching = values.flatMap((line, other) => line[index] === value ? [other] : []);
+            const offset = (matching.indexOf(seriesIndex) - (matching.length - 1) / 2) * 8;
+            return <circle key={row.key} cx={x(index) + offset} cy={y(value)} r={5} fill={item.color} stroke="white" strokeWidth={1.5}
               role={onInspect ? "button" : undefined} tabIndex={onInspect ? 0 : undefined}
               aria-label={onInspect ? `Consultar ${label}` : label} style={{ cursor: onInspect ? "pointer" : "default" }}
               onClick={event => { event.stopPropagation(); onInspect?.(row.key, item.key); }}

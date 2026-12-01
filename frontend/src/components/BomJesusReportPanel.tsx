@@ -2,41 +2,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BomJesusExecutiveDashboard, type BomJesusExecutiveAudit } from "./BomJesusExecutiveDashboard";
 import { ClientManagementOverview, ClientManagementRankings, ClientManagementTickets, ClientManagementPivot, type ClientManagementTicket, type ClientInspect } from "./ClientManagementViews";
 import { TicketDrilldownExplorer } from "./TicketDrilldownExplorer";
+import { ExecutiveSection } from "./ExecutiveSection";
 import { detailDrawerPaperSx } from "../theme/layoutTokens";
+import { aliareColors } from "../theme/theme";
 import { useNavigate } from "react-router-dom";
 import { DashboardOutlined, EmojiEventsOutlined, FormatListBulletedOutlined, AccountTreeOutlined, FactCheckOutlined, FileDownloadOutlined, RefreshOutlined } from "@mui/icons-material";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Autocomplete, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, Drawer, MenuItem, Stack, Tab, Tabs, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, Drawer, Stack, Tab, Tabs, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { api, getApiErrorMessage } from "../services/api";
-import {
-  coordinationPresetRange, coordinationRangeDays, formatCoordinationRange, groupCoordinationTimeline,
-  type CoordinationPreset, type CoordinationRange,
-} from "../utils/coordinationPeriod";
+import { allCoordinationClients, coordinationClientLabel, formatCoordinationRange, groupCoordinationTimeline, type CoordinationFilterValues } from "../utils/coordinationPeriod";
 
 type CategorySnapshot = { previousCategory: string | null; category: string; source: string; observedAt: string; sourceLastUpdate: string | null; kind: string };
 type SlaMetric = { minutes: number | null; targetMinutes: number | null; exceeded: boolean | null; overMinutes: number | null; percent: number | null; state: string };
 type SlaEvidence = { agreement: string | null; tier: "PADRAO" | "VIP"; tierSource: string; tierVerified: boolean; priority: string | null; kind: string; eligible: boolean; warnings: string[]; response: SlaMetric; support: SlaMetric; factory: SlaMetric; total: SlaMetric; pauseMinutesSupport: number; pauseMinutesFactory: number };
 type Row = ClientManagementTicket & { sla: SlaEvidence; initialObservedCategory: string | null; initialObservedAt: string | null; initialSource: string | null; openingCategoryVerified: boolean; categoryHistory: CategorySnapshot[]; id: number; subject: string; createdDate: string; status: string; category: string; taskNumber: number | null; taskConcludedAt: string | null; classification: string; vistra: boolean; recurrenceCount: number; ola: string; evidence: string; taskState: string; deliveredVersion: string; supportOlaBreached: boolean | null; categoryChangedAt: string | null; categoryChangeEvidence: string; anyToAdequacaoChangedAt: string | null; anyToAdequacaoFrom: string | null; anyToAdequacaoEvidence: string; vistraType: string; recurrenceEvidence: string };
 type Report = { clientKey: string; clientFilter: string; executive: BomJesusExecutiveAudit; generatedAt: string; methodology: string; totals: { tickets: number; possibleBugs: number; currentImprovements: number; vistraCandidates: number; recurrenceCandidates: number; confirmedBugs: number; concludedCorrectionTasks: number; openCorrectionTasks: number; correctionWithVersion: number; reclassified: number; anyToAdequacaoObserved: number; problemaToAdequacaoObserved: number; otherToAdequacaoObserved: number; categoryChangeEvidenceCount: number; categoryHistoryCoverage: number; categoryOpeningVerified: number; recurrenceGroups: number; olaBreaches: number; olaBreachesPreliminary: number; responseBreaches: number; factoryBreaches: number; factoryOverdueOpen: number; totalSlaBreaches: number; withoutVerifiedProfile: number; slaCalculationEligible: number; linkedCorrectionTasks: number; deliveredCorrectionTasks: number }; monthly: { month: string; tickets: number; vistra: number }[]; rows: Row[] };
-const DEFAULT_CLIENT = "BOM JESUS COOPERATIVA AGROINDUSTRIAL - LAPA-PR";
-const ALL_CLIENTS = "__ALL__";
-const ALL_CLIENTS_LABEL = "Todos os clientes da carteira SIMER";
-const clientLabel = (value: string) => value === ALL_CLIENTS ? ALL_CLIENTS_LABEL : value;
-type ReportFilters = CoordinationRange & {
-  client: string;
-  periodPreset: CoordinationPreset;
-  slaTier: "auto" | "PADRAO" | "VIP";
-};
-
-export function ClientExecutiveReportPanel({ onPeriodApply }: { onPeriodApply?: (range: CoordinationRange) => void }) {
+export function ClientExecutiveReportPanel({ filters }: { filters: CoordinationFilterValues }) {
   const navigate=useNavigate();
-  const [applied, setApplied] = useState<ReportFilters>(() => ({
-    client: DEFAULT_CLIENT, periodPreset: "semester", slaTier: "auto", ...coordinationPresetRange("semester"),
-  }));
-  const { client, startDate, endDate, slaTier } = applied;
-  const [draft, setDraft] = useState(applied);
-  const [clients, setClients] = useState<string[]>([DEFAULT_CLIENT]);
-  const [clientsError, setClientsError] = useState("");
-  const [report, setReport] = useState<Report | null>(null);
+  const { client, startDate, endDate, slaTier } = filters;
+  const query = JSON.stringify([client, startDate, endDate, slaTier]);
+  const [loaded, setLoaded] = useState<{ query: string; report: Report } | null>(null);
+  const report = loaded?.query === query ? loaded.report : null;
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
@@ -47,53 +32,30 @@ export function ClientExecutiveReportPanel({ onPeriodApply }: { onPeriodApply?: 
   const inspect:ClientInspect=(title,tickets)=>setInsight({title,tickets});
   const [drilldown,setDrilldown]=useState<{dimension:"owner"|"category"|"status"|"service";value:string}|null>(null);
   const request = useRef<AbortController | null>(null);
-  const draftDays = coordinationRangeDays(draft);
-  const validRange = draftDays > 0 && draftDays <= 366;
-  const changed = draft.client !== client || draft.periodPreset !== applied.periodPreset
-    || draft.startDate !== startDate || draft.endDate !== endDate || draft.slaTier !== slaTier;
-  const applyFilters = () => {
-    if (!validRange || !changed) return;
-    request.current?.abort();
-    setLoading(true);
-    setReport(null);
-    setError("");
-    setDrilldown(null);
-    setInsight(null);
-    setSelectedHistory(null);
-    setApplied(draft);
-    onPeriodApply?.({ startDate: draft.startDate, endDate: draft.endDate });
-  };
-  useEffect(()=>{
-    const controller=new AbortController();
-    void api.get<{clients:string[],defaultClient:string}>("/coordination/client-executive-report/clients",{signal:controller.signal})
-      .then(response=>{if(!controller.signal.aborted){setClients(response.data.clients);}})
-      .catch(()=>{if(!controller.signal.aborted)setClientsError("Não foi possível carregar a lista atualizada de clientes da carteira SIMER.");});
-    return ()=>controller.abort();
-  },[]);
-  const choosePeriod = (periodPreset: CoordinationPreset) => {
-    const dates = periodPreset === "custom" ? {} : coordinationPresetRange(periodPreset);
-    setDraft(previous => ({ ...previous, ...dates, periodPreset }));
-  };
   const load = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    const { client, startDate, endDate, slaTier } = applied;
-    setLoading(true);setError("");setReport(null);setInsight(null);
+    setLoading(true);
+    setError("");
+    setLoaded(null);
+    setInsight(null);
+    setSelectedHistory(null);
+    setDrilldown(null);
     try {
       const result = await api.get<Report>("/coordination/client-executive-report", { params: { client,startDate, endDate, slaTier }, signal });
-      if (!signal.aborted) setReport(result.data);
+      if (!signal.aborted) setLoaded({ query, report: result.data });
     } catch (e) { if (!signal.aborted) setError(getApiErrorMessage(e, "Falha ao carregar relatório.")); }
     finally { if (!signal.aborted) setLoading(false); }
-  }, [applied]);
+  }, [client, startDate, endDate, slaTier, query]);
   useEffect(() => { void load(); return () => request.current?.abort(); }, [load]);
   const download = async () => {
     setExporting(true); setError("");
     try {
       const response = await api.get("/coordination/client-executive-report.xlsx", { params: { client,startDate, endDate, slaTier }, responseType: "blob" });
       const url = URL.createObjectURL(new Blob([response.data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-      const a = document.createElement("a"); a.href = url; a.download = `Relatorio_Executivo_${(client===ALL_CLIENTS?"Carteira_SIMER":client.replace(/[^A-Za-z0-9]+/g,"_").slice(0,56))}_${startDate}_a_${endDate}.xlsx`; a.click();
+      const a = document.createElement("a"); a.href = url; a.download = `Relatorio_Executivo_${(client===allCoordinationClients?"Carteira_SIMER":client.replace(/[^A-Za-z0-9]+/g,"_").slice(0,56))}_${startDate}_a_${endDate}.xlsx`; a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) { setError(getApiErrorMessage(e, "Falha ao exportar Excel.")); }
     finally { setExporting(false); }
@@ -107,81 +69,29 @@ export function ClientExecutiveReportPanel({ onPeriodApply }: { onPeriodApply?: 
   const timeline = useMemo(() => groupCoordinationTimeline(
     managerialRows, { startDate, endDate }, row => row.createdDate,
   ), [managerialRows, startDate, endDate]);
-  return <Card variant="outlined" sx={{mb:2,borderRadius:3,overflow:"hidden"}} id="relatorio-executivo-clientes">
-    <CardContent sx={{p:{xs:1.5,md:2.5}}}><Box id="diagnostico-bom-jesus" sx={{height:0}}/>
-      <Stack direction={{xs:"column",md:"row"}} sx={{justifyContent:"space-between",alignItems:{md:"center"},gap:2,mb:2}}>
-        <Box>
-          <Typography variant="h5" sx={{fontWeight:750,color:"text.primary"}}>Painel Gerencial de Atendimento</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Coordenação SIMER • Indicadores, resolutividade e qualidade por cliente
-          </Typography>
-        </Box>
-        <Stack direction="row" sx={{alignItems:"center",gap:1,flexWrap:"wrap"}}>
-          <Button variant="outlined" startIcon={<RefreshOutlined/>} onClick={()=>void load()} disabled={loading}
-            sx={{textTransform:"none",minWidth:0,overflowWrap:"anywhere"}}>Atualizar</Button>
-          <Button variant="contained" startIcon={<FileDownloadOutlined/>} onClick={()=>void download()}
-            disabled={!report||report.clientKey!==client||exporting||loading}
-            sx={{textTransform:"none",minWidth:0,overflowWrap:"anywhere"}}>{exporting?"Exportando...":"Excel da Diretoria"}</Button>
-        </Stack>
-      </Stack>
-      <Box component="form" aria-label="Filtros do painel gerencial"
-        onSubmit={event => { event.preventDefault(); applyFilters(); }}
-        sx={{ bgcolor: "action.hover", border: "1px solid", borderColor: "divider", borderRadius: 2, p: { xs: 1.25, md: 1.75 }, mb: 2 }}>
-        <Stack spacing={1.25}>
-          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0,1fr)", sm: "repeat(2,minmax(0,1fr))", lg: "minmax(0,2fr) repeat(2,minmax(0,1fr))" }, gap: 1.25,
-            "& .MuiOutlinedInput-root": { bgcolor: "background.paper" } }}>
-            <Autocomplete disableClearable openOnFocus size="small" options={[ALL_CLIENTS, ...clients]} value={draft.client}
-              getOptionLabel={clientLabel}
-              onChange={(_, value) => setDraft(previous => ({ ...previous, client: value }))}
-              noOptionsText="Nenhum cliente da carteira encontrado"
-              sx={{ gridColumn: { sm: "1 / -1", lg: "auto" }, minWidth: 0 }}
-              renderInput={params => <TextField {...params} label="Cliente da carteira" />} />
-            <TextField select fullWidth label="Período de abertura" size="small" value={draft.periodPreset}
-              onChange={event => choosePeriod(event.target.value as CoordinationPreset)}>
-              <MenuItem value="semester">Este semestre</MenuItem>
-              <MenuItem value="month">Este mês</MenuItem>
-              <MenuItem value="lastMonth">Mês passado</MenuItem>
-              <MenuItem value="30d">Últimos 30 dias</MenuItem>
-              <MenuItem value="90d">Últimos 90 dias</MenuItem>
-              <MenuItem value="custom">Personalizado</MenuItem>
-            </TextField>
-            <TextField select fullWidth size="small" label="Perfil SLA" value={draft.slaTier}
-              onChange={event => setDraft(previous => ({ ...previous, slaTier: event.target.value as ReportFilters["slaTier"] }))}>
-              <MenuItem value="auto">Automático pelo contrato</MenuItem>
-              <MenuItem value="PADRAO">Simulação Padrão</MenuItem>
-              <MenuItem value="VIP">Simulação VIP</MenuItem>
-            </TextField>
-            {draft.periodPreset === "custom" && <>
-              <TextField type="date" size="small" label="De" value={draft.startDate} error={!validRange}
-                onChange={event => setDraft(previous => ({ ...previous, startDate: event.target.value }))}
-                slotProps={{ inputLabel: { shrink: true } }} />
-              <TextField type="date" size="small" label="Até" value={draft.endDate} error={!validRange}
-                onChange={event => setDraft(previous => ({ ...previous, endDate: event.target.value }))}
-                slotProps={{ inputLabel: { shrink: true } }} />
-            </>}
-          </Box>
-          {!validRange && <Alert severity="error">Informe um período válido de até 366 dias, com início até a data final.</Alert>}
-          {clientsError && <Alert severity="warning">{clientsError}</Alert>}
-          <Stack direction={{ xs: "column", sm: "row" }} sx={{ alignItems: { sm: "center" }, justifyContent: "space-between", gap: 1 }}>
-            <Box aria-live="polite">
-              <Typography variant="body2" sx={{ fontWeight: 650, overflowWrap: "anywhere" }}>{clientLabel(client)}</Typography>
-              <Typography variant="caption" color="text.secondary">
-                {formatCoordinationRange(applied)} · {slaTier === "auto" ? "SLA por contrato" : `Perfil de SLA simulado: ${slaTier}`}
-              </Typography>
-            </Box>
-            <Button type="submit" variant="contained" disabled={!changed || !validRange}
-              sx={{ minWidth: 0, overflowWrap: "anywhere", whiteSpace: { sm: "nowrap" }, textTransform: "none" }}>
-              Aplicar filtros
-            </Button>
-          </Stack>
-        </Stack>
-      </Box>
+  return <Box id="relatorio-executivo-clientes" sx={{ minWidth: 0, scrollMarginTop: 100 }}>
+    <Box id="diagnostico-bom-jesus" sx={{ height: 0, scrollMarginTop: 100 }} />
+    <ExecutiveSection
+      title="Painel Gerencial de Atendimento"
+      subtitle={coordinationClientLabel(client) + " · " + (slaTier === "auto" ? "SLA por contrato" : "Perfil SLA simulado " + slaTier)}
+      icon={<DashboardOutlined />}
+      accent={aliareColors.green}
+      action={<Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: "wrap" }}>
+        <Button size="small" variant="outlined" startIcon={<RefreshOutlined />} onClick={() => void load()} disabled={loading}
+          sx={{ textTransform: "none", minWidth: 0 }}>Atualizar</Button>
+        <Button size="small" variant="contained" startIcon={<FileDownloadOutlined />} onClick={() => void download()}
+          disabled={!report || report.clientKey !== client || exporting || loading}
+          sx={{ textTransform: "none", minWidth: 0 }}>{exporting ? "Exportando..." : "Excel da Diretoria"}</Button>
+      </Stack>}
+    >
       <Tabs value={activeTab} onChange={(_,value:number)=>{if(value===2)setDrilldown(null);setActiveTab(value);}}
         variant="scrollable" scrollButtons="auto" aria-label="Painel gerencial da Coordenação SIMER"
-        sx={{borderBottom:"1px solid",borderColor:"divider",mb:.8,
-          "& .MuiTabs-indicator":{backgroundColor:"#F26727",height:3},
-          "& .MuiTab-root":{minHeight:45,textTransform:"none",fontWeight:650,borderTopLeftRadius:1.5,borderTopRightRadius:1.5},
-          "& .MuiTab-root.Mui-selected":{backgroundColor:"#F26727",color:"#fff!important"}}}>
+        sx={{
+          borderBottom: "1px solid", borderColor: "divider", mb: 2,
+          "& .MuiTabs-indicator": { bgcolor: "primary.main", height: 2 },
+          "& .MuiTab-root": { minHeight: 44, textTransform: "none", fontWeight: 700, borderRadius: "8px 8px 0 0" },
+          "& .MuiTab-root.Mui-selected": { bgcolor: "action.selected" },
+        }}>
         <Tab icon={<DashboardOutlined fontSize="small"/>} iconPosition="start" label="Visão Geral"/>
         <Tab icon={<EmojiEventsOutlined fontSize="small"/>} iconPosition="start" label="Ranking"/>
         <Tab icon={<FormatListBulletedOutlined fontSize="small"/>} iconPosition="start" label="Lista de Atendimentos"/>
@@ -275,7 +185,7 @@ export function ClientExecutiveReportPanel({ onPeriodApply }: { onPeriodApply?: 
         <Box sx={{minWidth:0}}>
           <Typography variant="h6" sx={{fontWeight:750}}>{insight?.title||"Atendimentos do indicador"}</Typography>
           <Typography variant="caption" color="text.secondary">
-            {insight?.tickets.length??0} tickets • {report?.clientFilter} • {startDate} a {endDate}
+            {insight?.tickets.length ?? 0} tickets · {report?.clientFilter} · {formatCoordinationRange(filters)}
           </Typography>
         </Box>
         <Button size="small" onClick={()=>setInsight(null)}>Fechar</Button>
@@ -301,7 +211,8 @@ export function ClientExecutiveReportPanel({ onPeriodApply }: { onPeriodApply?: 
       <Button sx={{ mt: 2 }} variant="outlined" onClick={() => setSelectedHistory(null)}>Fechar</Button>
     </DialogContent>
   </Dialog>
-  </CardContent></Card>;
+    </ExecutiveSection>
+  </Box>;
 }
 
 // Export mantido para integrações anteriores da Central de Coordenação.
