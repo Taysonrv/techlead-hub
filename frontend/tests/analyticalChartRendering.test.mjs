@@ -19,6 +19,35 @@ test('linhas e pontos são desenhados sem depender de ResizeObserver ou montagem
  const html=renderToStaticMarkup(React.createElement(AnalyticalLinePlot,{data:[{key:'2026-11-12',label:'12/11',opened:42},{key:'2026-11-13',label:'13/11',opened:71}],series:[{key:'opened',name:'Abertos',color:'#197350'}],onInspect:()=>{}}));
  assert.ok(html.includes('<polyline'));assert.equal((html.match(/<circle/g)||[]).length,2);assert.ok(html.includes('Consultar Abertos em 13/11: 71'));assert.ok(!html.includes('recharts'));assert.ok(!html.includes('NaN'));
 });
+test('tendência de cumprimento exibe 0% medido, mantém lacunas e usa escala até 100%',()=>{
+ const html=renderToStaticMarkup(React.createElement(AnalyticalLinePlot,{
+  data:[{key:'a',label:'01/11',rate:0},{key:'b',label:'08/11',rate:null},{key:'c',label:'15/11',rate:75}],
+  series:[{key:'rate',name:'SLA concluído',color:'#197350'}],percent:true,onInspect:()=>{},
+ }));
+ assert.ok(html.includes('Consultar SLA concluído em 01/11: 0%'));
+ assert.ok(html.includes('Consultar SLA concluído em 15/11: 75%'));
+ assert.ok(html.includes('>100%</text>'));
+ assert.equal((html.match(/<circle/g)||[]).length,2);
+ assert.ok(!html.includes('<polyline'));
+ const empty=renderToStaticMarkup(React.createElement(AnalyticalLinePlot,{
+  data:[{key:'a',label:'01/11',rate:null}],series:[{key:'rate',name:'SLA',color:'#197350'}],
+  percent:true,emptyMessage:'Sem medições de SLA.',
+ }));
+ assert.ok(empty.includes('Sem medições de SLA.'));
+ assert.ok(!empty.includes('<svg'));
+});
+test('um único período de cumprimento exibe percentuais iguais em séries distintas',()=>{
+ const html=renderToStaticMarkup(React.createElement(AnalyticalLinePlot,{
+  data:[{key:'2026-11',label:'nov de 26',support:42.9,development:88.9,closed:88.9}],
+  series:[{key:'support',name:'OLA Suporte',color:'#316885'},{key:'development',name:'OLA Desenvolvimento',color:'#197350'},
+   {key:'closed',name:'SLA concluído',color:'#C88422'}],percent:true,
+ }));
+ assert.ok(html.includes('>42,9%</'));
+ assert.equal((html.match(/>88,9%</g)||[]).length,2);
+ assert.ok(html.includes('>OLA Desenvolvimento<'));
+ assert.ok(html.includes('>SLA concluído<'));
+ assert.ok(!html.includes('<svg'));
+});
 test('donut renderiza a composição colorida e legendas por nome sem checkbox',()=>{
  const html=renderToStaticMarkup(React.createElement(SelectableDonut,{title:'Carteira',description:'Atual',parts}));
  assert.ok(html.includes('conic-gradient'));assert.ok(html.includes('#197350'));assert.ok(html.includes('Ocultar Alan'));assert.ok(html.includes('aria-pressed="true"'));assert.ok(!html.includes('type="checkbox"'));

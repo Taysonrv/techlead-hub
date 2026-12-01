@@ -7,7 +7,7 @@ import ListAltOutlined from "@mui/icons-material/ListAltOutlined";
 
 type Part={name:string;value:number;color:string};
 type Series={key:string;name:string;color:string};
-type Period={month:string;[key:string]:string|number};
+type Period={month:string;[key:string]:string|number|null};
 type Props={title:string;description:string;embedded?:boolean};
 
 const readable=(count:number)=>count.toLocaleString("pt-BR");
@@ -31,12 +31,7 @@ function Selector({parts,visible,toggle,all,clear,onInspect}:{
   parts:Array<{name:string;color:string;detail?:string;key?:string}>;
   visible:Set<string>;toggle:(key:string)=>void;all:()=>void;clear:()=>void;onInspect?:(key:string)=>void;
 }){
-  return <Stack spacing={.65} sx={{mt:1.2}}>
-    <Stack direction="row" sx={{gap:.8,flexWrap:"wrap",alignItems:"center"}}>
-      <Button size="small" variant="text" onClick={all} sx={{textTransform:"none",fontWeight:700}}>Mostrar todos</Button>
-      <Button size="small" variant="text" color="inherit" onClick={clear} sx={{textTransform:"none"}}>Ocultar todos</Button>
-      <Typography variant="caption" color="text.secondary">Clique na legenda para ocultar ou reexibir</Typography>
-    </Stack>
+  return <Stack direction={{ xs: "column", md: "row" }} sx={{ mt: 1, gap: .65, alignItems: { md: "center" }, justifyContent: "space-between" }}>
     <Stack direction="row" sx={{gap:.4,flexWrap:"wrap",alignItems:"center",maxHeight:170,overflowY:"auto"}}>
       {parts.map(part=><Tooltip key={part.key??part.name} title={part.detail??""} disableHoverListener={!part.detail}>
         <Box component="span" sx={{display:"inline-flex",alignItems:"center",minWidth:0}}>
@@ -59,6 +54,10 @@ function Selector({parts,visible,toggle,all,clear,onInspect}:{
           </IconButton>}
         </Box>
       </Tooltip>)}
+    </Stack>
+    <Stack direction="row" sx={{gap:.5,flexWrap:"wrap",alignItems:"center",flexShrink:0}}>
+      <Button size="small" variant="text" onClick={all} sx={{textTransform:"none",fontWeight:700}}>Mostrar todos</Button>
+      <Button size="small" variant="text" color="inherit" onClick={clear} sx={{textTransform:"none"}}>Ocultar todos</Button>
     </Stack>
   </Stack>;
 }
@@ -111,13 +110,27 @@ export function SelectableHorizontalBars({title,description,parts,onInspect,embe
   <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>Clique no nome para ocultar ou reexibir; na barra, consulte os registros.</Typography>
  </Box>;
 }
-export function SelectableLines({title,description,data,series,onInspect,embedded=false}:Props&{data:Period[];series:Series[];onInspect?:(period:string,seriesKey:string)=>void}){
- const keys=useMemo(()=>series.map(s=>s.key),[series]);const choice=useSelection(keys);
- return <Box sx={embedded?{minWidth:0}:surface}>
-  {title&&<Typography variant="subtitle1" sx={{fontWeight:750}}>{title}</Typography>}
-  {description&&<Typography variant="caption" color="text.secondary">{description}</Typography>}
-  <AnalyticalLinePlot data={data.map(row=>({...row,key:row.month,label:typeof row.label==="string"?row.label:row.month}))} series={series.filter(s=>choice.visible.has(s.key))} onInspect={onInspect}/>
-  {onInspect&&<Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>Clique no ponto do gráfico para consultar o período e a série.</Typography>}
-  <Selector parts={series.map(s=>({name:s.name,key:s.key,color:s.color}))} visible={choice.visible} toggle={choice.toggle} all={choice.all} clear={choice.clear}/>
- </Box>;
+export function SelectableLines({title,description,data,series,onInspect,embedded=false,percent,emptyMessage}:Props&{
+  data:Period[];series:Series[];onInspect?:(period:string,seriesKey:string)=>void;percent?:boolean;emptyMessage?:string;
+}){
+  const keys = useMemo(() => series.map(s => s.key), [series]);
+  const choice = useSelection(keys);
+  return <Box sx={embedded ? {minWidth:0} : surface}>
+    {title && <Typography variant="subtitle1" sx={{fontWeight:750}}>{title}</Typography>}
+    {description && <Typography variant="caption" color="text.secondary">{description}</Typography>}
+    <AnalyticalLinePlot
+      data={data.map(row => ({...row, key:row.month, label:typeof row.label==="string" ? row.label : row.month}))}
+      series={series.filter(item => choice.visible.has(item.key))}
+      onInspect={onInspect}
+      percent={percent}
+      emptyMessage={emptyMessage}
+    />
+    {data.length > 0 && <>
+      {onInspect && <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>
+        Selecione uma medição para consultar os registros.
+      </Typography>}
+      <Selector parts={series.map(s => ({name:s.name,key:s.key,color:s.color}))} visible={choice.visible}
+        toggle={choice.toggle} all={choice.all} clear={choice.clear}/>
+    </>}
+  </Box>;
 }

@@ -6,6 +6,7 @@ import { SIMER_CLIENTS, SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, coordinationAzure
 import { SIMER_SERVICE_CATALOG, suggestSimerService, type SimerServiceCatalogItem } from "../domain/SimerServiceCatalog";
 import { coordinationAzurePriorityPredicate, coordinationOpenAzurePredicate, coordinationOpenTicketPredicate, coordinationTicketPriorityPredicate, type CoordinationPriorityKind } from "../domain/CoordinationPredicates";
 import { productivityExpectedHours, sameOperationalPerson } from "../domain/ProductivityRules";
+import { coordinationDateBoundary, coordinationMonthKey } from "../domain/CoordinationPeriod";
 
 type CoordinationCacheEntry = { expiresAt: number; value: unknown };
 const coordinationCache = new Map<string, CoordinationCacheEntry>();
@@ -24,12 +25,17 @@ const cacheSet = <T>(key: string, value: T, ttlMs = 45_000): T => {
 };
 
 export class CoordinationService {
-  async details(kind: string, analyst?: string, limit = 50, serviceModule?: string, serviceClient?: string, serviceName?: string, serviceDays = 0) {
+  async details(kind: string, analyst?: string, limit = 50, serviceModule?: string, serviceClient?: string, serviceName?: string, serviceDays = 0, startDate?: string, endDate?: string) {
     const now = new Date();
     const safeLimit = Math.min(Math.max(limit, 1), 500);
     // Busca um registro adicional para informar truncamento sem confundir "quantidade carregada" com total real.
     const fetchLimit = Math.min(safeLimit + 1, 501);
-    const serviceSince = serviceDays > 0 ? new Date(now.getTime() - Math.min(serviceDays, 730) * 86400000) : null;
+    const since = coordinationDateBoundary(startDate)
+      ?? (serviceDays > 0 ? new Date(now.getTime() - Math.min(serviceDays, 730) * 86400000) : null);
+    const until = coordinationDateBoundary(endDate, true);
+    const dates = { ...(since ? { gte: since } : {}), ...(until ? { lte: until } : {}) };
+    const periodTickets = since || until ? [{ createdDate: dates }] : [];
+    const periodTasks = since || until ? [{ azureCreatedAt: dates }] : [];
     const ticketScope = ticketOperationalScope();
     const azureScope = coordinationAzureScope();
 
@@ -53,7 +59,7 @@ export class CoordinationService {
                 ticketPriority,
                 ...(analyst ? [{ owner: { equals: analyst, mode: "insensitive" as const } }] : []),
                 ...(serviceClient ? [{ client: { equals: serviceClient, mode: "insensitive" as const } }] : []),
-                ...(serviceSince ? [{ createdDate: { gte: serviceSince } }] : []),
+                ...periodTickets,
                 ...(serviceModule ? [{
                   OR: [
                     { service: { contains: serviceModule, mode: "insensitive" as const } },
@@ -82,7 +88,7 @@ export class CoordinationService {
                 azureScope,
                 azurePriority,
                 ...(analyst ? [{ createdByName: { equals: analyst, mode: "insensitive" as const } }] : []),
-                ...(serviceSince ? [{ azureCreatedAt: { gte: serviceSince } }] : []),
+                ...periodTasks,
               ],
             }),
             orderBy: [{ azureChangedAt: "asc" }],
@@ -117,7 +123,7 @@ export class CoordinationService {
         ticketScope, ticketPriority,
         ...(analyst?[{owner:{equals:analyst,mode:"insensitive" as const}}]:[]),
         ...(serviceClient?[{client:{equals:serviceClient,mode:"insensitive" as const}}]:[]),
-        ...(serviceSince?[{createdDate:{gte:serviceSince}}]:[]),
+        ...periodTickets,
         ...(serviceModule?[{OR:[
           {service:{contains:serviceModule,mode:"insensitive" as const}},
           {serviceFirstLevel:{contains:serviceModule,mode:"insensitive" as const}},
@@ -128,7 +134,7 @@ export class CoordinationService {
       wantsAzure ? prisma.azureWorkItem.count({ where: scopedAzureWhere({ AND: [
         azureScope, azurePriority,
         ...(analyst?[{createdByName:{equals:analyst,mode:"insensitive" as const}}]:[]),
-        ...(serviceSince?[{azureCreatedAt:{gte:serviceSince}}]:[]),
+        ...periodTasks,
       ] }) }) : Promise.resolve(0),
     ]);
     // Para Serviço exato o filtro é pós-query; nesse caso o total conhecido é o conjunto filtrado carregado.
@@ -144,11 +150,9 @@ export class CoordinationService {
 
   async integrationDetails(kind: "tickets" | "links" | "azure" | "services", days = 30, startDate?: string, endDate?: string) {
     const now = new Date();
-    const parsedStart = startDate ? new Date(`${startDate}T00:00:00.000`) : null;
-    const parsedEnd = endDate ? new Date(`${endDate}T23:59:59.999`) : null;
     const safeDays = Math.min(Math.max(days || 30, 1), 730);
-    const since = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : new Date(now.getTime() - (safeDays - 1) * 86400000);
-    const until = parsedEnd && !Number.isNaN(parsedEnd.getTime()) ? parsedEnd : now;
+    const since = coordinationDateBoundary(startDate) ?? new Date(now.getTime() - (safeDays - 1) * 86400000);
+    const until = coordinationDateBoundary(endDate, true) ?? now;
     const where = scopedTicketWhere({ AND: [ticketOperationalScope(), { isDeleted: false }, { createdDate: { gte: since, lte: until } }] });
     if (kind === "services") {
       const [services, tickets] = await Promise.all([
@@ -188,13 +192,10 @@ export class CoordinationService {
   async integrationHealth(days = 30, startDate?: string, endDate?: string) {
     const safeDays = Math.min(Math.max(days || 730, 1), 730);
     const now = new Date();
-    const parsedStart = startDate ? new Date(`${startDate}T00:00:00.000`) : null;
-    const parsedEnd = endDate ? new Date(`${endDate}T23:59:59.999`) : null;
-    const since = parsedStart && !Number.isNaN(parsedStart.getTime())
-      ? parsedStart
-      : days > 0 ? new Date(now.getTime() - (safeDays - 1) * 86400000) : new Date("2026-01-01T00:00:00.000Z");
-    since.setHours(0, 0, 0, 0);
-    const until = parsedEnd && !Number.isNaN(parsedEnd.getTime()) ? parsedEnd : now;
+    const parsedStart = coordinationDateBoundary(startDate);
+    const since = parsedStart ?? (days > 0 ? new Date(now.getTime() - (safeDays - 1) * 86400000) : new Date("2026-01-01T00:00:00.000Z"));
+    if (!parsedStart) since.setHours(0, 0, 0, 0);
+    const until = coordinationDateBoundary(endDate, true) ?? now;
     const ticketScope = ticketOperationalScope();
     const periodTicketScope = { AND: [ticketScope, { isDeleted: false }, { createdDate: { gte: since, lte: until } }] };
     const periodTickets = await prisma.ticket.findMany({
@@ -227,11 +228,12 @@ export class CoordinationService {
     };
   }
 
-  async csatOverview(days = 180) {
+  async csatOverview(days = 180, startDate?: string, endDate?: string) {
     const safeDays = Math.min(Math.max(days, 30), 730);
-    const since = new Date(Date.now() - safeDays * 86400000);
+    const since = coordinationDateBoundary(startDate) ?? new Date(Date.now() - safeDays * 86400000);
+    const until = coordinationDateBoundary(endDate, true);
     const responses = await prisma.movideskSurveyResponse.findMany({
-      where: { responseDate: { gte: since }, ticketId: { not: null }, type: 2 },
+      where: { responseDate: { gte: since, ...(until ? { lte: until } : {}) }, ticketId: { not: null }, type: 2 },
       orderBy: { responseDate: "desc" },
     });
     const ticketIds = [...new Set(responses.map((item) => item.ticketId).filter((id): id is number => id !== null))];
@@ -261,12 +263,13 @@ export class CoordinationService {
     const monthlyMap = new Map<string, number[]>();
     for (const item of scoped) {
       if (!item.responseDate) continue;
-      const month = item.responseDate.toISOString().slice(0,7);
+      const month = startDate ? coordinationMonthKey(item.responseDate) : item.responseDate.toISOString().slice(0,7);
       monthlyMap.set(month, [...(monthlyMap.get(month) ?? []), item.value as number]);
     }
     const monthly = [...monthlyMap].sort(([a],[b]) => a.localeCompare(b)).map(([month,scores]) => ({ month, responses: scores.length, average: average(scores), positivePct: Math.round(scores.filter((value) => value >= 4).length / scores.length * 1000) / 10 }));
     return {
       periodDays: safeDays,
+      period: { start: since, end: until },
       summary: { responses: scoped.length, average: average(values), positivePct: values.length ? Math.round(positive / values.length * 1000) / 10 : 0, comments: scoped.filter((item) => Boolean(item.commentary?.trim())).length },
       distribution,
       monthly,
@@ -279,12 +282,14 @@ export class CoordinationService {
     };
   }
 
-  async csatDetails(days = 180, filters: { client?: string; analyst?: string; service?: string; value?: number; minValue?: number; commentsOnly?: boolean } = {}) {
+  async csatDetails(days = 180, filters: { client?: string; analyst?: string; service?: string; value?: number; minValue?: number; commentsOnly?: boolean; openedInPeriod?: boolean } = {}, startDate?: string, endDate?: string) {
     const safeDays = Math.min(Math.max(days, 30), 730);
-    const since = new Date(Date.now() - safeDays * 86400000);
+    const since = coordinationDateBoundary(startDate) ?? new Date(Date.now() - safeDays * 86400000);
+    const until = coordinationDateBoundary(endDate, true);
+    const dates = { gte: since, ...(until ? { lte: until } : {}) };
     const responses = await prisma.movideskSurveyResponse.findMany({
       where: {
-        responseDate: { gte: since },
+        responseDate: dates,
         ticketId: { not: null },
         type: 2,
         ...(filters.value ? { value: filters.value } : {}),
@@ -295,7 +300,10 @@ export class CoordinationService {
     });
     const ids = [...new Set(responses.map((item) => item.ticketId).filter((id): id is number => id !== null))];
     const tickets = ids.length ? await prisma.ticket.findMany({
-      where: scopedTicketWhere({ AND: [{ movideskId: { in: ids }, isDeleted: false }, ticketOperationalScope()] }),
+      where: scopedTicketWhere({ AND: [
+        { movideskId: { in: ids }, isDeleted: false }, ticketOperationalScope(),
+        ...(filters.openedInPeriod ? [{ createdDate: dates }] : []),
+      ] }),
       select: { movideskId:true, subject:true, client:true, owner:true, service:true, serviceFirstLevel:true, serviceSecondLevel:true, serviceThirdLevel:true, taskNumber:true },
     }) : [];
     const byTicket = new Map(tickets.map((ticket) => [ticket.movideskId, ticket]));
@@ -314,35 +322,117 @@ export class CoordinationService {
   }
 
   async slaDevelopmentFlow(days = 180, startDate?: string, endDate?: string) {
-    const parseDate = (value?: string, endOfDay = false) => {
-      if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-      const date = new Date(`${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}`);
-      return Number.isNaN(date.getTime()) ? null : date;
-    };
-    const customStart = parseDate(startDate);
-    const customEnd = parseDate(endDate, true);
+    const customStart = coordinationDateBoundary(startDate);
+    const customEnd = coordinationDateBoundary(endDate, true);
     const since = customStart ?? new Date(Date.now() - Math.min(Math.max(days, 1), 730) * 86400000);
     const until = customEnd ?? new Date();
     const tickets = await prisma.ticket.findMany({
       where: scopedTicketWhere({ AND: [{ isDeleted: false, createdDate: { gte: since, lte: until } }, simerClientTicketScope()] }),
       select: { movideskId:true, subject:true, category:true, client:true, owner:true, urgency:true, createdDate:true, taskNumber:true, taskStatus:true, taskTitle:true, taskType:true }
     });
-    const bugTickets=tickets.filter(t=>isBug(t.category,t.taskType));
-    const ids=[...new Set(bugTickets.map(t=>t.taskNumber).filter((x):x is number=>Boolean(x)))];
-    const movideskIds=bugTickets.map(t=>t.movideskId);
-    const items=await prisma.azureWorkItem.findMany({
-      where:scopedAzureWhere({OR:[...(ids.length?[{id:{in:ids}}]:[]),...(movideskIds.length?[{movideskTicket:{in:movideskIds}}]:[])]}),
-      select:{id:true,state:true,azureCreatedAt:true,stateChangedAt:true,azureChangedAt:true,azureClosedAt:true,title:true,movideskTicket:true,criticality:true}
+    const bugTickets = tickets.filter(ticket => isBug(ticket.category, ticket.taskType));
+    const taskIds = [...new Set(bugTickets.flatMap(ticket => ticket.taskNumber ? [ticket.taskNumber] : []))];
+    const movideskIds = bugTickets.map(ticket => ticket.movideskId);
+    const ticketIds = new Set(movideskIds);
+    const items = bugTickets.length ? await prisma.azureWorkItem.findMany({
+      where: scopedAzureWhere({ OR: [
+        { id: { in: taskIds } },
+        { movideskTicket: { in: movideskIds } },
+        { participantMovideskTickets: { not: null } },
+      ] }),
+      orderBy: { id: "asc" },
+      select: {
+        id: true, state: true, azureCreatedAt: true, stateChangedAt: true, azureChangedAt: true, azureClosedAt: true,
+        title: true, movideskTicket: true, participantMovideskTickets: true, criticality: true,
+      },
+    }) : [];
+    const byId = new Map(items.map(item => [item.id, item]));
+    const byTicket = new Map<number, (typeof items)[number]>();
+    const byParticipant = new Map<number, (typeof items)[number] | null>();
+    for (const item of items) {
+      if (item.movideskTicket && ticketIds.has(item.movideskTicket)) byTicket.set(item.movideskTicket, item);
+      const participants = new Set((item.participantMovideskTickets?.match(/\d+/g) ?? []).map(Number));
+      for (const id of participants) {
+        if (ticketIds.has(id)) byParticipant.set(id, byParticipant.has(id) ? null : item);
+      }
+    }
+    const matches = bugTickets.map(ticket => ({
+      ticket,
+      workItem: (ticket.taskNumber ? byId.get(ticket.taskNumber) : undefined)
+        ?? byTicket.get(ticket.movideskId) ?? byParticipant.get(ticket.movideskId),
+    }));
+    const unmatched = matches.filter(({ workItem }) => workItem === undefined);
+    // Para diagnosticar um vínculo excluído pelo escopo, só precisamos saber se a referência existe.
+    const localReferences = unmatched.length ? await prisma.azureWorkItem.findMany({
+      where: { OR: [
+        { id: { in: unmatched.flatMap(({ ticket }) => ticket.taskNumber ? [ticket.taskNumber] : []) } },
+        { movideskTicket: { in: unmatched.map(({ ticket }) => ticket.movideskId) } },
+      ] },
+      select: { id: true, movideskTicket: true },
+    }) : [];
+    const localTaskIds = new Set(localReferences.map(item => item.id));
+    const localTicketIds = new Set(localReferences.map(item => item.movideskTicket));
+    type CoverageReason = "noTaskLink" | "taskNotInLocalBase" | "taskOutsideScope" | "ambiguousTaskLink"
+      | "missingTaskCreatedAt" | "missingPriority" | "invalidTimeline";
+    const coverageCases: Array<{
+      movideskId: number; subject: string; client: string | null; taskNumber: number | null; reason: CoverageReason;
+    }> = [];
+    const rows = matches.flatMap(({ ticket, workItem }) => {
+      function exclude(reason: CoverageReason) {
+        coverageCases.push({
+          movideskId: ticket.movideskId, subject: ticket.subject, client: ticket.client,
+          taskNumber: workItem?.id ?? ticket.taskNumber, reason,
+        });
+        return [];
+      }
+      if (workItem === null) return exclude("ambiguousTaskLink");
+      if (!workItem) {
+        if ((ticket.taskNumber && localTaskIds.has(ticket.taskNumber)) || localTicketIds.has(ticket.movideskId)) {
+          return exclude("taskOutsideScope");
+        }
+        return exclude(ticket.taskNumber ? "taskNotInLocalBase" : "noTaskLink");
+      }
+      if (!workItem.azureCreatedAt) return exclude("missingTaskCreatedAt");
+      const priority = mapPriority(ticket.urgency, workItem.criticality);
+      if (!priority) return exclude("missingPriority");
+      // stateChangedAt registra a transição para Concluída. A data de fechamento é um fallback.
+      const concludedAt = isConcluded(workItem.state, ticket.taskStatus)
+        ? workItem.stateChangedAt ?? workItem.azureClosedAt ?? workItem.azureChangedAt : null;
+      if (workItem.azureCreatedAt < ticket.createdDate || (concludedAt && concludedAt < workItem.azureCreatedAt)) {
+        return exclude("invalidTimeline");
+      }
+      const supportMinutes = slaBusinessMinutes(ticket.createdDate, workItem.azureCreatedAt);
+      const factoryMinutes = slaBusinessMinutes(workItem.azureCreatedAt, concludedAt ?? until);
+      const totalMinutes = supportMinutes + factoryMinutes;
+      const target = SLA_PRIORITY[priority];
+      const supportPct = Math.round(supportMinutes / target.supportMinutes * 1_000) / 10;
+      const factoryPct = Math.round(factoryMinutes / target.factoryMinutes * 1_000) / 10;
+      const totalPct = Math.round(totalMinutes / target.totalMinutes * 1_000) / 10;
+      return [{
+        movideskId: ticket.movideskId, subject: ticket.subject, client: ticket.client, owner: ticket.owner ?? "Sem responsável",
+        taskNumber: workItem.id, taskTitle: workItem.title ?? ticket.taskTitle, taskState: workItem.state ?? ticket.taskStatus,
+        urgency: priority, ticketCreatedAt: ticket.createdDate, taskCreatedAt: workItem.azureCreatedAt, taskConcludedAt: concludedAt,
+        supportMinutes, factoryMinutes, totalMinutes,
+        supportTargetMinutes: target.supportMinutes, factoryTargetMinutes: target.factoryMinutes, totalTargetMinutes: target.totalMinutes,
+        supportPct, factoryPct, totalPct, bottleneck: factoryPct > supportPct ? "Fábrica" : "Suporte",
+      }];
     });
-    const byId=new Map(items.map(x=>[x.id,x]));
-    const byTicket=new Map(items.filter(x=>x.movideskTicket).map(x=>[x.movideskTicket!,x]));
-    let missingAzure=0,missingTaskCreatedAt=0,missingPriority=0,invalidTimeline=0;
-    const rows=bugTickets.flatMap(t=>{const w=(t.taskNumber?byId.get(t.taskNumber):undefined)??byTicket.get(t.movideskId);if(!w){missingAzure++;return[]}if(!w.azureCreatedAt){missingTaskCreatedAt++;return[]}const p=mapPriority(t.urgency,w.criticality);if(!p){missingPriority++;return[]}const concluded=isConcluded(w.state,t.taskStatus);// Para o estado atual Concluída, stateChangedAt representa a transição que encerrou a Task.
-      // azureClosedAt fica como fallback porque pode refletir outro marco de fechamento do Work Item.
-      const end=concluded?(w.stateChangedAt??w.azureClosedAt??w.azureChangedAt):null;if(w.azureCreatedAt<t.createdDate||(end&&end<w.azureCreatedAt)){invalidTimeline++;return[]}const support=slaBusinessMinutes(t.createdDate,w.azureCreatedAt);const factoryEnd=end??until;const factory=slaBusinessMinutes(w.azureCreatedAt,factoryEnd);const total=support+factory;const rule=SLA_PRIORITY[p];const tg={support:rule.supportMinutes,factory:rule.factoryMinutes,total:rule.totalMinutes};const supportPct=Math.round(support/tg.support*1000)/10;const factoryPct=Math.round(factory/tg.factory*1000)/10;const totalPct=Math.round(total/tg.total*1000)/10;const bottleneck=factoryPct>supportPct?"Fábrica":"Suporte";return[{movideskId:t.movideskId,subject:t.subject,client:t.client,owner:t.owner??"Sem responsável",taskNumber:w.id,taskTitle:w.title??t.taskTitle,taskState:w.state??t.taskStatus,urgency:p,taskCreatedAt:w.azureCreatedAt,taskConcludedAt:end,supportMinutes:support,factoryMinutes:factory,totalMinutes:total,supportTargetMinutes:tg.support,factoryTargetMinutes:tg.factory,totalTargetMinutes:tg.total,supportPct,factoryPct,totalPct,bottleneck}]} );
     const done=rows.filter(r=>r.taskConcludedAt);
     const avg=(xs:number[])=>xs.length?Math.round(xs.reduce((a,b)=>a+b,0)/xs.length):0;
-    const summarize=(group:any[])=>{const completed=group.filter(r=>r.taskConcludedAt);return{total:group.length,concluded:completed.length,openDevelopment:group.length-completed.length,avgSupportMinutes:avg(group.map(r=>r.supportMinutes)),avgFactoryMinutes:avg(group.map(r=>r.factoryMinutes!)),avgTotalMinutes:avg(group.map(r=>r.totalMinutes!)),supportWithinOla:group.filter(r=>r.supportPct<=100).length,factoryWithinOla:completed.filter(r=>(r.factoryPct??Infinity)<=100).length,totalWithinSla:completed.filter(r=>(r.totalPct??Infinity)<=100).length,supportBottleneck:group.filter(r=>r.bottleneck==="Suporte").length,factoryBottleneck:group.filter(r=>r.bottleneck==="Fábrica").length}};
+    const summarize = (group: typeof rows) => {
+      const completed = group.filter(row => row.taskConcludedAt);
+      return {
+        total: group.length, concluded: completed.length, openDevelopment: group.length - completed.length,
+        avgSupportMinutes: avg(group.map(row => row.supportMinutes)),
+        avgFactoryMinutes: avg(group.map(row => row.factoryMinutes)),
+        avgTotalMinutes: avg(group.map(row => row.totalMinutes)),
+        supportWithinOla: group.filter(row => row.supportPct <= 100).length,
+        factoryWithinOla: group.filter(row => row.factoryPct <= 100).length,
+        totalWithinSla: completed.filter(row => row.totalPct <= 100).length,
+        supportBottleneck: group.filter(row => row.bottleneck === "Suporte").length,
+        factoryBottleneck: group.filter(row => row.bottleneck === "Fábrica").length,
+      };
+    };
     const outlierRows=rows.map(r=>{const supportOver=Math.max(0,r.supportPct-100);const factoryOver=r.factoryPct===null?0:Math.max(0,r.factoryPct-100);const totalOver=r.totalPct===null?0:Math.max(0,r.totalPct-100);const severity=Math.max(supportOver,factoryOver,totalOver);return{...r,severity,outlierStage:totalOver>=factoryOver&&totalOver>=supportOver?"SLA total":factoryOver>supportOver?"Fábrica":"Suporte"}}).filter(r=>r.severity>0).sort((a,b)=>b.severity-a.severity);
     const outliers={
       total:outlierRows.length,
@@ -358,31 +448,45 @@ export class CoordinationService {
     const monthKey=(date:Date)=>date.toISOString().slice(0,7);
     const monthLabel=(key:string)=>{const [year,month]=key.split("-");return new Intl.DateTimeFormat("pt-BR",{month:"short",year:"2-digit",timeZone:"UTC"}).format(new Date(Date.UTC(Number(year),Number(month)-1,1))).replace(".","");};
     const monthly=[...new Set(rows.map(r=>monthKey(r.taskCreatedAt)))].sort().map(month=>{const group=rows.filter(r=>monthKey(r.taskCreatedAt)===month);const completed=group.filter(r=>r.taskConcludedAt);return{month,label:monthLabel(month),total:group.length,concluded:completed.length,avgSupportMinutes:avg(group.map(r=>r.supportMinutes)),avgFactoryMinutes:avg(completed.map(r=>r.factoryMinutes!)),avgTotalMinutes:avg(completed.map(r=>r.totalMinutes!)),supportWithinPct:group.length?Math.round(group.filter(r=>r.supportPct<=100).length/group.length*1000)/10:0,factoryWithinPct:completed.length?Math.round(completed.filter(r=>(r.factoryPct??Infinity)<=100).length/completed.length*1000)/10:0,totalWithinPct:completed.length?Math.round(completed.filter(r=>(r.totalPct??Infinity)<=100).length/completed.length*1000)/10:0}});
-    const summary={bugsWithTask:rows.length,concluded:done.length,openDevelopment:rows.length-done.length,avgSupportMinutes:avg(rows.map(r=>r.supportMinutes)),avgFactoryMinutes:avg(rows.map(r=>r.factoryMinutes!)),avgTotalMinutes:avg(done.map(r=>r.totalMinutes!)),supportWithinOla:rows.filter(r=>r.supportPct<=100).length,factoryWithinOla:rows.filter(r=>(r.factoryPct??Infinity)<=100).length,totalWithinSla:done.filter(r=>(r.totalPct??Infinity)<=100).length,openFactoryOverOla:rows.filter(r=>!r.taskConcludedAt&&(r.factoryPct??0)>100).length,openTotalOverSla:rows.filter(r=>!r.taskConcludedAt&&(r.totalPct??0)>100).length};
-    const pct=(value:number,total:number)=>total?Math.round(value/total*1000)/10:0;
-    const linkageRate=bugTickets.length?Math.round(rows.length/bugTickets.length*1000)/10:0;
-    const supportRate=pct(summary.supportWithinOla,rows.length);
-    const factoryRate=pct(summary.factoryWithinOla,done.length);
-    const totalRate=pct(summary.totalWithinSla,done.length);
-    const dataQualityRate=bugTickets.length?Math.round(rows.length/bugTickets.length*1000)/10:100;
-    const healthScore=Math.round((supportRate*.25+factoryRate*.30+totalRate*.30+dataQualityRate*.15)*10)/10;
-    const health={
+    const totals = summarize(rows);
+    const summary = {
+      bugsWithTask: totals.total, concluded: totals.concluded, openDevelopment: totals.openDevelopment,
+      avgSupportMinutes: totals.avgSupportMinutes, avgFactoryMinutes: totals.avgFactoryMinutes,
+      avgTotalMinutes: avg(done.map(row => row.totalMinutes)),
+      supportWithinOla: totals.supportWithinOla, factoryWithinOla: totals.factoryWithinOla, totalWithinSla: totals.totalWithinSla,
+      openFactoryOverOla: rows.filter(row => !row.taskConcludedAt && row.factoryPct > 100).length,
+      openTotalOverSla: rows.filter(row => !row.taskConcludedAt && row.totalPct > 100).length,
+    };
+    const pct = (within: number, total: number) => total ? Math.round(within / total * 1_000) / 10 : 0;
+    const linkageRate = pct(rows.length, bugTickets.length);
+    const coverageThreshold = 80;
+    const missingTaskCreatedAt = coverageCases.filter(item => item.reason === "missingTaskCreatedAt").length;
+    const missingPriority = coverageCases.filter(item => item.reason === "missingPriority").length;
+    const invalidTimeline = coverageCases.filter(item => item.reason === "invalidTimeline").length;
+    const missingAzure = coverageCases.length - missingTaskCreatedAt - missingPriority - invalidTimeline;
+    const components = [
+      { key: "support", label: "OLA Suporte", score: pct(summary.supportWithinOla, summary.bugsWithTask), weight: 25, detail: `${summary.supportWithinOla} de ${summary.bugsWithTask} dentro do limite` },
+      { key: "factory", label: "OLA Fábrica", score: pct(summary.factoryWithinOla, summary.bugsWithTask), weight: 30, detail: `${summary.factoryWithinOla} de ${summary.bugsWithTask} dentro do limite` },
+      { key: "total", label: "SLA Total", score: pct(summary.totalWithinSla, summary.concluded), weight: 30, detail: `${summary.totalWithinSla} de ${summary.concluded} concluídas dentro do limite` },
+      { key: "data", label: "Qualidade dos vínculos", score: bugTickets.length ? linkageRate : 100, weight: 15, detail: `${rows.length} de ${bugTickets.length} Bugs com dados suficientes para cálculo` },
+    ];
+    const healthScore = Math.round(components.reduce((sum, item) => sum + item.score * item.weight, 0) / 10) / 10;
+    const health = {
       score:healthScore,
       status:healthScore>=85?"stable":healthScore>=70?"attention":"critical",
       formula:"25% OLA Suporte + 30% OLA Fábrica + 30% SLA Total + 15% Qualidade dos vínculos",
-      components:[
-        {key:"support",label:"OLA Suporte",score:supportRate,weight:25,detail:`${summary.supportWithinOla} de ${rows.length} dentro do limite`},
-        {key:"factory",label:"OLA Fábrica",score:factoryRate,weight:30,detail:`${summary.factoryWithinOla} de ${done.length} concluídas dentro do limite`},
-        {key:"total",label:"SLA Total",score:totalRate,weight:30,detail:`${summary.totalWithinSla} de ${done.length} concluídas dentro do limite`},
-        {key:"data",label:"Qualidade dos vínculos",score:dataQualityRate,weight:15,detail:`${rows.length} de ${bugTickets.length} Bugs com dados suficientes para cálculo`}
-      ],
+      components,
       alerts:[
-        ...(summary.openFactoryOverOla?[{severity:"warning",title:"Fábrica acima do OLA",detail:`${summary.openFactoryOverOla} item(ns) ainda aberto(s) já ultrapassaram o limite de Fábrica.`}]:[]),
+        ...(summary.openFactoryOverOla?[{severity:"warning",title:"Desenvolvimento acima do OLA",detail:`${summary.openFactoryOverOla} Task(s) aberta(s) acima do limite de desenvolvimento.`}]:[]),
         ...(summary.openTotalOverSla?[{severity:"error",title:"SLA total em risco",detail:`${summary.openTotalOverSla} item(ns) aberto(s) já ultrapassaram o limite total.`}]:[]),
-        ...(linkageRate<80?[{severity:"warning",title:"Cobertura insuficiente",detail:`Apenas ${linkageRate}% dos Bugs do período possuem dados completos para o fluxo Ticket → Task.`}]:[])
+        ...(bugTickets.length && linkageRate < coverageThreshold?[{severity:"warning",title:"Cobertura insuficiente",detail:`Apenas ${linkageRate.toLocaleString("pt-BR")}% dos Bugs do período possuem dados completos para o fluxo Ticket → Task.`}]:[])
       ]
     };
-    return { periodDays: days, period:{start:since,end:until}, rule:{taskEndState:"Concluida",schedule:"Seg-Sex 08:00-18:00",profile:"PADRAO",supportStart:"Abertura do Ticket",supportEnd:"Abertura da Task",factoryStart:"Abertura da Task",factoryEnd:"Task Concluída"}, dataQuality:{bugsInPeriod:bugTickets.length,linked:rows.length,linkageRate,missingAzure,missingTaskCreatedAt,missingPriority,invalidTimeline}, summary, health, byPriority, owners, clients, monthly, outliers, rows };
+    const dataQuality = {
+      bugsInPeriod: bugTickets.length, linked: rows.length, linkageRate, coverageThreshold,
+      missingAzure, missingTaskCreatedAt, missingPriority, invalidTimeline, cases: coverageCases,
+    };
+    return { periodDays: days, period:{start:since,end:until}, rule:{taskEndState:"Concluida",schedule:"Seg-Sex 08:00-18:00",profile:"PADRAO",supportStart:"Abertura do Ticket",supportEnd:"Abertura da Task",factoryStart:"Abertura da Task",factoryEnd:"Task Concluída"}, dataQuality, summary, health, byPriority, owners, clients, monthly, outliers, rows };
   }
 
   async serviceIntelligence(filters: { client?: string; analyst?: string; months?: number; startDate?: string; endDate?: string } = {}) {
@@ -530,20 +634,21 @@ export class CoordinationService {
     }, 60_000);
   }
 
-  async productivityCapacity(days = 28) {
+  async productivityCapacity(days = 28, startDate?: string, endDate?: string) {
     const requestedDays = days > 0 ? Math.min(Math.max(days, 1), 730) : 0;
-    const cacheKey = `capacity:${requestedDays || "all-2026"}`;
+    const cacheKey = `capacity:${requestedDays || "all-2026"}:${startDate ?? ""}:${endDate ?? ""}`;
     const cached = cacheGet<any>(cacheKey);
     if (cached) return cached;
     const now = new Date();
-    const start = requestedDays
+    const start = coordinationDateBoundary(startDate) ? new Date(`${startDate}T00:00:00.000`) : requestedDays
       ? new Date(now.getTime() - (requestedDays - 1) * 86400000)
       : new Date("2026-01-01T00:00:00.000Z");
     start.setHours(0, 0, 0, 0);
-    const { businessDays, hoursPerDay } = productivityExpectedHours(start, now);
+    const end = coordinationDateBoundary(endDate, true) ? new Date(`${endDate}T23:59:59.999`) : now;
+    const { businessDays, hoursPerDay } = productivityExpectedHours(start, end);
     const appointments = await prisma.movideskTimeAppointment.findMany({
       where: {
-        date: { gte: start, lte: now },
+        date: { gte: start, lte: end },
         action: { ticket: ticketOperationalScope() },
         createdByName: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" },
       },
@@ -560,7 +665,7 @@ export class CoordinationService {
     });
     const expectedHours = analysts.reduce((sum,row)=>sum+row.expectedHours,0);
     const registeredHours = Number(analysts.reduce((sum,row)=>sum+row.registeredHours,0).toFixed(2));
-    return cacheSet(cacheKey, { days: requestedDays, period:{start,end:now}, businessDays, hoursPerDay, expectedHours, registeredHours, coverageRate: expectedHours ? Number((registeredHours/expectedHours*100).toFixed(1)) : null, dataSource: "Movidesk actions.timeAppointments.accountedTime", hasRegisteredTimeData: registeredHours > 0, appointments: appointments.length, analysts }, 60_000);
+    return cacheSet(cacheKey, { days: requestedDays, period:{start,end}, businessDays, hoursPerDay, expectedHours, registeredHours, coverageRate: expectedHours ? Number((registeredHours/expectedHours*100).toFixed(1)) : null, dataSource: "Movidesk actions.timeAppointments.accountedTime", hasRegisteredTimeData: registeredHours > 0, appointments: appointments.length, analysts }, 60_000);
   }
 
   async summary(_userId: number, serviceDays = 0, startDate?: string, endDate?: string) {
@@ -569,12 +674,9 @@ export class CoordinationService {
     if (cached) return cached;
     const now = new Date();
     const ticketScope = ticketOperationalScope();
-    const parsedStart = startDate ? new Date(`${startDate}T00:00:00.000`) : null;
-    const parsedEnd = endDate ? new Date(`${endDate}T23:59:59.999`) : null;
-    const serviceSince = parsedStart && !Number.isNaN(parsedStart.getTime())
-      ? parsedStart
-      : serviceDays > 0 ? new Date(now.getTime() - Math.min(serviceDays, 730) * 86400000) : null;
-    const serviceUntil = parsedEnd && !Number.isNaN(parsedEnd.getTime()) ? parsedEnd : now;
+    const serviceSince = coordinationDateBoundary(startDate)
+      ?? (serviceDays > 0 ? new Date(now.getTime() - Math.min(serviceDays, 730) * 86400000) : null);
+    const serviceUntil = coordinationDateBoundary(endDate, true) ?? now;
     const periodTicketFilter = serviceSince ? [{ createdDate: { gte: serviceSince, lte: serviceUntil } }] : [];
     const periodAzureFilter = serviceSince ? [{ azureCreatedAt: { gte: serviceSince, lte: serviceUntil } }] : [];
     const azureScope = coordinationAzureScope();

@@ -1,8 +1,13 @@
 import { useMemo, useState } from "react";
-import { SelectableDonut, SelectableLines } from "./ExecutiveChartControls";
-import type { ClientManagementTicket, ClientInspect } from "./ClientManagementViews";
+import { SelectableDonut } from "./ExecutiveChartControls";
+import { ClientManagementTrend, type ClientManagementTimeline, type ClientManagementTicket, type ClientInspect } from "./ClientManagementViews";
+import { ExecutiveSection } from "./ExecutiveSection";
+import { KpiCard } from "./KpiCard";
+import { KpiGrid } from "./KpiGrid";
+import { aliareColors } from "../theme/theme";
+import { coordinationGrainAdjective } from "../utils/coordinationPeriod";
 import {
-  Alert, Box, Card, CardContent, Chip, Divider, FormControl, InputLabel, Link, MenuItem,
+  Alert, Box, Chip, Divider, FormControl, InputLabel, Link, MenuItem,
   Select, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   Tabs, TextField, Typography,
 } from "@mui/material";
@@ -29,18 +34,9 @@ const hours=(min:number|null|undefined)=>min==null?"N/D":`${Math.floor(min/60)}h
 const date=(v:string|null)=>v?new Date(v).toLocaleDateString("pt-BR"):"—";
 const ticket=(id:number)=><Link href={`/tickets?movidesk=${id}`} underline="hover" sx={{fontWeight:700}}>#{id}</Link>;
 const task=(id:number|null,url:string|null)=>id ? (url?<Link href={url} target="_blank" rel="noopener noreferrer">#{id}</Link>:<span>#{id}</span>):<span>—</span>;
-const indicator=(label:string,value:string|number,note?:string,onClick?:()=>void)=><Box key={label}
-  role={onClick?"button":undefined} tabIndex={onClick?0:undefined} onClick={onClick}
-  onKeyDown={onClick?e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();onClick();}}:undefined} sx={{minWidth:155,flex:"1 1 150px",border:"1px solid",borderColor:"divider",borderRadius:2,p:1.5,cursor:onClick?"pointer":undefined,"&:hover":onClick?{borderColor:"primary.main"}:undefined}}>
-  <Typography variant="caption" color="text.secondary">{label}</Typography>
-  <Typography variant="h5" sx={{mt:.5,fontWeight:700}}>{value}</Typography>
-  {note&&<Typography variant="caption" color="text.secondary">{note}</Typography>}
-</Box>;
-
-type Props={executive:BomJesusExecutiveAudit; clientName:string;rows:ClientManagementTicket[];onInspect?:ClientInspect};
-export function BomJesusExecutiveDashboard({executive:a,clientName,rows,onInspect}:Props){
+type Props={executive:BomJesusExecutiveAudit; clientName:string;rows:ClientManagementTicket[];timeline:ClientManagementTimeline;onInspect?:ClientInspect};
+export function BomJesusExecutiveDashboard({executive:a,clientName,rows,timeline,onInspect}:Props){
   const inspect=(title:string,filter:(row:ClientManagementTicket)=>boolean)=>onInspect?.(title,rows.filter(filter));
-  const month=(iso:string)=>new Date(Date.parse(iso)-3*3600000).toISOString().slice(0,7);
   const [tab,setTab]=useState(0);
   const [query,setQuery]=useState("");
   const [olaStatus,setOlaStatus]=useState("TODOS");
@@ -54,22 +50,28 @@ export function BomJesusExecutiveDashboard({executive:a,clientName,rows,onInspec
   const recurrence=a.recurrence.groupsDetail.filter(r=>match(r.title,r.ticketIds.join(","),r.taskIds.join(",")));
   const vistra=a.vistra.cases.filter(r=>(vistraArea==="TODOS"||r.area===vistraArea)&&match(r.ticketId,r.subject,r.area));
 
-  return <Card variant="outlined" sx={{borderRadius:3,mb:2}}><CardContent>
-    <Stack direction={{xs:"column",md:"row"}} sx={{alignItems:{xs:"flex-start",md:"center"},justifyContent:"space-between",gap:1,mb:1}}>
-      <Box>
-        <Typography variant="h6">Visão executiva e trilhas de auditoria</Typography>
-        <Typography variant="body2" color="text.secondary">Cliente: {clientName} • Fontes: Movidesk + Azure DevOps • Suporte SIMER</Typography>
-      </Box>
-      <Chip color="warning" size="small" label="Indicadores de prazo preliminares"/>
-    </Stack>
-    <Stack direction="row" sx={{flexWrap:"wrap",gap:1,my:2}}>
-      {indicator("Tickets do período",a.matrix.total,undefined,()=>onInspect?.("Todos os atendimentos",rows))}
-      {indicator("Bugs com Task",a.matrix.bugWithCorrection,undefined,()=>inspect("Bugs com Task",r=>r.isCorrectionTask&&r.category.toLocaleLowerCase("pt-BR").trim()==="bug"))}
-      {indicator("Correções concluídas",a.corrections.concluded,String(a.corrections.concludedWithVersion)+" com versão",()=>inspect("Correções concluídas",r=>a.corrections.rows.some(c=>c.ticketId===r.id&&c.outcome==="CONCLUIDA")))}
-      {indicator("OLA Suporte: alertas",a.ola.alerts,String(a.ola.measured)+" mensuráveis",()=>inspect("OLA — alertas",r=>r.olaStatus==="ALERTA"))}
-      {indicator("OLA: dentro da meta",a.ola.withinTargetPercent===null?"N/D":String(a.ola.withinTargetPercent)+"%",undefined,()=>inspect("OLA — dentro da meta",r=>r.olaStatus==="DENTRO"))}
-      {indicator("Mediana de passagem",hours(a.ola.medianSupportMinutes),"Horas úteis",()=>inspect("Cases mensuráveis de OLA",r=>r.olaStatus==="DENTRO"||r.olaStatus==="ALERTA"))}
-    </Stack>
+  return <ExecutiveSection title="Visão executiva e trilhas de auditoria" subtitle={clientName + " · Movidesk e Azure DevOps"}
+    accent={aliareColors.info} compact>
+    <KpiGrid sx={{ mb: 2 }}>
+      <KpiCard density="compact" title="Tickets do período" value={a.matrix.total}
+        info="Atendimentos abertos para o cliente ou carteira no recorte aplicado." accent={aliareColors.info}
+        onClick={() => onInspect?.("Todos os atendimentos", rows)} />
+      <KpiCard density="compact" title="Bugs com Task" value={a.matrix.bugWithCorrection}
+        info="Tickets classificados como Bug no Movidesk e vinculados a uma Task de correção."
+        onClick={() => inspect("Bugs com Task", row => row.isCorrectionTask && row.category.toLocaleLowerCase("pt-BR").trim() === "bug")} />
+      <KpiCard density="compact" title="Correções concluídas" value={a.corrections.concluded}
+        subtitle={a.corrections.concludedWithVersion + " com versão"} info="Correções vinculadas que constam como concluídas no Azure."
+        onClick={() => inspect("Correções concluídas", row => a.corrections.rows.some(correction => correction.ticketId === row.id && correction.outcome === "CONCLUIDA"))} />
+      <KpiCard density="compact" title="Alertas de OLA Suporte" value={a.ola.alerts} subtitle={a.ola.measured + " casos mensuráveis"}
+        info="Casos que superaram a meta preliminar de OLA de suporte." accent={aliareColors.warning}
+        onClick={() => inspect("OLA · alertas", row => row.olaStatus === "ALERTA")} />
+      <KpiCard density="compact" title="OLA dentro da meta" value={a.ola.withinTargetPercent === null ? "N/D" : a.ola.withinTargetPercent.toLocaleString("pt-BR") + "%"}
+        info="Cumprimento da meta de suporte entre os casos mensuráveis."
+        onClick={() => inspect("OLA · dentro da meta", row => row.olaStatus === "DENTRO")} />
+      <KpiCard density="compact" title="Mediana de passagem" value={hours(a.ola.medianSupportMinutes)} subtitle="Horas úteis"
+        info="Mediana entre abertura do ticket e criação da Task, nos casos em que há medição."
+        onClick={() => inspect("Casos mensuráveis de OLA", row => row.olaStatus === "DENTRO" || row.olaStatus === "ALERTA")} />
+    </KpiGrid>
     <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",lg:"1fr 1fr"},gap:2,mb:2}}>
       <SelectableDonut title="Situação das correções" description="Distribuição das Tasks técnicas vinculadas" parts={[
         {name:"Concluídas",value:a.corrections.concluded,color:"#197350"},
@@ -82,18 +84,8 @@ export function BomJesusExecutiveDashboard({executive:a,clientName,rows,onInspec
         {name:"Não mensurável",value:a.ola.unmeasurable,color:"#97A69B"},
         {name:"Canceladas",value:a.ola.cancelled,color:"#9B3C36"},
       ]} onInspect={name=>inspect("OLA — "+name,r=>r.olaStatus===(name==="Dentro da meta"?"DENTRO":name==="Alertas"?"ALERTA":name==="Canceladas"?"CANCELADA":"NAO_MENSURAVEL"))}/>
-      <SelectableLines title="Evolução mensal da carteira" description="Aberturas e correções vinculadas por mês"
-        data={a.monthly} series={[
-          {key:"tickets",name:"Atendimentos",color:"#197350"},
-          {key:"corrections",name:"Correções",color:"#316885"},
-        ]}
-        onInspect={(m,key)=>inspect("Evolução mensal — "+m,r=>month(r.createdDate)===m&&(key!=="corrections"||r.isCorrectionTask))}/>
-      <SelectableLines title="Tendência dos alertas de OLA" description="Mês de abertura e alertas sujeitos à auditoria"
-        data={a.monthly} series={[
-          {key:"olaAlerts",name:"Alertas OLA",color:"#BD7229"},
-          {key:"corrections",name:"Correções",color:"#197350"},
-        ]}
-        onInspect={(m,key)=>inspect("OLA mensal — "+m,r=>month(r.createdDate)===m&&(key!=="olaAlerts"||r.olaStatus==="ALERTA")&&(key!=="corrections"||r.isCorrectionTask))}/>
+      <ClientManagementTrend title={`Evolução ${coordinationGrainAdjective[timeline.grain]} da carteira`} timeline={timeline} onInspect={onInspect}/>
+      <ClientManagementTrend title={`Tendência ${coordinationGrainAdjective[timeline.grain]} dos alertas de OLA`} timeline={timeline} showOla onInspect={onInspect}/>
     </Box>
     <Alert severity="info" sx={{mb:2}}>Os alertas de OLA usam a criação da Task como referência de passagem. Pausas, urgência histórica e perfil contratual precisam de validação. As reclassificações anteriores ao primeiro registro do HUB não são recuperadas automaticamente pela API pública.</Alert>
     <Box sx={{borderBottom:1,borderColor:"divider",mb:2}}>
@@ -211,5 +203,5 @@ export function BomJesusExecutiveDashboard({executive:a,clientName,rows,onInspec
     </>}
     <Divider sx={{my:2}}/>
     <Typography variant="caption" color="text.secondary">Todas as relações e ressalvas ficam disponíveis no Excel exportado. Nenhuma operação altera tickets ou Tasks nas fontes.</Typography>
-  </CardContent></Card>;
+  </ExecutiveSection>;
 }

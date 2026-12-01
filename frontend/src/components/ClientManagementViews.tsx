@@ -5,7 +5,13 @@ import {
   TableRow, TextField, Tooltip, Typography,
 } from "@mui/material";
 import { SelectableDonut, SelectableHorizontalBars, SelectableLines } from "./ExecutiveChartControls";
+import { ExecutiveSection } from "./ExecutiveSection";
+import { KpiCard } from "./KpiCard";
+import { KpiGrid } from "./KpiGrid";
 import type { BomJesusExecutiveAudit } from "./BomJesusExecutiveDashboard";
+import { coordinationGrainAdjective, formatCoordinationRange, type groupCoordinationTimeline } from "../utils/coordinationPeriod";
+import { aliareColors } from "../theme/theme";
+import { analyticalPanelSx } from "../theme/layoutTokens";
 
 export type ClientManagementTicket = {
   id:number; subject:string; createdDate:string; client:string; category:string;
@@ -53,27 +59,29 @@ const rankTickets=(rows:ClientManagementTicket[],dim:Dimension,measure:Measure="
 const number=(n:number)=>n.toLocaleString("pt-BR");
 const formatDate=(iso:string)=>new Date(iso).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"});
 const ticketLink=(id:number)=><Link href={`/tickets?movidesk=${id}`} underline="hover" sx={{fontWeight:700}}>#{id}</Link>;
-const metricCard=(label:string,value:string|number,note:string,attention=false,onClick?:()=>void)=><Box key={label}
-  role={onClick?"button":undefined} tabIndex={onClick?0:undefined} onClick={onClick}
-  onKeyDown={onClick?event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();onClick();}}:undefined}
-  sx={{minWidth:0,p:2,borderRadius:2.5,border:"1px solid",borderColor:"divider",backgroundColor:"background.paper",display:"flex",flexDirection:"column",gap:1,cursor:onClick?"pointer":undefined,"&:hover":onClick?{borderColor:"primary.main",boxShadow:2}:undefined}}>
-  <Typography variant="caption" color="text.secondary" sx={{fontWeight:600}}>{label}</Typography>
-  <Typography variant="h5" sx={{fontWeight:800,color:attention?"warning.main":"text.primary",fontVariantNumeric:"tabular-nums"}}>{value}</Typography>
-  <Typography variant="caption" color="text.secondary">{note}</Typography>
-</Box>;
-const panelSx={p:2.2,border:"1px solid",borderColor:"divider",borderRadius:2.5,backgroundColor:"background.paper",minWidth:0};
+const panelSx = { ...analyticalPanelSx, height: "auto", p: { xs: 1.5, md: 2 } } as const;
+const rankingGridSx = {
+  display: "grid",
+  gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(2,minmax(0,1fr))" },
+  gap: 2,
+  "& > :last-child:nth-child(odd)": { gridColumn: "1 / -1" },
+};
 function RankedTable({rows,title,metric="tickets",onInspect}:{rows:ClientManagementTicket[];title:Dimension;metric?:Measure;onInspect?:ClientInspect}){
   const ranking=rankTickets(rows,title,metric);
   const [hidden,setHidden]=useState<string[]>([]);
   const [menuAnchor,setMenuAnchor]=useState<HTMLElement|null>(null);
   const shown=ranking.filter(x=>!hidden.includes(x.name));
+  const top=shown.slice(0,10);
   const label=dims.find(x=>x.key===title)?.label??title;
   const measureLabel=measures.find(x=>x.key===metric)?.label??metric;
   const total=shown.reduce((sum,item)=>sum+item.value,0);
+  const shownLabel = shown.length === ranking.length
+    ? `${number(top.length)} de ${number(ranking.length)} grupos no recorte`
+    : `${number(top.length)} de ${number(shown.length)} selecionados · ${number(ranking.length)} no recorte`;
   return <Box sx={panelSx}>
     <Stack direction="row" sx={{justifyContent:"space-between",alignItems:"center",mb:1.5}}>
       <Box><Typography variant="subtitle1" sx={{fontWeight:750}}>Ranking por {label.toLocaleLowerCase("pt-BR")}</Typography>
-        <Typography variant="caption" color="text.secondary">{number(shown.length)} de {number(ranking.length)} grupos • base do cliente selecionado</Typography></Box>
+        <Typography variant="caption" color="text.secondary">{shownLabel}</Typography></Box>
       <Button size="small" variant="outlined" sx={{textTransform:"none"}} onClick={e=>setMenuAnchor(e.currentTarget)}>Campos</Button>
       <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={()=>setMenuAnchor(null)}
         slotProps={{paper:{sx:{maxWidth:"min(90vw,420px)",maxHeight:370}}}}>
@@ -87,13 +95,20 @@ function RankedTable({rows,title,metric="tickets",onInspect}:{rows:ClientManagem
         </MenuItem>)}
       </Menu>
     </Stack>
-    <TableContainer sx={{maxHeight:340}}><Table stickyHeader size="small">
-      <TableHead><TableRow>{["#","Grupo","Tickets",metric==="tickets"?"Correções":measureLabel,"Participação"].map(v=><TableCell key={v} sx={{fontWeight:750,whiteSpace:"nowrap"}}>{v}</TableCell>)}</TableRow></TableHead>
-      <TableBody>{shown.slice(0,10).map((r,i)=><TableRow hover key={r.name}>
+    <TableContainer sx={{maxHeight:340}}><Table stickyHeader size="small"
+      sx={{ tableLayout:"fixed",minWidth:365,"& .MuiTableCell-root":{px:1} }}>
+      <colgroup>
+        <col style={{ width: 30 }} /><col /><col style={{ width: 65 }} />
+        <col style={{ width: 91 }} /><col style={{ width: 102 }} />
+      </colgroup>
+      <TableHead><TableRow>{["#","Grupo","Tickets",metric==="tickets"?"Correções":measureLabel,"Participação"].map((heading,index)=>
+        <TableCell key={heading} align={index > 1 ? "right" : "left"} sx={{fontWeight:750,overflowWrap:"anywhere"}}>{heading}</TableCell>
+      )}</TableRow></TableHead>
+      <TableBody>{top.map((r,i)=><TableRow hover key={r.name}>
         <TableCell sx={{color:"text.secondary"}}>{i+1}</TableCell>
         <TableCell sx={{maxWidth:215}}>
           <Tooltip title={r.name}><Button size="small" color="inherit" onClick={()=>onInspect?.("Ranking — "+label+": "+r.name,rows.filter(ticket=>dimensionOf(ticket,title)===r.name && (metric==="tickets"||measured(ticket,metric)>0)))}
-            sx={{textTransform:"none",p:0,justifyContent:"flex-start",textAlign:"left",fontSize:12,fontWeight:500,maxWidth:"100%"}}>
+            sx={{textTransform:"none",p:0,justifyContent:"flex-start",textAlign:"left",fontSize:12,fontWeight:500,minWidth:0,maxWidth:"100%"}}>
             <Box component="span" sx={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{r.name}</Box>
           </Button></Tooltip>
         </TableCell>
@@ -101,25 +116,86 @@ function RankedTable({rows,title,metric="tickets",onInspect}:{rows:ClientManagem
         <TableCell align="right">{total?(r.value/total*100).toLocaleString("pt-BR",{maximumFractionDigits:1}):"0"}%</TableCell>
       </TableRow>)}</TableBody>
     </Table></TableContainer>
-    {!shown.length&&<Typography sx={{py:3,textAlign:"center"}} color="text.secondary">Sem registros no período.</Typography>}
+    {!shown.length&&<Typography sx={{py:3,textAlign:"center"}} color="text.secondary">{ranking.length?"Nenhum grupo selecionado.":"Sem registros no período."}</Typography>}
   </Box>;
 }
 
 export type ClientInspect=(title:string,tickets:ClientManagementTicket[])=>void;
-export function ClientManagementOverview({rows,audit,onInspect}:{rows:ClientManagementTicket[];audit:BomJesusExecutiveAudit;onInspect?:ClientInspect}){
+export type ClientManagementTimeline = ReturnType<typeof groupCoordinationTimeline<ClientManagementTicket>>;
+
+const volumeSeries = [
+  { key: "tickets", name: "Atendimentos", color: "#197350" },
+  { key: "corrections", name: "Correções", color: "#316885" },
+];
+const olaSeries = [
+  { key: "olaAlerts", name: "Alertas OLA", color: "#BD7229" },
+  { key: "corrections", name: "Correções", color: "#197350" },
+];
+
+export function ClientManagementTrend({ title, timeline, showOla = false, onInspect }: {
+  title: string;
+  timeline: ClientManagementTimeline;
+  showOla?: boolean;
+  onInspect?: ClientInspect;
+}) {
+  const series = showOla ? olaSeries : volumeSeries;
+  const data = timeline.buckets.map(bucket => ({
+    month: bucket.startDate,
+    label: bucket.label,
+    tickets: bucket.items.length,
+    corrections: bucket.items.filter(ticket => ticket.isCorrectionTask).length,
+    olaAlerts: bucket.items.filter(ticket => ticket.olaStatus === "ALERTA").length,
+  }));
+
+  return <ExecutiveSection
+    title={title}
+    subtitle={showOla ? "Alertas preliminares e correções pela abertura do atendimento" : "Atendimentos pela data de abertura e correções técnicas vinculadas"}
+    accent={showOla ? aliareColors.warning : aliareColors.green}
+    compact
+  >
+    <SelectableLines title="" description="" embedded data={data} series={series}
+      emptyMessage="Nenhum atendimento no recorte selecionado."
+      onInspect={onInspect && ((key, seriesKey) => {
+        const bucket = timeline.buckets.find(item => item.startDate === key);
+        const selected = series.find(item => item.key === seriesKey);
+        if (!bucket || !selected) return;
+        const tickets = bucket.items.filter(ticket => {
+          if (seriesKey === "corrections") return ticket.isCorrectionTask;
+          if (seriesKey === "olaAlerts") return ticket.olaStatus === "ALERTA";
+          return true;
+        });
+        onInspect(`${selected.name} · ${formatCoordinationRange(bucket)}`, tickets);
+      })}
+    />
+  </ExecutiveSection>;
+}
+
+export function ClientManagementOverview({rows,audit,timeline,onInspect}:{rows:ClientManagementTicket[];audit:BomJesusExecutiveAudit;timeline:ClientManagementTimeline;onInspect?:ClientInspect}){
   const categoryRanking=useMemo(()=>rankTickets(rows,"category"),[rows]);
   const correctionsByTicket=useMemo(()=>new Map(audit.corrections.rows.map(x=>[x.ticketId,x.outcome])),[audit]);
   const inspect=(title:string,filter:(r:ClientManagementTicket)=>boolean)=>onInspect?.(title,rows.filter(filter));
-  const month=(iso:string)=>new Date(Date.parse(iso)-3*3600000).toISOString().slice(0,7);
   return <Stack spacing={2}>
-    <Box sx={{display:"grid",gridTemplateColumns:{xs:"repeat(2,minmax(0,1fr))",md:"repeat(3,minmax(0,1fr))",xl:"repeat(6,minmax(0,1fr))"},gap:1.5}}>
-      {metricCard("Tickets do período",number(rows.length),"Clique para consultar",false,()=>onInspect?.("Todos os atendimentos",rows))}
-      {metricCard("Categorias Bug",number(audit.matrix.bugCategory),"Categoria atual Movidesk",false,()=>inspect("Categoria Bug",r=>r.category.toLocaleLowerCase("pt-BR").trim()==="bug"))}
-      {metricCard("Correções vinculadas",number(audit.corrections.tickets),String(audit.corrections.distinctTasks)+" Tasks distintas",false,()=>inspect("Correções vinculadas",r=>r.isCorrectionTask))}
-      {metricCard("Correções concluídas",number(audit.corrections.concluded),String(audit.corrections.concludedWithVersion)+" com versão",false,()=>inspect("Correções concluídas",r=>correctionsByTicket.get(r.id)==="CONCLUIDA"))}
-      {metricCard("OLA no prazo",audit.ola.withinTargetPercent===null?"N/D":String(audit.ola.withinTargetPercent)+"%",String(audit.ola.measured)+" casos mensuráveis",false,()=>inspect("OLA dentro da meta",r=>r.olaStatus==="DENTRO"))}
-      {metricCard("Alertas de OLA",number(audit.ola.alerts),"Sujeitos à auditoria",true,()=>inspect("Alertas de OLA",r=>r.olaStatus==="ALERTA"))}
-    </Box>
+    <KpiGrid>
+      <KpiCard density="compact" title="Tickets do período" value={number(rows.length)} subtitle="Aberturas Movidesk"
+        info="Atendimentos abertos no período aplicado para o cliente ou carteira selecionada." accent={aliareColors.info}
+        onClick={() => onInspect?.("Todos os atendimentos", rows)} />
+      <KpiCard density="compact" title="Categorias Bug" value={number(audit.matrix.bugCategory)} subtitle="Categoria atual Movidesk"
+        info="Atendimentos que estão classificados como Bug no Movidesk." accent={aliareColors.info}
+        onClick={() => inspect("Categoria Bug", row => row.category.toLocaleLowerCase("pt-BR").trim() === "bug")} />
+      <KpiCard density="compact" title="Correções vinculadas" value={number(audit.corrections.tickets)}
+        subtitle={number(audit.corrections.distinctTasks) + " Tasks distintas"}
+        info="Quantidade de tickets vinculados a uma Task de correção técnica." onClick={() => inspect("Correções vinculadas", row => row.isCorrectionTask)} />
+      <KpiCard density="compact" title="Correções concluídas" value={number(audit.corrections.concluded)}
+        subtitle={number(audit.corrections.concludedWithVersion) + " com versão"}
+        info="Correções vinculadas com Task concluída no Azure." onClick={() => inspect("Correções concluídas", row => correctionsByTicket.get(row.id) === "CONCLUIDA")} />
+      <KpiCard density="compact" title="OLA no prazo" value={audit.ola.withinTargetPercent === null ? "N/D" : audit.ola.withinTargetPercent.toLocaleString("pt-BR") + "%"}
+        subtitle={number(audit.ola.measured) + " casos mensuráveis"} info="Percentual do OLA de suporte dentro do limite entre os casos mensuráveis."
+        onClick={() => inspect("OLA dentro da meta", row => row.olaStatus === "DENTRO")} />
+      <KpiCard density="compact" title="Alertas de OLA" value={number(audit.ola.alerts)} subtitle="Excedentes preliminares"
+        info="Casos com OLA de suporte acima da meta, sujeitos à auditoria." accent={aliareColors.warning}
+        onClick={() => inspect("Alertas de OLA", row => row.olaStatus === "ALERTA")} />
+    </KpiGrid>
+    <ClientManagementTrend title={`Evolução ${coordinationGrainAdjective[timeline.grain]} de atendimentos e correções`} timeline={timeline} onInspect={onInspect}/>
     <SelectableHorizontalBars
       title="Composição dos atendimentos por categoria"
       description="Categorias atuais do Movidesk • marque/desmarque campos e clique em uma barra"
@@ -147,22 +223,14 @@ export function ClientManagementOverview({rows,audit,onInspect}:{rows:ClientMana
         onInspect={name=>inspect("OLA — "+name,r=>r.olaStatus===(name==="Dentro da meta"?"DENTRO":name==="Alerta"?"ALERTA":name==="Canceladas"?"CANCELADA":"NAO_MENSURAVEL"))}
       />
     </Box>
-    <SelectableLines title="Evolução mensal de atendimentos e correções"
-      description="Volume de tickets abertos no mês e correções técnicas vinculadas"
-      data={audit.monthly} series={[
-        {key:"tickets",name:"Atendimentos",color:"#197350"},
-        {key:"corrections",name:"Correções",color:"#316885"},
-      ]}
-      onInspect={(selectedMonth,series)=>inspect("Evolução "+selectedMonth+" — "+series,r=>
-        month(r.createdDate)===selectedMonth&&(series!=="corrections"||r.isCorrectionTask))}
-    />
-    <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",lg:"1fr 1fr"},gap:2}}>
+    <Box sx={rankingGridSx}>
       {new Set(rows.map(r=>r.client)).size>1&&<RankedTable rows={rows} title="client" onInspect={onInspect}/>}
       <RankedTable rows={rows} title="status" onInspect={onInspect}/>
       <RankedTable rows={rows} title="service" onInspect={onInspect}/>
+      <RankedTable rows={rows} title="owner" onInspect={onInspect}/>
     </Box>
     <Typography variant="caption" color="text.secondary">
-      Percentuais recalculados entre os campos marcados; valores originais preservados. Clique nos indicadores, gráficos ou rankings para consultar os tickets no painel lateral.
+      Os percentuais dos rankings consideram os grupos selecionados.
     </Typography>
   </Stack>;
 }
@@ -176,7 +244,7 @@ export function ClientManagementRankings({rows,onInspect}:{rows:ClientManagement
         {measures.map(x=><MenuItem key={x.key} value={x.key}>{x.label}</MenuItem>)}
       </TextField>
     </Stack>
-    <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",lg:"repeat(2,minmax(0,1fr))"},gap:2}}>
+    <Box sx={rankingGridSx}>
       {dims.map(d=><RankedTable key={d.key} rows={rows} title={d.key} metric={metric} onInspect={onInspect}/>)}
     </Box>
   </Stack>;
