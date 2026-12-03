@@ -14,6 +14,7 @@ import { ManagementReportPreview, type ManagementReportPreviewData } from "../co
 import { PageHeader } from "../components/PageHeader";
 import { api } from "../services/api";
 import { aliareColors } from "../theme/theme";
+import { coordinationPresetRange, coordinationRangeDays, formatCoordinationRange, type CoordinationRange } from "../utils/coordinationPeriod";
 import { downloadReport, reportErrorMessage } from "../utils/reportDownload";
 
 type ReportScope = "client-sector" | "executive" | "analysts" | "sla" | "clients" | "development" | "versions" | "operational-causes" | "operational-errors";
@@ -40,6 +41,27 @@ type Preview = {
 } & ({ state: "loading" } | { state: "error"; error: string } | { state: "ready"; data: PreviewData });
 
 const OPERATIONAL_START = "2026-01-01";
+const dateLabel = (value: string) => value.split("-").reverse().join("/");
+const REPORT_PERIODS = [
+  ["month", "Este mês"],
+  ["lastMonth", "Mês passado"],
+  ["90d", "Últimos 90 dias"],
+  ["365d", "Últimos 365 dias"],
+  ["history", "Desde " + dateLabel(OPERATIONAL_START)],
+  ["custom", "Personalizado"],
+] as const;
+type ReportPreset = typeof REPORT_PERIODS[number][0];
+type ReportPeriod = CoordinationRange & { preset: ReportPreset };
+
+function reportPeriod(preset: Exclude<ReportPreset, "custom">, reference: Date): ReportPeriod {
+  const range = coordinationPresetRange(preset === "history" ? "month" : preset, reference);
+  return {
+    preset,
+    startDate: preset === "history" || range.startDate < OPERATIONAL_START ? OPERATIONAL_START : range.startDate,
+    endDate: range.endDate,
+  };
+}
+
 const EMPTY_OPTIONS: FilterOptions = { clients: [], analysts: [], categories: [], ticketStatuses: [], workItemTypes: [], azureStates: [], versions: [] };
 const filterDefinitions: Record<FilterKey, [string, keyof FilterOptions]> = {
   client: ["Cliente", "clients"], analyst: ["Analista", "analysts"], category: ["Categoria", "categories"],
@@ -74,24 +96,16 @@ const EXPORTS: Array<{ format: ReportFormat; label: string }> = [
   { format: "client", label: "PDF para o cliente" },
 ];
 
-function formatInputDate(date: Date) {
-  return [
-    date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0"),
-  ].join("-");
-}
-const dateLabel = (value: string) => value.split("-").reverse().join("/");
 const generateId = (scope: ReportScope) => "generate-report-" + scope;
 const resultId = "report-preview";
 
 export function Reports() {
-  const [today] = useState(() => formatInputDate(new Date()));
-  const [from, setFrom] = useState(() => {
-    const date = new Date();
-    date.setDate(date.getDate() - 364);
-    return formatInputDate(date) < OPERATIONAL_START ? OPERATIONAL_START : formatInputDate(date);
+  const [calendar] = useState(() => {
+    const reference = new Date();
+    const recent = reportPeriod("365d", reference);
+    const initial = recent.startDate === OPERATIONAL_START ? reportPeriod("history", reference) : recent;
+    return { reference, initial, hasLastMonth: reportPeriod("lastMonth", reference).endDate >= OPERATIONAL_START };
   });
-  const [to, setTo] = useState(today);
-  const [filters, setFilters] = useState<Partial<Record<ReportScope, Filters>>>({});
   const [options, setOptions] = useState<FilterOptions>(EMPTY_OPTIONS);
   const [optionsError, setOptionsError] = useState("");
   const [optionsRetry, setOptionsRetry] = useState(0);
@@ -101,7 +115,6 @@ export function Reports() {
   const request = useRef<AbortController | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   const previewParams = preview?.params;
-  const validPeriod = Boolean(from && to && from >= OPERATIONAL_START && from <= to && to <= today);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -128,22 +141,6 @@ export function Reports() {
     const instant = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     element?.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "start" });
   }, [previewParams]);
-
-  function changeFilters(scope: ReportScope, values: Filters) {
-    setFilters(current => ({ ...current, [scope]: { ...current[scope], ...values } }));
-  }
-
-  function setPreset(preset: "month" | "previous" | "recent" | "all") {
-    const date = new Date();
-    const start = new Date(date);
-    if (preset === "month") start.setDate(1);
-    if (preset === "previous") start.setFullYear(date.getFullYear(), date.getMonth() - 1, 1);
-    if (preset === "recent") start.setDate(start.getDate() - 89);
-    const startValue = preset === "all" ? OPERATIONAL_START : formatInputDate(start);
-    const endValue = preset === "previous" ? formatInputDate(new Date(date.getFullYear(), date.getMonth(), 0)) : today;
-    setFrom(startValue < OPERATIONAL_START ? OPERATIONAL_START : startValue);
-    setTo(endValue < OPERATIONAL_START ? OPERATIONAL_START : endValue);
-  }
 
   async function generate(definition: ReportDefinition, params: Params) {
     request.current?.abort();
@@ -197,32 +194,8 @@ export function Reports() {
     if (scope) document.getElementById(generateId(scope))?.focus({ preventScroll: true });
   }
 
-  const errorPeriod = Boolean(from && to && !validPeriod);
   return <Stack spacing={2.5} sx={{ minWidth: 0 }}>
-    <PageHeader eyebrow="Gestão" title="Relatórios Gerenciais" description="Escolha um relatório, gere a análise na tela e exporte o recorte em Excel ou PDF." />
-
-    <Card elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}>
-      <CardContent>
-        <Typography variant="h6" component="h2" sx={{ fontWeight: 800, mb: 1.1 }}>Período dos relatórios</Typography>
-        <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ alignItems: { lg: "center" }, justifyContent: "space-between" }}>
-          <Stack direction="row" spacing={.8} useFlexGap sx={{ flexWrap: "wrap" }} aria-label="Períodos rápidos">
-            <Button size="small" variant="outlined" onClick={() => setPreset("month")}>Este mês</Button>
-            <Button size="small" variant="outlined" onClick={() => setPreset("previous")}>Mês passado</Button>
-            <Button size="small" variant="outlined" onClick={() => setPreset("recent")}>90 dias</Button>
-            <Button size="small" variant="outlined" onClick={() => setPreset("all")}>Desde {dateLabel(OPERATIONAL_START)}</Button>
-          </Stack>
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.2}>
-            <TextField size="small" label="Data inicial" type="date" value={from} onChange={event => setFrom(event.target.value)} error={errorPeriod}
-              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: OPERATIONAL_START, max: to || today } }} />
-            <TextField size="small" label="Data final" type="date" value={to} onChange={event => setTo(event.target.value)} error={errorPeriod}
-              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: from || OPERATIONAL_START, max: today } }} />
-          </Stack>
-        </Stack>
-        {errorPeriod && <Typography variant="caption" color="error.main" sx={{ display: "block", mt: .8 }}>
-          Selecione um período válido entre {dateLabel(OPERATIONAL_START)} e {dateLabel(today)}.
-        </Typography>}
-      </CardContent>
-    </Card>
+    <PageHeader eyebrow="Gestão" title="Relatórios Gerenciais" description="Escolha o período e os filtros no card do relatório. Gere a análise na tela e exporte em Excel ou PDF." />
 
     {optionsError && <Alert severity="warning" action={<Button size="small" color="inherit" onClick={() => {
       setOptionsError("");
@@ -232,13 +205,10 @@ export function Reports() {
     {REPORT_ROWS.map(row => <Fragment key={row[0].scope}>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))" }, gap: 2 }}>
         {row.map(definition => {
-          const selectedFilters = filters[definition.scope] ?? {};
           const expanded = preview?.definition.scope === definition.scope;
-          return <ReportCard key={definition.scope} definition={definition} filters={selectedFilters} options={options}
-            validPeriod={validPeriod} loading={expanded && preview.state === "loading"} expanded={expanded}
-            onChange={values => changeFilters(definition.scope, values)}
-            onClear={() => setFilters(current => ({ ...current, [definition.scope]: {} }))}
-            onGenerate={() => void generate(definition, { ...selectedFilters, from, to })} />;
+          return <ReportCard key={definition.scope} definition={definition} options={options} calendar={calendar}
+            loading={expanded && preview.state === "loading"} expanded={expanded}
+            onGenerate={params => void generate(definition, params)} />;
         })}
       </Box>
       {preview && row.some(definition => definition.scope === preview.definition.scope) &&
@@ -280,16 +250,39 @@ export function Reports() {
   </Stack>;
 }
 
-function ReportCard({ definition, filters, options, validPeriod, expanded, loading, onChange, onClear, onGenerate }: {
-  definition: ReportDefinition; filters: Filters; options: FilterOptions; validPeriod: boolean; expanded: boolean; loading: boolean;
-  onChange: (values: Filters) => void; onClear: () => void; onGenerate: () => void;
+function ReportCard({ definition, options, calendar, expanded, loading, onGenerate }: {
+  definition: ReportDefinition; options: FilterOptions; expanded: boolean; loading: boolean;
+  calendar: { reference: Date; initial: ReportPeriod; hasLastMonth: boolean };
+  onGenerate: (params: Params) => void;
 }) {
+  const [filters, setFilters] = useState<Filters>({});
+  const [period, setPeriod] = useState(calendar.initial);
   const Icon = definition.icon;
   const dark = useTheme().palette.mode === "dark";
   const accent = definition.accent;
   const sector = definition.scope === "client-sector";
-  const disabled = !validPeriod || loading || (sector && (!filters.client || !filters.sector));
-  return <Card component="form" onSubmit={event => { event.preventDefault(); if (!disabled) onGenerate(); }} elevation={0} sx={{
+  const today = calendar.initial.endDate;
+  const { startDate, endDate, preset } = period;
+  const custom = preset === "custom";
+  const days = coordinationRangeDays(period);
+  const periodError = !startDate || !endDate ? "Informe as datas inicial e final."
+    : startDate > endDate ? "A data inicial deve ser anterior ou igual à data final."
+    : !days || startDate < OPERATIONAL_START || endDate > today ? "Selecione datas entre " + dateLabel(OPERATIONAL_START) + " e " + dateLabel(today) + "."
+    : days > 3660 ? "Selecione um período de até 10 anos."
+    : "";
+  const disabled = Boolean(periodError) || loading || (sector && (!filters.client || !filters.sector));
+  const hasChanges = preset !== calendar.initial.preset || Object.values(filters).some(Boolean);
+  const titleId = "report-title-" + definition.scope;
+  const periodErrorId = periodError ? "report-period-error-" + definition.scope : undefined;
+
+  function changeFilters(values: Filters) {
+    setFilters(current => ({ ...current, ...values }));
+  }
+
+  return <Card component="form" aria-labelledby={titleId} onSubmit={event => {
+    event.preventDefault();
+    if (!disabled) onGenerate({ ...filters, from: startDate, to: endDate });
+  }} elevation={0} sx={{
     minWidth: 0, height: "100%", position: "relative", border: "1px solid",
     borderColor: expanded ? alpha(accent, .65) : "divider", borderRadius: 2.5, overflow: "hidden",
     background: dark ? "linear-gradient(145deg, " + alpha(accent, .09) + ", #111b2b 52%)"
@@ -301,7 +294,7 @@ function ReportCard({ definition, filters, options, validPeriod, expanded, loadi
         <Box sx={{ width: 43, height: 43, flexShrink: 0, borderRadius: 2, bgcolor: alpha(accent, dark ? .22 : .12),
           color: dark ? "text.primary" : accent, display: "grid", placeItems: "center" }}><Icon /></Box>
         <Box sx={{ minWidth: 0 }}>
-          <Typography component="h2" variant="h6" sx={{ fontWeight: 800, lineHeight: 1.25 }}>{definition.title}</Typography>
+          <Typography id={titleId} component="h2" variant="h6" sx={{ fontWeight: 800, lineHeight: 1.25 }}>{definition.title}</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: .45 }}>{definition.description}</Typography>
         </Box>
       </Stack>
@@ -312,15 +305,40 @@ function ReportCard({ definition, filters, options, validPeriod, expanded, loadi
       <Box sx={{ pt: 1.5, borderTop: "1px solid", borderColor: "divider" }}>
         <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: .9, minHeight: 25 }}>
           <Typography variant="body2" sx={{ fontWeight: 800 }}>Filtros deste relatório</Typography>
-          {Object.values(filters).some(Boolean) && <Button size="small" onClick={onClear}>Limpar</Button>}
+          {hasChanges && <Button type="button" size="small" onClick={() => {
+            setFilters({});
+            setPeriod(calendar.initial);
+          }}>Limpar filtros</Button>}
         </Stack>
-        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))" }, gap: 1.3 }}>
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))" }, gap: 1.3 }}>
+          <TextField select fullWidth size="small" label="Período" value={preset} sx={{ gridColumn: "1 / -1" }}
+            helperText={custom ? undefined : periodError || formatCoordinationRange(period)}
+            error={!custom && Boolean(periodError)}
+            onChange={event => {
+              const value = event.target.value as ReportPreset;
+              setPeriod(current => value === "custom" ? { ...current, preset: value } : reportPeriod(value, calendar.reference));
+            }}>
+            {REPORT_PERIODS.filter(([value]) => value !== "365d" || calendar.initial.preset === "365d")
+              .map(([value, label]) => <MenuItem key={value} value={value}
+                disabled={value === "lastMonth" && !calendar.hasLastMonth}>{label}</MenuItem>)}
+          </TextField>
+          {custom && <>
+            <TextField fullWidth size="small" label="Data inicial" type="date" value={startDate} error={Boolean(periodError)}
+              onChange={({ target: { value } }) => setPeriod(current => ({ ...current, startDate: value }))}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: OPERATIONAL_START, max: today, "aria-describedby": periodErrorId } }} />
+            <TextField fullWidth size="small" label="Data final" type="date" value={endDate} error={Boolean(periodError)}
+              onChange={({ target: { value } }) => setPeriod(current => ({ ...current, endDate: value }))}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: OPERATIONAL_START, max: today, "aria-describedby": periodErrorId } }} />
+            {periodError && <Typography id={periodErrorId} role="alert" variant="caption" color="error.main" sx={{ gridColumn: "1 / -1" }}>
+              {periodError}
+            </Typography>}
+          </>}
           {sector ? <ClientSectorFilters clients={options.clients} client={filters.client ?? ""} sector={filters.sector ?? ""}
-            onClient={client => onChange({ client, sector: undefined })} onSector={value => onChange({ sector: value })} />
+            onClient={client => changeFilters({ client, sector: undefined })} onSector={value => changeFilters({ sector: value })} />
             : definition.fields?.map(field => {
               const [label, list] = filterDefinitions[field];
               return <TextField key={field} select fullWidth size="small" label={label} value={filters[field] ?? ""}
-                onChange={event => onChange({ [field]: event.target.value })}
+                onChange={event => changeFilters({ [field]: event.target.value })}
                 slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, renderValue: value => value ? String(value) : "Todos" } }}
                 sx={{ minWidth: 0, "& .MuiSelect-select": { textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" } }}>
                 <MenuItem value="">Todos</MenuItem>
