@@ -488,10 +488,10 @@ export class NotificationService {
       path: "/chat",
     }));
 
-    const [preferences, teamActionNotifications, weeklyDigest] = await Promise.all([
+    const [preferences, teamActionNotifications, reviewDigests] = await Promise.all([
       this.preferences(userId),
       this.teamActionNotificationsForUser(userId, user.name),
-      canAccessRoutine(user, "data-quality") ? weeklyQualityReviewService.latestDigestForUser(userId) : null,
+      canAccessRoutine(user, "data-quality") ? weeklyQualityReviewService.recentDigestsForUser(userId) : [],
     ]);
     const regularNotifications = [...teamActionNotifications, ...onlineNotifications, ...meetingNotifications, ...knownProblemNotifications, ...operationalAlerts, ...mentionNotifications, ...itemNotifications, ...followedNotifications, ...versionNotifications]
       .filter((item) =>
@@ -506,20 +506,21 @@ export class NotificationService {
       .sort((left, right) =>
         right.occurredAt.getTime() - left.occurredAt.getTime(),
       )
-      .slice(0, weeklyDigest ? 49 : 50);
+      .slice(0, 50 - reviewDigests.length);
 
     const notifications = [...regularNotifications];
-    if (weeklyDigest) {
+    for (const digest of reviewDigests) {
+      const date = digest.scheduledDate.toISOString().slice(0, 10);
       notifications.push({
-        key: `weekly-quality:${weeklyDigest.scheduledDate.toISOString().slice(0, 10)}`,
+        key: `weekly-quality:${date}`,
         kind: "OPERATION_ALERT",
-        title: "Revisão semanal · Qualidade Operacional",
-        message: `Sua fila tinha ${weeklyDigest.pendingItems} registro(s) e ${weeklyDigest.issues} pendência(s) na revisão de sexta-feira. Abra para consultar os casos atuais.`,
-        occurredAt: weeklyDigest.run.publishedAt,
+        title: "Revisão de pendências · Qualidade Operacional",
+        message: `Sua fila tinha ${digest.pendingItems} registro(s) e ${digest.issues} pendência(s) na revisão de ${date.split("-").reverse().join("/")}. Abra para consultar os casos atuais.`,
+        occurredAt: digest.run.publishedAt,
         path: "/pendencias-riscos/qualidade?review=mine",
       });
-      notifications.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
     }
+    if (reviewDigests.length) notifications.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
 
     // Read status is needed only for the items sent to the client. Avoid
     // loading a user's entire read-key history on every notification poll.

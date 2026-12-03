@@ -3,11 +3,12 @@ import type { ReactNode } from "react";
 import { aliareColors } from "../theme/theme";
 
 type PageHeaderProps = {
-  eyebrow: string;
+  eyebrow?: string;
   title: string;
   description: string;
   meta?: ReactNode;
   action?: ReactNode;
+  appearance?: "neutral";
 };
 
 export function PageHeader({
@@ -16,9 +17,12 @@ export function PageHeader({
   description,
   meta,
   action,
+  appearance,
 }: PageHeaderProps) {
   const theme = useTheme();
   const dark = theme.palette.mode === "dark";
+  const neutral = appearance === "neutral";
+  const accent = neutral ? (dark ? "#94baff" : "#385cae") : aliareColors.green;
 
   return (
     <Stack
@@ -28,28 +32,28 @@ export function PageHeader({
         alignItems: { xs: "stretch", lg: "center" },
         gap: { xs: 1.2, sm: 1.4, lg: 2 },
         minWidth: 0,
-        mb: { xs: 2, md: 2.75 },
+        mb: neutral ? 0 : { xs: 2, md: 2.75 },
         position: "relative",
         overflow: "hidden",
         p: { xs: 1.75, sm: 2.4, md: 3 },
-        minHeight: { xs: 0, md: 142 },
+        minHeight: { xs: 0, md: neutral ? 122 : 142 },
         width: "100%",
         maxWidth: "100%",
         boxSizing: "border-box",
         borderRadius: "var(--hub-radius-lg)",
         isolation: "isolate",
         border: "1px solid",
-        borderColor: dark
+        borderColor: neutral ? "divider" : dark
           ? "rgba(76,190,230,.18)"
           : "rgba(15,118,110,.12)",
         backgroundColor: dark ? "#0C1E33" : "#F5F8FC",
-        boxShadow: "var(--hub-shadow-card)",
+        boxShadow: neutral ? "none" : "var(--hub-shadow-card)",
         "&::before": {
           content: '""',
           position: "absolute",
           inset: "0 auto 0 0",
-          width: 5,
-          background:
+          width: neutral ? 3 : 5,
+          background: neutral ? accent :
             "linear-gradient(180deg, #18C77A 0%, #22D3EE 62%, transparent 100%)",
           opacity: dark ? 0.95 : 0.78,
         },
@@ -64,20 +68,20 @@ export function PageHeader({
           zIndex: 0,
           borderRadius: "inherit",
           pointerEvents: "none",
-          background: dark
+          background: neutral ? (dark ? "linear-gradient(110deg, #192539, #111b2b)" : "linear-gradient(110deg, #f0f5fd, #ffffff 78%)") : dark
             ? "radial-gradient(circle at 0% 35%, rgba(24,199,122,.14) 0%, rgba(24,199,122,.055) 24%, transparent 50%), linear-gradient(100deg, rgba(8,35,53,.99) 0%, rgba(10,31,52,.99) 48%, #0C1E33 100%)"
             : "radial-gradient(circle at 0% 35%, rgba(24,199,122,.09) 0%, rgba(24,199,122,.035) 26%, transparent 52%), linear-gradient(100deg, #F7FCFA 0%, #F8FBFC 50%, #F5F8FC 100%)",
         }}
       />
       <Box sx={{ position: "relative", zIndex: 1, minWidth: 0, flex: 1 }}>
-        <Stack direction="row" spacing={0.9} sx={{ alignItems: "center" }}>
+        {eyebrow && <Stack direction="row" spacing={0.9} sx={{ alignItems: "center" }}>
           <Box
             sx={{
               width: 28,
               height: 3,
               borderRadius: "2px",
-              bgcolor: aliareColors.green,
-              boxShadow: dark ? "0 0 12px rgba(24,199,122,.30)" : "none",
+              bgcolor: accent,
+              boxShadow: dark && !neutral ? "0 0 12px rgba(24,199,122,.30)" : "none",
             }}
           />
           <Typography
@@ -86,17 +90,17 @@ export function PageHeader({
               fontWeight: 800,
               letterSpacing: ".085em",
               textTransform: "uppercase",
-              color: dark ? "#5BE7AD" : aliareColors.greenDark,
+              color: neutral ? accent : dark ? "#5BE7AD" : aliareColors.greenDark,
             }}
           >
             {eyebrow}
           </Typography>
-        </Stack>
+        </Stack>}
 
         <Typography
           component="h1"
           sx={{
-            mt: 0.65,
+            mt: eyebrow ? .65 : 0,
             fontWeight: 820,
             letterSpacing: "-.028em",
             fontSize: {

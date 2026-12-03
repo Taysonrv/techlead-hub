@@ -1,11 +1,12 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import {
-  defaultWeeklyQualitySchedule, indexWeeklyQualityRecipients, isWeeklyQualityTime, weeklyQualityTimeZone,
-  weeklyQualityWindow, type WeeklyQualityIssue, type WeeklyQualityItem,
+  defaultWeeklyQualitySchedule, indexWeeklyQualityRecipients, isWeeklyQualityTime, nextQualityDate,
+  weeklyQualityDays, weeklyQualityTimeZone, weeklyQualityWindow,
+  type WeeklyQualityIssue, type WeeklyQualityItem, type WeeklyQualitySchedule,
 } from "../domain/WeeklyQualityRules";
 import { canAccessRoutine } from "../middlewares/roleMiddleware";
-import { DataQualityService } from "./DataQualityService";
+import { dataQualityService, type DataQualityService } from "./DataQualityService";
 
 const scheduleKey = "WEEKLY_OPERATIONAL_QUALITY_SCHEDULE";
 const pageSize = 25;
@@ -15,14 +16,12 @@ function dateKey(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
-type WeeklyQualitySchedule = { enabled: boolean; time: string };
-
 export class WeeklyQualityReviewService {
   private personalReviewCache?: { expiresAt: number; items: Promise<WeeklyQualityItem[]> };
 
   constructor(
     private readonly db: typeof prisma = prisma,
-    private readonly quality: Pick<DataQualityService, "weeklyReviewItems"> = new DataQualityService(),
+    private readonly quality: Pick<DataQualityService, "weeklyReviewItems"> = dataQualityService,
   ) {}
 
   private async readSchedule(db: Pick<Prisma.TransactionClient, "systemSetting"> = this.db): Promise<WeeklyQualitySchedule> {
@@ -30,7 +29,10 @@ export class WeeklyQualityReviewService {
     if (row) {
       try {
         const value = JSON.parse(row.value);
-        if (typeof value?.enabled === "boolean" && isWeeklyQualityTime(value.time)) return value;
+        const days = weeklyQualityDays(value?.days);
+        if (typeof value?.enabled === "boolean" && isWeeklyQualityTime(value.time) && days) {
+          return { enabled: value.enabled, time: value.time, days };
+        }
       } catch {
         // A configuração padrão permite operar mesmo com um registro antigo inválido.
       }
@@ -38,8 +40,9 @@ export class WeeklyQualityReviewService {
     return defaultWeeklyQualitySchedule;
   }
 
-  async updateSchedule(schedule: WeeklyQualitySchedule, userId: number) {
-    const value = JSON.stringify(schedule);
+  async updateSchedule(schedule: Omit<WeeklyQualitySchedule, "days"> & { days?: number[] }, userId: number) {
+    const days = schedule.days ?? (await this.readSchedule()).days;
+    const value = JSON.stringify({ ...schedule, days });
     await this.db.systemSetting.upsert({
       where: { key: scheduleKey },
       create: { key: scheduleKey, value, encrypted: false, updatedById: userId },
@@ -53,10 +56,12 @@ export class WeeklyQualityReviewService {
       this.readSchedule(),
       this.db.weeklyQualityReviewRun.findFirst({ orderBy: { scheduledDate: "desc" } }),
     ]);
-    const window = weeklyQualityWindow(now, schedule.time);
+    const window = weeklyQualityWindow(now, schedule.time, schedule.days);
     const due = window.due && (!lastRun || lastRun.scheduledDate < window.due) ? window.due : null;
-    const nextDate = new Date(due ?? window.next);
-    if (lastRun && lastRun.scheduledDate >= nextDate) nextDate.setUTCDate(nextDate.getUTCDate() + 7);
+    const candidate = due ?? window.next;
+    const nextDate = lastRun && lastRun.scheduledDate >= candidate
+      ? nextQualityDate(lastRun.scheduledDate, schedule.days, 1)
+      : candidate;
     return {
       ...schedule, timeZone: weeklyQualityTimeZone,
       nextDate: schedule.enabled ? dateKey(nextDate) : null,
@@ -103,7 +108,7 @@ export class WeeklyQualityReviewService {
   async publishIfDue(now = new Date()) {
     const schedule = await this.readSchedule();
     if (!schedule.enabled) return null;
-    const { due } = weeklyQualityWindow(now, schedule.time);
+    const { due } = weeklyQualityWindow(now, schedule.time, schedule.days);
     if (!due || await this.db.weeklyQualityReviewRun.findUnique({
       where: { scheduledDate: due }, select: { scheduledDate: true },
     })) return null;
@@ -130,7 +135,7 @@ export class WeeklyQualityReviewService {
 
     return this.db.$transaction(async transaction => {
       const current = await this.readSchedule(transaction);
-      if (!current.enabled || !weeklyQualityWindow(now, current.time).due) return null;
+      if (!current.enabled || !weeklyQualityWindow(now, current.time, current.days).due) return null;
       // A data é única. Registrar a rodada e seus destinatários na mesma transação
       // permite reprocessar uma falha sem publicar duas vezes em servidores paralelos.
       const claimed = await transaction.weeklyQualityReviewRun.createMany({ data: [review], skipDuplicates: true });
@@ -142,11 +147,12 @@ export class WeeklyQualityReviewService {
     });
   }
 
-  async latestDigestForUser(userId: number, now = new Date()) {
+  async recentDigestsForUser(userId: number, now = new Date()) {
     const since = new Date(now.getTime() - 7 * dayMs);
-    return this.db.weeklyQualityReviewDigest.findFirst({
+    return this.db.weeklyQualityReviewDigest.findMany({
       where: { userId, run: { publishedAt: { gt: since } } },
       orderBy: { scheduledDate: "desc" },
+      take: 7,
       select: {
         scheduledDate: true, pendingItems: true, issues: true,
         run: { select: { publishedAt: true } },

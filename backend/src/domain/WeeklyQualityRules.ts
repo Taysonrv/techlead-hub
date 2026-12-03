@@ -2,7 +2,8 @@ import { normalizeOperationalText } from "./OperationalLifecycleRules";
 import { resolveSupportCreator } from "./OperationalScope";
 
 export const weeklyQualityTimeZone = "America/Sao_Paulo";
-export const defaultWeeklyQualitySchedule = { enabled: true, time: "09:00" };
+export type WeeklyQualitySchedule = { enabled: boolean; time: string; days: number[] };
+export const defaultWeeklyQualitySchedule: WeeklyQualitySchedule = { enabled: true, time: "09:00", days: [5] };
 
 const agendaClock = new Intl.DateTimeFormat("en-CA", {
   timeZone: weeklyQualityTimeZone,
@@ -14,24 +15,38 @@ export function isWeeklyQualityTime(value: unknown): value is string {
   return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
-export function weeklyQualityWindow(now: Date, time: string) {
+export function weeklyQualityDays(value: unknown): number[] | null {
+  if (value === undefined) return [...defaultWeeklyQualitySchedule.days];
+  if (!Array.isArray(value) || !value.length || value.some(day => !Number.isInteger(day) || day < 0 || day > 6)) return null;
+  return [...new Set<number>(value)].sort((left, right) => left - right);
+}
+
+export function qualityCalendarDate(now: Date) {
   const { year, month, day, hour, minute } = Object.fromEntries(
     agendaClock.formatToParts(now).map(part => [part.type, part.value]),
   );
-  const localDate = new Date(`${year}-${month}-${day}T00:00:00.000Z`);
-  const daysToFriday = (5 - localDate.getUTCDay() + 7) % 7;
-  const dueToday = daysToFriday === 0 && `${hour}:${minute}` >= time;
-  const next = new Date(localDate);
-  next.setUTCDate(next.getUTCDate() + (dueToday ? 7 : daysToFriday));
-  return { due: dueToday ? localDate : null, next };
+  return { date: new Date(`${year}-${month}-${day}T00:00:00.000Z`), time: `${hour}:${minute}` };
+}
+
+export function nextQualityDate(date: Date, days: readonly number[], startOffset = 0) {
+  const next = new Date(date);
+  const offset = Math.min(...days.map(day => (day - (date.getUTCDay() + startOffset) + 7) % 7));
+  next.setUTCDate(next.getUTCDate() + startOffset + offset);
+  return next;
+}
+
+export function weeklyQualityWindow(now: Date, time: string, days: readonly number[] = defaultWeeklyQualitySchedule.days) {
+  const local = qualityCalendarDate(now);
+  const dueToday = days.includes(local.date.getUTCDay()) && local.time >= time;
+  return { due: dueToday ? local.date : null, next: nextQualityDate(local.date, days, dueToday ? 1 : 0) };
 }
 
 export const weeklyQualityIssues = [
   "ticketClosedTaskOpen", "ticketOpenTaskFinished", "ticketOpenTaskWithoutDelivery", "danglingTaskTickets",
-  "problemWithoutCause", "doubtWithoutReason", "withoutCategory", "withoutService",
+  "firstResponseOverdue", "problemWithoutCause", "doubtWithoutReason", "withoutCategory", "withoutService",
   "awaitingReturnOverdue", "reopenedTickets", "excessiveOwnerHandoffs", "lowSatisfaction",
   "suspectedClassification", "genericSimerService", "suspectedServiceMismatch",
-  "clientMismatch", "supportLinkDivergence", "duplicatedMovideskLinks", "withoutTicket", "withoutClient", "activeTaskWithVersion",
+  "clientMismatch", "supportLinkDivergence", "duplicatedMovideskLinks", "activeTaskWithVersion",
 ] as const;
 
 export type WeeklyQualityIssue = typeof weeklyQualityIssues[number];

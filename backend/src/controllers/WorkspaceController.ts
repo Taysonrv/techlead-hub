@@ -1,7 +1,7 @@
 import type { Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { WorkspaceService } from "../services/WorkspaceService";
-import { isWeeklyQualityTime, weeklyQualityIssues } from "../domain/WeeklyQualityRules";
+import { isWeeklyQualityTime, weeklyQualityDays, weeklyQualityIssues } from "../domain/WeeklyQualityRules";
 import { weeklyQualityReviewService } from "../services/WeeklyQualityReviewService";
 
 export class WorkspaceController {
@@ -54,7 +54,9 @@ export class WorkspaceController {
       user: typeof request.query.user === "string" ? request.query.user.trim() : null,
       issue: typeof request.query.issue === "string" ? request.query.issue.trim() : null,
       search: typeof request.query.search === "string" ? request.query.search.trim() : null,
+      page: typeof request.query.page === "string" ? Number(request.query.page) : undefined,
       exportAll: request.query.exportAll === "true",
+      summaryOnly: request.query.summaryOnly === "true",
     }));
 
   public weeklyQualityReview = async (request: AuthenticatedRequest, response: Response) => {
@@ -71,10 +73,12 @@ export class WorkspaceController {
 
   public updateWeeklyQualitySchedule = async (request: AuthenticatedRequest, response: Response) => {
     const { enabled, time } = request.body ?? {};
+    const days = request.body?.days === undefined ? undefined : weeklyQualityDays(request.body.days);
     if (typeof enabled !== "boolean" || !isWeeklyQualityTime(time)) {
       return response.status(400).json({ message: "Informe um horário válido no formato HH:mm." });
     }
-    return response.json(await weeklyQualityReviewService.updateSchedule({ enabled, time }, request.auth!.userId));
+    if (days === null) return response.status(400).json({ message: "Selecione pelo menos um dia da semana válido." });
+    return response.json(await weeklyQualityReviewService.updateSchedule({ enabled, time, days }, request.auth!.userId));
   };
 
   public ticketDetail = async (request: AuthenticatedRequest, response: Response) => {

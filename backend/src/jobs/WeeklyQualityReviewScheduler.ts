@@ -1,4 +1,5 @@
 import { weeklyQualityReviewService } from "../services/WeeklyQualityReviewService";
+import { dataQualityService } from "../services/DataQualityService";
 
 export class WeeklyQualityReviewScheduler {
   private timer?: NodeJS.Timeout;
@@ -23,8 +24,14 @@ export class WeeklyQualityReviewScheduler {
 
   private async tick() {
     try {
-      const review = await weeklyQualityReviewService.publishIfDue();
-      if (review) console.log(`[weekly-quality] Rodada de ${review.scheduledDate.toISOString().slice(0, 10)} publicada para ${review.notifiedUsers} usuário(s).`);
+      const now = new Date();
+      const [snapshot, review] = await Promise.allSettled([
+        dataQualityService.recordDailySnapshot(now),
+        weeklyQualityReviewService.publishIfDue(now),
+      ]);
+      if (snapshot.status === "rejected") console.warn("[weekly-quality] Falha no histórico diário:", snapshot.reason);
+      if (review.status === "rejected") throw review.reason;
+      if (review.value) console.log(`[weekly-quality] Rodada de ${review.value.scheduledDate.toISOString().slice(0, 10)} publicada para ${review.value.notifiedUsers} usuário(s).`);
     } catch (error) {
       console.warn("[weekly-quality] Falha ao publicar rodada:", error instanceof Error ? error.message : error);
     } finally {

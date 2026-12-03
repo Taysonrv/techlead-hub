@@ -1,19 +1,18 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Alert, Box, Button, Chip, Drawer, LinearProgress, MenuItem, Pagination, Stack, Switch, TextField, Typography, FormControlLabel } from "@mui/material";
+import { Alert, Box, Button, Chip, Drawer, LinearProgress, MenuItem, Pagination, Stack, Switch, TextField, Typography, FormControlLabel, useTheme } from "@mui/material";
 import { EventRepeatOutlined, RefreshOutlined } from "@mui/icons-material";
 import { isAxiosError } from "axios";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api, getApiErrorMessage } from "../services/api";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
-import { aliareColors } from "../theme/theme";
+import { qualityDate, qualityDrawerPaper } from "../features/operational-quality/qualityMetrics";
 import { DetailPanelHeader } from "./DetailPanel";
 import { ExecutiveSection } from "./ExecutiveSection";
 import { KpiCard } from "./KpiCard";
 import { KpiGrid } from "./KpiGrid";
 
 type Run = { scheduledDate: string; publishedAt: string; pendingItems: number; issues: number; undeliverable: number; notifiedUsers: number };
-type Schedule = { enabled: boolean; time: string; timeZone: string; nextDate: string | null; lastRun?: Run | null };
+type Schedule = { enabled: boolean; time: string; days?: number[]; timeZone: string; nextDate: string | null; lastRun?: Run | null };
 type ReviewItem = { id: number; title: string; client: string | null; source: "MOVIDESK" | "AZURE"; workItemType: string; issues: string[] };
 type Review = {
   pendingItems: number; issues: number; issueCounts: Record<string, number>; filteredTotal: number;
@@ -22,7 +21,26 @@ type Review = {
 
 const reviewRoute = "/workspace/data-quality/weekly-review";
 const scheduleRoute = reviewRoute + "/schedule";
-const dateLabel = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
+const weekdayNames = [
+  { day: 1, short: "Seg", full: "Segunda-feira" },
+  { day: 2, short: "Ter", full: "Terça-feira" },
+  { day: 3, short: "Qua", full: "Quarta-feira" },
+  { day: 4, short: "Qui", full: "Quinta-feira" },
+  { day: 5, short: "Sex", full: "Sexta-feira" },
+  { day: 6, short: "Sáb", full: "Sábado" },
+  { day: 0, short: "Dom", full: "Domingo" },
+];
+const businessDays = [1, 2, 3, 4, 5];
+type Frequency = "weekly" | "business" | "custom";
+type ScheduleDraft = { enabled: boolean; time: string; days: number[]; frequency: Frequency };
+
+function describeDays(days: number[]) {
+  const selected = weekdayNames.filter(item => days.includes(item.day));
+  if (selected.length === 1) return selected[0].full;
+  if (selected.length === 5 && businessDays.every(day => days.includes(day))) return "Dias úteis";
+  if (selected.length === 7) return "Todos os dias";
+  return selected.map(item => item.short).join(", ");
+}
 
 function reviewErrorMessage(error: unknown, fallback: string) {
   if (isAxiosError(error) && error.response?.status === 404) {
@@ -35,6 +53,7 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
   issueLabels: Record<string, string>; workItemRoute: (type: string) => string;
 }) {
   const { user } = useAuth();
+  const accent = useTheme().palette.mode === "dark" ? "#94baff" : "#385cae";
   const userId = user?.id;
   const canManage = user?.role === "ADMIN" || user?.role === "COORDENADOR";
   const [params, setParams] = useSearchParams();
@@ -48,7 +67,7 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
   const [issue, setIssue] = useState("");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
-  const [draft, setDraft] = useState<Pick<Schedule, "enabled" | "time"> | null>(null);
+  const [draft, setDraft] = useState<ScheduleDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
 
@@ -81,19 +100,39 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
   function showReview(value: boolean) {
     setParams(previous => {
       const next = new URLSearchParams(previous);
-      if (value) next.set("review", "mine");
-      else next.delete("review");
+      if (value) {
+        next.delete("issue");
+        next.set("review", "mine");
+      } else next.delete("review");
       return next;
     }, { replace: true });
   }
 
+  function editSchedule() {
+    if (!schedule) return;
+    const days = schedule.days?.length ? [...schedule.days] : [5];
+    const frequency = days.length === 1 ? "weekly"
+      : days.length === 5 && businessDays.every(day => days.includes(day)) ? "business" : "custom";
+    setSaveError("");
+    setDraft({ enabled: schedule.enabled, time: schedule.time, days, frequency });
+  }
+
+  function changeFrequency(frequency: Frequency) {
+    setDraft(previous => previous && {
+      ...previous,
+      frequency,
+      days: frequency === "business" ? [...businessDays]
+        : frequency === "weekly" ? [previous.days[0] ?? 5] : previous.days,
+    });
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft || saving) return;
+    if (!draft || !draft.days.length || saving) return;
     setSaving(true);
     setSaveError("");
     try {
-      const response = await api.put<Schedule>(scheduleRoute, draft);
+      const response = await api.put<Schedule>(scheduleRoute, { enabled: draft.enabled, time: draft.time, days: draft.days });
       setSchedule(response.data);
       setDraft(null);
     } catch (error) {
@@ -107,26 +146,22 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
   return <>
     <ExecutiveSection title="Revisão semanal de qualidade"
       subtitle="Cada responsável recebe no sino do Hub os registros atribuídos a ele que precisam de revisão."
-      accent={aliareColors.green} icon={<EventRepeatOutlined />} compact
-      action={canManage && <Button variant="outlined" size="small" disabled={!schedule}
-        onClick={() => {
-          if (!schedule) return;
-          setSaveError("");
-          setDraft({ enabled: schedule.enabled, time: schedule.time });
-        }}>Programar notificação</Button>}
+      accent={accent} icon={<EventRepeatOutlined />} appearance="neutral" compact
+      action={canManage && <Button variant="outlined" color="info" size="small" disabled={!schedule}
+        onClick={editSchedule}>Programar notificação</Button>}
     >
       <KpiGrid sx={{ gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))" } }}>
-        <KpiCard density="compact" title="Meus registros para revisar" value={review?.pendingItems ?? "—"}
+        <KpiCard appearance="neutral" density="compact" title="Meus registros para revisar" value={review?.pendingItems ?? "—"}
           subtitle={review ? `${review.issues} pendência(s) · Consultar minha fila` : "Consultar minha fila"}
           info="Um registro pode aparecer em mais de um card. Aqui, cada atendimento ou Task é contado uma vez."
-          accent={aliareColors.info} onClick={() => showReview(true)} />
-        <KpiCard density="compact" title="Próxima revisão" value={schedule?.nextDate ? dateLabel(schedule.nextDate) : schedule?.enabled === false ? "Pausada" : "—"}
-          subtitle={schedule?.enabled ? `Sexta-feira às ${schedule.time} · horário de Brasília` : "Notificação semanal"}
-          info="O backend verifica a fila após o horário programado da sexta-feira."
-          accent={aliareColors.green} />
+          accent={accent} onClick={() => showReview(true)} />
+        <KpiCard appearance="neutral" density="compact" title="Próxima revisão" value={schedule?.nextDate ? qualityDate(schedule.nextDate) : schedule?.enabled === false ? "Pausada" : "—"}
+          subtitle={schedule?.enabled ? `${describeDays(schedule.days?.length ? schedule.days : [5])} · ${schedule.time}` : "Notificações no Hub"}
+          info="A fila é verificada nos dias selecionados, no horário de Brasília."
+          accent={accent} />
       </KpiGrid>
       {lastRun && <Stack direction="row" useFlexGap spacing={.75} sx={{ mt: 1.5, flexWrap: "wrap", alignItems: "center" }}>
-        <Typography variant="body2" sx={{ fontWeight: 700 }}>Última rodada · {dateLabel(lastRun.scheduledDate)}</Typography>
+        <Typography variant="body2" sx={{ fontWeight: 700 }}>Última rodada · {qualityDate(lastRun.scheduledDate)}</Typography>
         <Chip size="small" label={`${lastRun.pendingItems} registros · ${lastRun.issues} pendências`} />
         <Chip size="small" label={`${lastRun.notifiedUsers} usuário(s) notificado(s)`} />
         {lastRun.undeliverable > 0 && <Chip size="small" color="warning" variant="outlined"
@@ -141,11 +176,11 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
       </Alert>}
     </ExecutiveSection>
 
-    <Drawer anchor="right" open={open} onClose={() => showReview(false)} slotProps={{ paper: { sx: detailDrawerPaperSx } }}>
-      <DetailPanelHeader eyebrow="Qualidade Operacional" title="Minhas pendências"
+    <Drawer anchor="right" open={open} onClose={() => showReview(false)} slotProps={{ paper: { sx: qualityDrawerPaper } }}>
+      <DetailPanelHeader appearance="neutral" eyebrow="Qualidade operacional" title="Minhas pendências"
         identifier={review ? `${review.pendingItems} registro(s) · ${review.issues} pendência(s)` : undefined}
         onClose={() => showReview(false)} />
-      <Stack spacing={1.5} sx={{ px: .75, pb: 1 }}>
+      <Stack spacing={1.5} sx={{ px: { xs: 1.5, sm: 2.25 }, pb: 2 }}>
         <Stack direction={{ xs: "column", sm: "row" }} useFlexGap spacing={.75}>
           <TextField select fullWidth label="Tipo da pendência" size="small" value={issue}
             onChange={event => { setIssue(event.target.value); setPage(1); }}>
@@ -182,17 +217,43 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
     </Drawer>
 
     <Drawer anchor="right" open={Boolean(draft)} onClose={() => { if (!saving) setDraft(null); }}
-      slotProps={{ paper: { sx: { ...detailDrawerPaperSx, width: { xs: "100%", sm: 480 } } } }}>
-      <DetailPanelHeader eyebrow="Qualidade Operacional" title="Programar notificação" onClose={() => { if (!saving) setDraft(null); }} />
-      {draft && <Stack component="form" onSubmit={save} spacing={1.5} sx={{ px: .75 }}>
-        <FormControlLabel label="Enviar lembrete semanal no Hub"
-          control={<Switch checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />} />
-        <TextField label="Horário de sexta-feira" type="time" size="small" required value={draft.time}
+      slotProps={{ paper: { sx: { ...qualityDrawerPaper, width: { xs: "100%", sm: 480 } } } }}>
+      <DetailPanelHeader appearance="neutral" eyebrow="Qualidade operacional" title="Programar notificação" onClose={() => { if (!saving) setDraft(null); }} />
+      {draft && <Stack component="form" onSubmit={save} spacing={2} sx={{ px: { xs: 1.5, sm: 2.25 }, pb: 2 }}>
+        <FormControlLabel label="Enviar lembretes no Hub"
+          control={<Switch color="info" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />} />
+        <TextField select label="Frequência" value={draft.frequency}
+          onChange={event => changeFrequency(event.target.value as Frequency)}>
+          <MenuItem value="weekly">Semanal · um dia por semana</MenuItem>
+          <MenuItem value="business">Dias úteis · segunda a sexta</MenuItem>
+          <MenuItem value="custom">Personalizado · escolher dias</MenuItem>
+        </TextField>
+        {draft.frequency === "weekly" && <TextField select label="Dia da semana" value={draft.days[0] ?? 5}
+          onChange={event => setDraft({ ...draft, days: [Number(event.target.value)] })}>
+          {weekdayNames.map(day => <MenuItem key={day.day} value={day.day}>{day.full}</MenuItem>)}
+        </TextField>}
+        {draft.frequency === "custom" && <Box component="fieldset" sx={{ border: 0, m: 0, p: 0, minWidth: 0 }}>
+          <Typography component="legend" variant="body2" sx={{ fontWeight: 800, mb: .9 }}>Dias de envio</Typography>
+          <Stack direction="row" useFlexGap spacing={.65} sx={{ flexWrap: "wrap" }}>
+            {weekdayNames.map(day => {
+              const selected = draft.days.includes(day.day);
+              return <Button key={day.day} color="info" variant={selected ? "contained" : "outlined"} aria-pressed={selected}
+                aria-label={day.full} sx={{ minWidth: 44, px: .8 }}
+                onClick={() => setDraft({ ...draft, days: selected ? draft.days.filter(value => value !== day.day) : [...draft.days, day.day] })}>
+                {day.short}
+              </Button>;
+            })}
+          </Stack>
+          {!draft.days.length && <Typography role="status" variant="caption" color="error.main" sx={{ display: "block", mt: .6 }}>
+            Selecione ao menos um dia.
+          </Typography>}
+        </Box>}
+        <TextField label="Horário de envio" type="time" required value={draft.time}
           slotProps={{ inputLabel: { shrink: true }, htmlInput: { step: 60 } }}
           onChange={event => setDraft({ ...draft, time: event.target.value })}
           helperText="Horário de Brasília" />
         {saveError && <Alert severity="error">{saveError}</Alert>}
-        <Button variant="contained" type="submit" disabled={saving || !draft.time} sx={{ alignSelf: "flex-start" }}>
+        <Button color="info" variant="contained" type="submit" disabled={saving || !draft.time || !draft.days.length} sx={{ alignSelf: "flex-start" }}>
           {saving ? "Salvando…" : "Salvar programação"}
         </Button>
       </Stack>}
