@@ -31,7 +31,8 @@ import {
   useState,
 } from "react";
 
-import axios from "axios";
+import { downloadReport, reportErrorMessage } from "../utils/reportDownload";
+import { ClientSectorReportPanel } from "../components/ClientSectorReportPanel";
 
 import {
   api,
@@ -284,56 +285,10 @@ export function Reports() {
     );
 
     try {
-      const response =
-        await api.get<Blob>(
-          `/reports/${report.scope}.${format}`,
-          {
-            params: {
-              from,
-              to,
-              ...reportFilters[report.scope],
-            },
-            timeout: 120_000,
-            responseType:
-              "blob",
-          }
-        );
-
-      const disposition =
-        response.headers[
-          "content-disposition"
-        ] as
-          | string
-          | undefined;
-
-      const fileName =
-        extractFileName(
-          disposition
-        ) ||
-        `techlead-hub-${report.scope}-${from}-${to}.${format}`;
-
-      const url =
-        URL.createObjectURL(
-          response.data
-        );
-
-      const anchor =
-        document.createElement(
-          "a"
-        );
-
-      anchor.href =
-        url;
-      anchor.download =
-        fileName;
-      document.body.appendChild(
-        anchor
-      );
-      anchor.click();
-      anchor.remove();
-
-      URL.revokeObjectURL(
-        url
+      await downloadReport(
+        `/reports/${report.scope}.${format}`,
+        { from, to, ...reportFilters[report.scope] },
+        `techlead-hub-${report.scope}-${from}-${to}.${format}`,
       );
     } catch (
       downloadError
@@ -386,7 +341,7 @@ export function Reports() {
               mb: 2,
             }}
           >
-Tickets usam a data de abertura; Work Items usam a data de criação no Azure. A carteira operacional oficial inicia em 01/01/2026.
+Os relatórios de volume usam a abertura do atendimento e a criação do Work Item. No diagnóstico setorial, a entrega entra pela conclusão oficial no Azure.
           </Typography>
 
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", mb: 1.5 }}>
@@ -457,6 +412,8 @@ Tickets usam a data de abertura; Work Items usam a data de criação no Azure. A
           </Stack>
         </CardContent>
       </Card>
+
+      <ClientSectorReportPanel from={from} to={to} clients={filterOptions.clients} />
 
       {error && (
         <Alert
@@ -823,58 +780,4 @@ function formatInputDate(
     );
 
   return `${year}-${month}-${day}`;
-}
-
-function extractFileName(
-  disposition:
-    string |
-    undefined
-) {
-  const match =
-    disposition?.match(
-      /filename="?([^";]+)"?/i
-    );
-
-  return match?.[1];
-}
-
-async function reportErrorMessage(
-  error:
-    unknown
-) {
-  if (
-    axios.isAxiosError(
-      error
-    ) &&
-    error.response?.data instanceof
-      Blob
-  ) {
-    try {
-      const content =
-        JSON.parse(
-          await error.response.data.text()
-        ) as {
-          message?:
-            string;
-        };
-
-      if (
-        content.message
-      ) {
-        return content.message;
-      }
-    } catch {
-      // Mantém a mensagem padrão.
-    }
-  }
-
-  return axios.isAxiosError(
-    error
-  ) &&
-    typeof error.response?.data
-      ?.message ===
-      "string"
-    ? error.response.data
-        .message
-    : "Não foi possível gerar o relatório. Tente novamente.";
 }

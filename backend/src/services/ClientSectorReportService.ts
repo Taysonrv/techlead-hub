@@ -1,0 +1,65 @@
+import type { Prisma } from "@prisma/client";
+import { prisma } from "../database/prisma";
+import { buildClientSectorReport, sectorOptions, type SectorTicketInput } from "../domain/ClientSectorReport";
+import { resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES } from "../domain/OperationalScope";
+
+const ticketFields = {
+  movideskId: true, subject: true, client: true, createdDate: true, status: true, baseStatus: true, category: true,
+  cause: true, causeDetail: true, urgency: true, owner: true, taskNumber: true, businessArea: true, department: true, service: true,
+  serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
+} satisfies Prisma.TicketSelect;
+
+const workItemFields = {
+  id: true, title: true, workItemType: true, state: true, client: true, participantClients: true,
+  module: true, process: true, movideskTicket: true, participantMovideskTickets: true,
+  azureClosedAt: true, deliveredVersion: true, criticality: true, blockedProcess: true,
+} satisfies Prisma.AzureWorkItemSelect;
+
+export class ClientSectorReportService {
+  async options(client: string) {
+    const { tickets, tasks } = await this.load(client, false);
+    return { sectors: sectorOptions(client, tickets, tasks) };
+  }
+
+  async report(params: { client: string; sector: string; from: string; to: string }) {
+    const { tickets, tasks } = await this.load(params.client, true);
+    const option = sectorOptions(params.client, tickets, tasks).find(sector => sector.key === params.sector);
+    if (!option) return null;
+    return { ...buildClientSectorReport(params, tickets, tasks), sectorLabel: option.label };
+  }
+
+  private async load(client: string, withEvidence: boolean) {
+    const ticketWhere = scopedTicketWhere({ client: { equals: client, mode: "insensitive" } });
+    const tickets: SectorTicketInput[] = withEvidence
+      ? await prisma.ticket.findMany({
+          where: ticketWhere, orderBy: { createdDate: "desc" },
+          select: {
+            ...ticketFields,
+            actions: {
+              where: { type: 2, isDeleted: false },
+              orderBy: [{ createdDate: "desc" }, { id: "desc" }],
+              take: 6,
+              select: { description: true },
+            },
+          },
+        })
+      : (await prisma.ticket.findMany({ where: ticketWhere, select: ticketFields })).map(ticket => ({ ...ticket, actions: [] }));
+    const aliases = SIMER_CLIENT_SCOPE_NAMES.filter(name => resolveSimerClient(name) === client);
+    const taskIds = tickets.flatMap(ticket => ticket.taskNumber ? [ticket.taskNumber] : []);
+    const ticketIds = tickets.map(ticket => ticket.movideskId);
+    // A checagem exata dos campos multivalorados ocorre no domínio antes de expor qualquer registro.
+    const tasks = await prisma.azureWorkItem.findMany({
+      where: scopedAzureWhere({ OR: [
+        { client: { in: aliases, mode: "insensitive" } },
+        ...aliases.map(alias => ({ participantClients: { contains: alias, mode: "insensitive" as const } })),
+        { id: { in: taskIds } },
+        { movideskTicket: { in: ticketIds } },
+        ...(ticketIds.length ? [{ participantMovideskTickets: { not: null } }] : []),
+      ] }),
+      select: workItemFields,
+    });
+    return { tickets, tasks };
+  }
+}
+
+export type SectorReportDocument = NonNullable<Awaited<ReturnType<ClientSectorReportService["report"]>>>;

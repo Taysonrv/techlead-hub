@@ -34,12 +34,14 @@ type Datum = {
   value: number;
 };
 
-type Section = {
+export type ManagementPdfSection = {
   title: string;
   subtitle: string;
   data: Datum[];
   notes?: string[];
+  detail?: { headings: string[]; widths: number[]; rows: string[][] };
 };
+type Section = ManagementPdfSection;
 
 const COLORS = [
   [0.094, 0.78, 0.478],
@@ -767,7 +769,7 @@ function reportTitle(
   ];
 }
 
-function buildPdf(input: {
+export function buildPdf(input: {
   title: string;
   period: string;
   generatedBy: string;
@@ -1029,6 +1031,12 @@ function pageContent(
         12,
       );
 
+  if (section.detail) {
+    drawDetailTable(commands, section.detail);
+    text(commands, `TechLead Hub | Página ${page} de ${pageCount}`, 34, 22, 8, false, [0.45, 0.48, 0.52]);
+    return commands.join("\n");
+  }
+
   if (section.notes?.length) {
     let noteY = 440;
     section.notes.slice(0, 12).forEach((line, index) => {
@@ -1087,6 +1095,36 @@ function pageContent(
   return commands.join(
     "\n"
   );
+}
+
+function drawDetailTable(commands: string[], detail: NonNullable<Section["detail"]>) {
+  const left = 34;
+  const top = 452;
+  const height = 25;
+  const width = detail.widths.reduce((total, value) => total + value, 0);
+  fillRect(commands, left, top - 22, width, 22, [0.09, 0.19, 0.29]);
+  let x = left;
+  detail.headings.forEach((heading, index) => {
+    text(commands, heading, x + 5, top - 14, 8, true, [1, 1, 1]);
+    x += detail.widths[index] ?? 0;
+  });
+  detail.rows.forEach((row, rowIndex) => {
+    const y = top - 22 - rowIndex * height;
+    if (rowIndex % 2 === 0) fillRect(commands, left, y - height, width, height, [0.95, 0.97, 0.99]);
+    let columnX = left;
+    detail.widths.forEach((columnWidth, columnIndex) => {
+      const limit = Math.floor((columnWidth - 10) / 4.45);
+      const cell = (row[columnIndex] ?? "").replace(/\s+/g, " ").trim();
+      const space = cell.lastIndexOf(" ", limit);
+      const split = cell.length > limit && space > limit / 2 ? space : limit;
+      text(commands, cell.slice(0, split), columnX + 5, y - 9, 8, columnIndex === 0);
+      if (cell.length > split) {
+        const tail = cell.slice(split).trimStart();
+        text(commands, tail.length > limit ? tail.slice(0, limit - 3) + "..." : tail, columnX + 5, y - 19, 8);
+      }
+      columnX += columnWidth;
+    });
+  });
 }
 
 function drawTable(
