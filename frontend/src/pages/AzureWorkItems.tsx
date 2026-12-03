@@ -372,6 +372,7 @@ type PieDataItem = {
 const PAGE_SIZE =
   25;
 
+const ALL_SIMER_CLIENTS_LABEL = "Todos da carteira SIMER";
 
 const PIPELINE_STAGES: PipelineStage[] = [
   {
@@ -1483,6 +1484,9 @@ export function AzureWorkItems({
   const isSupport =
     type ===
     "APOIO";
+
+  const isEvolution = type === "Evolução";
+  const clientOptions = filters?.clients ?? [];
 
   const title =
     isCorrection
@@ -3434,34 +3438,15 @@ export function AzureWorkItems({
 
                 <Autocomplete
                   size="small"
-                  options={
-                    filters?.clients ??
-                    []
-                  }
-                  value={
-                    client ||
-                    null
-                  }
-                  onChange={(
-                    _event,
-                    value,
-                  ) => {
-                    setPage(
-                      1,
-                    );
-
-                    setClient(
-                      value ??
-                      "",
-                    );
+                  options={isEvolution ? [ALL_SIMER_CLIENTS_LABEL, ...clientOptions] : clientOptions}
+                  value={client || (isEvolution ? ALL_SIMER_CLIENTS_LABEL : null)}
+                  disableClearable={isEvolution && !client}
+                  onChange={(_event, value) => {
+                    setPage(1);
+                    setClient(value === ALL_SIMER_CLIENTS_LABEL ? "" : value ?? "");
                   }}
-                  renderInput={(
-                    params,
-                  ) => (
-                    <TextField
-                      {...params}
-                      label="Cliente"
-                    />
+                  renderInput={params => (
+                    <TextField {...params} label={isEvolution ? "Cliente da carteira SIMER" : "Cliente"} />
                   )}
                 />
 
@@ -4098,7 +4083,8 @@ export function AzureWorkItems({
                                   5,
                               }}
                             >
-                              Nenhum Work Item encontrado para os filtros selecionados.
+                              {isEvolution ? "Nenhuma evolução encontrada para os filtros selecionados."
+                                : "Nenhum Work Item encontrado para os filtros selecionados."}
                             </TableCell>
                           </TableRow>
                         )}
@@ -4123,17 +4109,11 @@ export function AzureWorkItems({
                         "space-between",
                     }}
                   >
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                    >
-                      Página{" "}
-                      {list?.page ??
-                        1}{" "}
-                      de{" "}
-                      {list?.totalPages ??
-                        0}
-                    </Typography>
+                    {list && list.totalPages > 0 && (
+                      <Typography variant="caption" color="text.secondary">
+                        Página {list.page} de {list.totalPages}
+                      </Typography>
+                    )}
 
                     {(
                       list?.totalPages ??
