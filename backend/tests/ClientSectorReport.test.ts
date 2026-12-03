@@ -178,7 +178,7 @@ test("sinaliza relatos e coincidências temporais, excluindo outra rotina, melho
   assert.deepEqual(byId.get(6)?.taskIds, [103]);
 });
 
-test("apresenta a base completa no Excel e omite assuntos brutos e detalhes internos no PDF para o cliente", async () => {
+test("exporta três páginas para diretoria e coordenação e preserva a base detalhada do cliente e do Excel", async () => {
   const tickets = Array.from({ length: 17 }, (_, index) => ticket(840000 + index, {
     subject: "TEXTO INTERNO SENSIVEL DO ATENDIMENTO", taskNumber: 101,
   }));
@@ -186,7 +186,15 @@ test("apresenta a base completa no Excel e omite assuntos brutos e detalhes inte
   const internal = exportSectorPdf(r, false).toString("latin1");
   const customer = exportSectorPdf(r, true).toString("latin1");
   assert.match(internal, /^%PDF/);
-  assert.match(internal, /TEXTO INTERNO SENSIVEL/);
+  assert.equal(internal.match(/\/Type \/Page\b/g)?.length, 3);
+  assert.match(internal, /Resumo executivo/);
+  assert.match(internal, /Prioridades da coordenação/);
+  assert.match(internal, /Entregas e conferência/);
+  assert.match(internal, /Conferência dos dados/);
+  assert.match(internal, /Excel interno detalhado/);
+  assert.doesNotMatch(internal, /Anexo \| Atendimentos|TEXTO INTERNO SENSIVEL/);
+  assert.match(internal, /#840000/);
+  assert.doesNotMatch(internal, /#840016/);
   assert.match(internal, /TITULO INTERNO DA TAREFA/);
   assert.doesNotMatch(customer, /INTERNO SENSIVEL|ANALISTA INTERNO TESTE|TITULO INTERNO DA TAREFA/);
   assert.match(customer, /840016/);
@@ -195,10 +203,8 @@ test("apresenta a base completa no Excel e omite assuntos brutos e detalhes inte
   assert.match(customer, /Plano de trabalho conjunto/);
   assert.match(customer, /Indicadores de acompanhamento/);
   for (const row of tickets) {
-    assert.ok(internal.includes(`#${row.movideskId}`));
     assert.ok(customer.includes(`#${row.movideskId}`));
   }
-  assert.match(internal, /Cobertura das informações/);
 
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await exportSectorWorkbook(r));

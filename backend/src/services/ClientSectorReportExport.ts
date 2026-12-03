@@ -4,6 +4,7 @@ import {
 } from "../domain/ClientSectorReport";
 import { buildClientSectorBrief, sectorMonthLabel, sectorNumber } from "../domain/ClientSectorReportBrief";
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
+import { exportClientSectorExecutivePdf } from "./ClientSectorExecutivePdf";
 import { ClientSectorPdfLayout } from "./ClientSectorPdfLayout";
 import type { SectorReportDocument } from "./ClientSectorReportService";
 
@@ -171,12 +172,14 @@ function coverageRows(report: SectorReportDocument): Array<[string, number]> {
 }
 
 export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolean) {
+  if (!clientCopy) return exportClientSectorExecutivePdf(report);
+
   const brief = buildClientSectorBrief(report);
   const scope = report.scope;
   const pdf = new ClientSectorPdfLayout({
     client: scope.client,
     sector: report.sectorLabel,
-    audience: clientCopy ? "Apresentação ao cliente" : "Diretoria e Coordenação",
+    audience: "Apresentação ao cliente",
     period: `Período solicitado: ${day(scope.from)} a ${day(scope.to)} | Registros observados até ${day(report.observedThrough)}`,
     position: `Posição das pendências em ${date(report.generatedAt)} (horário de Brasília)`,
   });
@@ -202,14 +205,13 @@ export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolea
     label: sectorMonthLabel(row.month), openings: row.total, deliveries: row.corrections + row.evolutions,
   })), brief.trend);
 
-  pdf.table(clientCopy ? "Plano de trabalho conjunto" : "Encaminhamentos recomendados",
+  pdf.table("Plano de trabalho conjunto",
     "Papéis e marcos propostos para validação na reunião.",
     ["Foco", "Volume", "Ação proposta", "Condução e marco", "Evidência de aceite"],
     [135, 54, 210, 155, 216],
     brief.actions.map(item => [
       item.title, item.count, item.action, `${item.owner}. ${item.when}.`,
-      [item.evidence, item.ticketIds.length ? `Chamados: ${ids(item.ticketIds)}.` : "",
-        !clientCopy && item.taskIds.length ? `Tarefas: ${ids(item.taskIds)}.` : ""].filter(Boolean).join(" "),
+      [item.evidence, item.ticketIds.length ? `Chamados: ${ids(item.ticketIds)}.` : ""].filter(Boolean).join(" "),
     ]));
   pdf.table("Indicadores de acompanhamento", "Linha de base para pactuar metas e data de revisão com o setor.",
     ["Indicador", "Linha de base", "Como medir"], [225, 170, 375],
@@ -222,27 +224,26 @@ export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolea
   pdf.table("Casos críticos", "Prioridade P1 ou bloqueio registrado. A situação corresponde à posição atual.",
     ["Atendimento e abertura", "Rotina e assunto", "Situação", "Prioridade", "Impacto registrado"],
     [125, 280, 130, 75, 160], report.critical.map(ticket => [
-      `#${ticket.id} | ${date(ticket.openedAt)}`, clientCopy ? ticket.routine : `${ticket.routine} | ${ticket.subject}`,
+      `#${ticket.id} | ${date(ticket.openedAt)}`, ticket.routine,
       ticket.status, ticket.priority, ticket.impact ?? "Impacto a confirmar",
     ]), true);
   pdf.table("Saldo anterior ainda em aberto", "Pendências abertas antes do período, ordenadas da mais antiga à mais recente.",
     ["Atendimento e abertura", "Rotina e assunto", "Situação atual", "Dias em aberto"],
     [137, 343, 175, 115], brief.pending.filter(ticket => coordinationDayKey(new Date(ticket.openedAt)) < scope.from).map(ticket => [
-      `#${ticket.id} | ${date(ticket.openedAt)}`, clientCopy ? ticket.routine : `${ticket.routine} | ${ticket.subject}`,
+      `#${ticket.id} | ${date(ticket.openedAt)}`, ticket.routine,
       ticket.status, ticket.age,
     ]), true);
 
   pdf.table("Frentes de desenvolvimento", "Correções e evoluções ativas ligadas a atendimentos em aberto do setor.",
     ["Tipo", "Rotina e tarefa", "Andamento", "Atendimentos relacionados"], [110, 280, 130, 250],
     brief.activeTasks.map(task => [
-      task.kind, clientCopy ? task.process : `#${task.id} ${task.title}`,
-      clientCopy ? (task.blocked ? "Bloqueio registrado" : "Em aberto") : task.state,
+      task.kind, task.process, task.blocked ? "Bloqueio registrado" : "Em aberto",
       ids(task.ticketIds),
     ]));
   pdf.table("Assuntos recorrentes", "Casos com sintomas agrupados na mesma rotina, com referência para investigação.",
     ["Rotina", "Assunto de referência", "Casos", "Em aberto", "Atendimentos relacionados"],
     [160, 210, 60, 65, 275], report.recurrences.map(row => [
-      row.routine, clientCopy ? row.publicTheme : row.title, row.ticketIds.length, row.open, ids(row.ticketIds),
+      row.routine, row.publicTheme, row.ticketIds.length, row.open, ids(row.ticketIds),
     ]));
   pdf.table("Demanda por rotina", "Volume de aberturas e pendências dentre os atendimentos do período.",
     ["Rotina", "Atendimentos", "Ainda abertos"], [470, 145, 155],
@@ -254,23 +255,22 @@ export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolea
   pdf.table("Correções e evoluções entregues", "Conclusão oficial no Azure e versão de entrega registrada.",
     ["Tipo", "Rotina e entrega", "Conclusão oficial", "Versões", "Atendimentos relacionados"],
     [90, 215, 125, 145, 195], report.deliveries.map(task => [
-      task.kind, clientCopy ? task.process : `#${task.id} ${task.title}`, date(task.closedAt), task.versions.join(", "), ids(task.ticketIds),
+      task.kind, task.process, date(task.closedAt), task.versions.join(", "), ids(task.ticketIds),
     ]));
   const evolutionsWithoutVersion = report.concludedInPeriod.filter(task => task.kind === "Evolução" && !task.versions.length);
   if (evolutionsWithoutVersion.length) {
     pdf.table("Evoluções concluídas com versão a confirmar", "Conclusão oficial no Azure. A versão de entrega está em conferência.",
       ["Rotina e entrega", "Conclusão oficial", "Atendimentos relacionados"], [340, 165, 265],
-      evolutionsWithoutVersion.map(task => [clientCopy ? task.process : `#${task.id} ${task.title}`, date(task.closedAt), ids(task.ticketIds)]), true);
+      evolutionsWithoutVersion.map(task => [task.process, date(task.closedAt), ids(task.ticketIds)]), true);
   }
   pdf.table("Versões do período", "Uma tarefa pode estar vinculada a mais de uma versão.",
     ["Versão", "Última conclusão", "Correções", "Evoluções"], [270, 200, 145, 155],
     report.versions.map(row => [row.version, date(row.latest), row.corrections, row.evolutions]), true);
   pdf.table("Casos após atualização ou melhoria", `Relatos e indícios em até ${report.releaseReviewDays} dias na mesma rotina exigem validação da origem.`,
-    ["Atendimento e abertura", "Rotina", "Evidência", "Versões", "Leitura", ...(clientCopy ? [] : ["Tarefas candidatas"])],
-    clientCopy ? [118, 143, 116, 101, 292] : [111, 131, 103, 95, 230, 100],
+    ["Atendimento e abertura", "Rotina", "Evidência", "Versões", "Leitura"],
+    [118, 143, 116, 101, 292],
     report.releaseCases.map(row => [
       `#${row.ticketId} | ${date(row.openedAt)}`, row.routine, sectorEvidenceLabels[row.evidence], row.versions.join(", "), row.reason,
-      ...(clientCopy ? [] : [ids(row.taskIds)]),
     ]));
 
   pdf.table("Anexo | Evolução mensal completa", "Meses com zero e meses parciais do recorte observado.",
@@ -283,16 +283,10 @@ export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolea
     return age === undefined ? ticket.status : `${ticket.status} | ${age} ${age === 1 ? "dia" : "dias"} em aberto`;
   };
   pdf.table("Anexo | Atendimentos do período", "Relação de chamados, com tempo em aberto na posição indicada no cabeçalho.",
-    clientCopy
-      ? ["Atendimento e abertura", "Rotina", "Tipo", "Categoria", "Situação atual"]
-      : ["Atendimento e abertura", "Rotina e assunto", "Categoria e situação", "Responsável e causa", "Tarefas confirmadas"],
-    clientCopy ? [162, 222, 115, 125, 146] : [149, 211, 148, 144, 118],
-    report.tickets.map(ticket => clientCopy ? [
+    ["Atendimento e abertura", "Rotina", "Tipo", "Categoria", "Situação atual"],
+    [162, 222, 115, 125, 146],
+    report.tickets.map(ticket => [
       `#${ticket.id} | ${date(ticket.openedAt)}`, ticket.routine, sectorKindLabels[ticket.kind], ticket.category, situation(ticket),
-    ] : [
-      `#${ticket.id} | ${date(ticket.openedAt)}`, `${ticket.routine}${ticket.routineSource === "subject" ? " (pelo assunto)" : ""} | ${ticket.subject}`,
-      [...new Set([sectorKindLabels[ticket.kind], ticket.category, situation(ticket)].filter(Boolean))].join(" | "),
-      [ticket.owner, ticket.cause].filter(Boolean).join(" | "), ids(ticket.taskIds),
     ]));
   pdf.table("Cobertura das informações", "Origem da rotina e registros que precisam de conferência nas fontes.",
     ["Indicador", "Quantidade"], [600, 170], coverageRows(report));
