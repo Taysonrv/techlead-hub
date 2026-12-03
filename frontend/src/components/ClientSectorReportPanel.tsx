@@ -1,18 +1,16 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Alert, Autocomplete, Box, Button, ButtonBase, Chip, Drawer, MenuItem, Stack,
   Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow,
   TextField, Typography, useTheme,
 } from "@mui/material";
-import { ChevronRightRounded, DownloadOutlined, FactCheckOutlined, LaunchRounded, PictureAsPdfOutlined } from "@mui/icons-material";
+import { ChevronRightRounded, LaunchRounded } from "@mui/icons-material";
 import { Link } from "react-router-dom";
 import { api, getApiErrorMessage } from "../services/api";
-import { downloadReport, reportErrorMessage } from "../utils/reportDownload";
 import { detailDrawerPaperSx } from "../theme/layoutTokens";
-import { ContentState } from "./ContentState";
 import { DetailPanelHeader } from "./DetailPanel";
-import { ExecutiveSection } from "./ExecutiveSection";
 import { SelectableLines } from "./ExecutiveChartControls";
+import { ContentState } from "./ContentState";
 import { KpiCard } from "./KpiCard";
 import { KpiGrid } from "./KpiGrid";
 
@@ -40,7 +38,7 @@ type ReleaseCase = {
 };
 type Group = { ticketIds: number[]; open: number; routine: string };
 type TaskClaim = { ticketId: number };
-type Report = {
+export type ClientSectorReport = {
   scope: SectorScope; sectorLabel: string; generatedAt: string; observedThrough?: string; releaseReviewDays: number;
   summary: {
     opened: number; support: number; bug: number; improvement: number; adaptation: number; open: number; earlierOpen: number;
@@ -60,13 +58,11 @@ type Report = {
   };
 };
 type Inspect = { title: string; ticketIds?: number[]; taskIds?: number[]; reviews?: ReleaseCase[] };
-type Format = "xlsx" | "internal" | "client";
 
 const reportEndpoint = "/reports/client-sector";
 const brDateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
 const brMonth = new Intl.DateTimeFormat("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" });
 const number = new Intl.NumberFormat("pt-BR");
-const textDate = (value: string) => value.split("-").reverse().join("/");
 const formatDateTime = (value: string) => brDateTime.format(new Date(value));
 const monthLabel = (month: string) => brMonth.format(new Date(`${month}-01T00:00:00Z`));
 const groupHeadingSx = { fontWeight: 800, mb: .75 } as const;
@@ -76,120 +72,61 @@ const rowSx = {
   "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "info.main" },
 } as const;
 
-export function ClientSectorReportPanel({ from, to, clients }: { from: string; to: string; clients: string[] }) {
-  const [client, setClient] = useState("");
-  const [sector, setSector] = useState("");
+export function ClientSectorFilters({ client, sector, clients, disabled, onClient, onSector }: {
+  client: string; sector: string; clients: string[]; disabled?: boolean;
+  onClient: (value: string) => void; onSector: (value: string) => void;
+}) {
   const [loaded, setLoaded] = useState<{ client: string; sectors: Sector[] } | null>(null);
-  const [optionsError, setOptionsError] = useState("");
-  const [optionsRetry, setOptionsRetry] = useState(0);
-  const [result, setResult] = useState<Report | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [file, setFile] = useState<Format | null>(null);
-  const [error, setError] = useState("");
-  const [inspect, setInspect] = useState<Inspect | null>(null);
-  const theme = useTheme();
-  const accent = theme.palette.mode === "dark" ? "#94baff" : "#385cae";
-  const report = result?.scope.client === client && result.scope.sector === sector && result.scope.from === from && result.scope.to === to
-    ? result : null;
+  const [failure, setFailure] = useState<{ client: string; message: string } | null>(null);
+  const [retry, setRetry] = useState(0);
   const choices = loaded?.client === client ? loaded.sectors : [];
-  const optionsLoading = Boolean(client && loaded?.client !== client && !optionsError);
+  const message = failure?.client === client ? failure.message : "";
+  const loading = Boolean(client && loaded?.client !== client && !message);
 
   useEffect(() => {
     if (!client) return;
     const controller = new AbortController();
-    api.get<{ sectors: Sector[] }>(reportEndpoint + "/options", { signal: controller.signal, params: { client } })
-      .then(response => { if (!controller.signal.aborted) setLoaded({ client, sectors: response.data.sectors }); })
+    void api.get<{ sectors: Sector[] }>(reportEndpoint + "/options", { signal: controller.signal, params: { client } })
+      .then(response => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(response.data?.sectors)) throw new Error("A resposta dos setores está indisponível.");
+        setLoaded({ client, sectors: response.data.sectors });
+        setFailure(null);
+      })
       .catch(cause => {
-        if (!controller.signal.aborted) setOptionsError(getApiErrorMessage(cause, "Não foi possível consultar os setores."));
+        if (!controller.signal.aborted) setFailure({ client, message: getApiErrorMessage(cause, "Não foi possível consultar os setores.") });
       });
     return () => controller.abort();
-  }, [client, optionsRetry]);
+  }, [client, retry]);
 
-  async function generate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!client || !sector || !from || !to || from > to || busy) return;
-    setBusy(true);
-    setError("");
-    setInspect(null);
-    try {
-      const response = await api.get<Report>(reportEndpoint, { params: { client, sector, from, to }, timeout: 60_000 });
-      setResult(response.data);
-    } catch (cause) {
-      setError(await reportErrorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
+  return <>
+    <Autocomplete size="small" options={clients} value={client || null} disabled={disabled || !clients.length}
+      onChange={(_, value) => { setLoaded(null); setFailure(null); onClient(value ?? ""); }}
+      renderInput={params => <TextField {...params} label="Cliente da carteira SIMER" placeholder="Selecionar cliente" />} />
+    <TextField select fullWidth size="small" label="Setor" value={choices.some(item => item.key === sector) ? sector : ""}
+      onChange={event => onSector(event.target.value)} disabled={!choices.length || disabled}
+      helperText={loading ? "Consultando setores…" : client && !message && !choices.length ? "Nenhum setor identificado para este cliente." : undefined}
+      slotProps={{ inputLabel: { shrink: true } }}>
+      <MenuItem value="" disabled>Selecionar setor</MenuItem>
+      {choices.map(item => <MenuItem key={item.key} value={item.key}>{item.label}</MenuItem>)}
+    </TextField>
+    {message && <Alert severity="error" sx={{ gridColumn: "1 / -1" }} action={<Button size="small" color="inherit" onClick={() => {
+      setLoaded(null);
+      setFailure(null);
+      setRetry(value => value + 1);
+    }}>Tentar novamente</Button>}>{message}</Alert>}
+  </>;
+}
 
-  async function exportFile(format: Format) {
-    if (!report || file) return;
-    const extension = format === "xlsx" ? "xlsx" : "pdf";
-    setFile(format);
-    setError("");
-    try {
-      await downloadReport(`${reportEndpoint}.${extension}`,
-        { ...report.scope, audience: format === "xlsx" ? undefined : format }, `diagnostico-setorial.${extension}`);
-    } catch (cause) {
-      setError(await reportErrorMessage(cause));
-    } finally {
-      setFile(null);
-    }
-  }
-
-  return <ExecutiveSection title="Diagnóstico executivo por setor"
-    subtitle="Cruze os atendimentos do cliente com correções, evoluções e versões registradas no Azure."
-    appearance="neutral" accent={accent} icon={<FactCheckOutlined />}>
-    <Stack spacing={2.2}>
-      <Box component="form" onSubmit={generate} sx={{
-        display: "grid", alignItems: "start", gap: 1.25,
-        gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1.35fr) minmax(0, 1fr) auto" },
-      }}>
-        <Autocomplete options={clients} value={client || null} onChange={(_, value) => {
-          setClient(value ?? "");
-          setSector("");
-          setOptionsError("");
-          setError("");
-        }} disabled={busy}
-          renderInput={params => <TextField {...params} label="Cliente da carteira SIMER" placeholder="Selecionar cliente" />} />
-        <TextField select fullWidth label="Setor" value={choices.some(item => item.key === sector) ? sector : ""}
-          onChange={event => { setSector(event.target.value); setError(""); }} disabled={!choices.length || busy}
-          helperText={optionsLoading ? "Consultando os setores do cliente…" : client && !optionsError && !choices.length ? "Nenhum setor identificado para este cliente." : undefined}
-          slotProps={{ inputLabel: { shrink: true } }}>
-          <MenuItem value="" disabled>Selecionar setor</MenuItem>
-          {choices.map(item => <MenuItem key={item.key} value={item.key}>{item.label}</MenuItem>)}
-        </TextField>
-        <Button color="info" variant="contained" type="submit" disabled={!client || !sector || !from || !to || from > to || busy}
-          sx={{ minHeight: 40 }}>{busy ? "Gerando…" : "Gerar relatório"}</Button>
-      </Box>
-      {optionsError && <Alert severity="error" action={<Button color="inherit" onClick={() => {
-        setOptionsError("");
-        setOptionsRetry(value => value + 1);
-      }}>Tentar novamente</Button>}>{optionsError}</Alert>}
-      {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
-      {busy ? <ContentState kind="loading" title="Cruzando atendimentos e entregas" minHeight={170} />
-        : report && <>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={1.1} sx={{ justifyContent: "space-between", alignItems: { md: "center" } }}>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 850 }}>{report.sectorLabel}</Typography>
-              <Typography variant="body2" color="text.secondary">{report.scope.client} · {textDate(from)} a {textDate(to)}</Typography>
-              {report.observedThrough && report.observedThrough < to && <Typography variant="caption" color="text.secondary">
-                Registros observados até {textDate(report.observedThrough)}
-              </Typography>}
-            </Box>
-            <Stack direction="row" spacing={.65} useFlexGap sx={{ flexWrap: "wrap" }}>
-              <Button color="info" variant="outlined" startIcon={<DownloadOutlined />} disabled={Boolean(file)}
-                onClick={() => void exportFile("xlsx")}>{file === "xlsx" ? "Preparando Excel…" : "Excel interno detalhado"}</Button>
-              <Button color="info" variant="outlined" startIcon={<PictureAsPdfOutlined />} disabled={Boolean(file)}
-                onClick={() => void exportFile("internal")}>{file === "internal" ? "Preparando PDF…" : "PDF Diretoria e Coordenação"}</Button>
-              <Button color="info" variant="outlined" startIcon={<PictureAsPdfOutlined />} disabled={Boolean(file)}
-                onClick={() => void exportFile("client")}>{file === "client" ? "Preparando PDF…" : "PDF para o cliente"}</Button>
-            </Stack>
-          </Stack>
-          <SectorReportResults report={report} open={setInspect} />
-        </>}
-    </Stack>
-    {report && inspect && <SectorRecordsDrawer report={report} inspect={inspect} onClose={() => setInspect(null)} />}
-  </ExecutiveSection>;
+export function ClientSectorReportPreview({ report }: { report: ClientSectorReport }) {
+  const [inspect, setInspect] = useState<Inspect | null>(null);
+  return <Stack spacing={2}>
+    {report.observedThrough && report.observedThrough < report.scope.to && <Typography variant="caption" color="text.secondary">
+      Registros observados até {report.observedThrough.split("-").reverse().join("/")}.
+    </Typography>}
+    <SectorReportResults report={report} open={setInspect} />
+    {inspect && <SectorRecordsDrawer report={report} inspect={inspect} onClose={() => setInspect(null)} />}
+  </Stack>;
 }
 
 const brasiliaMonth = new Intl.DateTimeFormat("en-CA", { month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" });
@@ -198,7 +135,7 @@ function brasiliaMonthKey(value: string) {
   return `${parts.year}-${parts.month}`;
 }
 
-function SectorReportResults({ report: r, open }: { report: Report; open: (value: Inspect) => void }) {
+function SectorReportResults({ report: r, open }: { report: ClientSectorReport; open: (value: Inspect) => void }) {
   const theme = useTheme();
   const dark = theme.palette.mode === "dark";
   const blue = dark ? "#94baff" : "#385cae";
@@ -353,7 +290,7 @@ function ReportRow({ label, detail, value, onClick }: { label: string; detail?: 
   return onClick ? <ButtonBase onClick={onClick} sx={rowSx}>{content}</ButtonBase> : <Box sx={rowSx}>{content}</Box>;
 }
 
-function SectorRecordsDrawer({ report, inspect, onClose }: { report: Report; inspect: Inspect; onClose: () => void }) {
+function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSectorReport; inspect: Inspect; onClose: () => void }) {
   const [ticketPage, setTicketPage] = useState(0);
   const [taskPage, setTaskPage] = useState(0);
   const perPage = 10;

@@ -38,6 +38,8 @@ reportRoutes.get(
   controller.pdfFile,
 );
 
+reportRoutes.get("/:scope", controller.preview);
+
 export {
   reportRoutes,
 };

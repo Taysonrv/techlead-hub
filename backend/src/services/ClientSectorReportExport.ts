@@ -6,14 +6,15 @@ import { buildClientSectorBrief, sectorMonthLabel, sectorNumber } from "../domai
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
 import { exportClientSectorExecutivePdf } from "./ClientSectorExecutivePdf";
 import { ClientSectorPdfLayout } from "./ClientSectorPdfLayout";
+import { addReportSheet } from "./ReportWorkbookLayout";
 import type { SectorReportDocument } from "./ClientSectorReportService";
 
 type Cell = string | number | null;
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
 const date = (value: string | null) => value ? dateTime.format(new Date(value)) : "";
 const day = (value: string) => value.split("-").reverse().join("/");
+const ratio = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
 const ids = (values: number[]) => values.join(", ");
-const listOfIds = /^\d+(?:, \d+)+$/;
 
 function methodology(report: SectorReportDocument) {
   return [
@@ -58,48 +59,17 @@ export async function exportSectorWorkbook(report: SectorReportDocument) {
   const brief = buildClientSectorBrief(report);
   book.creator = "TechLead Hub";
   const scope = `${report.scope.client} | ${report.sectorLabel} | ${day(report.scope.from)} a ${day(report.scope.to)}`;
-  function sheet(name: string, headings: string[], rows: Cell[][], widths: number[]) {
-    const ws = book.addWorksheet(name, { views: [{ state: "frozen", ySplit: 3, showGridLines: false }] });
-    ws.mergeCells(1, 1, 1, headings.length);
-    ws.getCell("A1").value = scope;
-    ws.getCell("A1").font = { name: "Aptos", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-    ws.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF19344F" } };
-    ws.getCell("A1").alignment = { horizontal: "left", vertical: "middle" };
-    ws.getRow(1).height = 20;
-    ws.getRow(2).height = 5;
-    widths.forEach((width, index) => { ws.getColumn(index + 1).width = width; });
-    const header = ws.getRow(3);
-    header.values = headings;
-    header.height = 18;
-    header.eachCell(cell => {
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE7EEF8" } };
-      cell.font = { bold: true, name: "Aptos", size: 10, color: { argb: "FF1A3654" } };
-      cell.alignment = { horizontal: "left", vertical: "middle" };
-    });
-    rows.forEach((record, index) => {
-      const row = ws.addRow(record);
-      row.eachCell(cell => {
-        cell.font = { name: "Aptos", size: 10, color: { argb: "FF23344A" } };
-        cell.alignment = { horizontal: "left", vertical: "top", wrapText: !listOfIds.test(String(cell.value ?? "")) };
-        if (index % 2 === 0) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF5F8FC" } };
-      });
-      const lines = record.reduce<number>((max, value, column) => {
-        const content = String(value ?? "");
-        if (listOfIds.test(content)) return max;
-        const capacity = (widths[column] ?? 20) - 1;
-        const lineCount = content.split(/\r?\n/).reduce((total, line) => total + Math.max(1, Math.ceil(line.length / capacity)), 0);
-        return Math.max(max, lineCount);
-      }, 1);
-      row.height = Math.min(134, lines * 13 + 4);
-    });
-    ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: Math.max(ws.rowCount, 3), column: headings.length } };
-    ws.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "1:3" };
+  function sheet(name: string, headings: string[], rows: Cell[][], widths: number[], percentColumn?: number) {
+    return addReportSheet(book, { name, context: scope, headings, rows, widths, percentColumn });
   }
 
   sheet("Resumo executivo", ["Indicador", "Quantidade"], indicators(report), [59, 22]);
   sheet("Leitura executiva", ["Dimensão", "Leitura"], [
     ["Público do arquivo", "Uso interno | Diretoria e Coordenação"],
     ["Período observado até", day(report.observedThrough)],
+    ["Cobertura de rotinas", (report.summary.opened - report.coverage.unknownRoutine) + " de " + report.summary.opened + " atendimentos com rotina identificada."],
+    ["Casos recorrentes", brief.routines.reduce((total, row) => total + row.recurring, 0) + " chamados do período em grupos de sintomas semelhantes."],
+    ["Registros pós-entrega", report.releaseCases.filter(item => item.evidence === "reported").length + " relatos registrados e " + report.releaseCases.filter(item => item.evidence === "temporal").length + " indícios temporais."],
     ["Posição do estoque", date(report.generatedAt)],
     ["Comparação de meses completos", brief.trend],
     ["Concentração de aberturas", brief.leadingTheme],
@@ -116,8 +86,9 @@ export async function exportSectorWorkbook(report: SectorReportDocument) {
     [14, 16, 16, 12, 16, 16, 16, 25, 25]);
   sheet("Categorias", ["Categoria atual", "Atendimentos", "IDs Movidesk"],
     report.categories.map(group => [group.label, group.ticketIds.length, ids(group.ticketIds)]), [36, 17, 75]);
-  sheet("Rotinas", ["Rotina", "Atendimentos", "Abertos", "IDs Movidesk", "Pelo assunto"],
-    report.themes.map(theme => [theme.routine, theme.ticketIds.length, theme.open, ids(theme.ticketIds), theme.inferred]), [42, 18, 16, 75, 18]);
+  sheet("Rotinas", ["Rotina", "Atendimentos", "Abertos", "IDs Movidesk", "Pelo assunto", "Participação", "Recorrentes", "Críticos", "Pós-entrega"],
+    brief.routines.map(row => [row.routine, row.total, row.open, ids(row.ticketIds), row.inferred, row.share, row.recurring, row.critical, row.afterRelease]),
+    [42, 18, 16, 58, 18, 17, 16, 14, 15], 5);
   sheet("Assuntos recorrentes", ["Assunto de referência", "Rotina", "Ocorrências", "Abertos", "Críticos", "IDs Movidesk"],
     report.recurrences.map(group => [group.title, group.routine, group.ticketIds.length, group.open, group.critical, ids(group.ticketIds)]), [56, 35, 15, 12, 12, 65]);
   const headings = ["ID Movidesk", "Assunto", "Abertura", "Origem", "Tipo", "Categoria atual", "Rotina", "Serviço", "Status atual", "Prioridade",
@@ -227,6 +198,11 @@ export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolea
       `#${ticket.id} | ${date(ticket.openedAt)}`, ticket.routine,
       ticket.status, ticket.priority, ticket.impact ?? "Impacto a confirmar",
     ]), true);
+  if (brief.pending.length) {
+    pdf.table("Pendências do setor", "Chamados ainda abertos, ordenados por tempo de espera.",
+      ["Atendimento", "Rotina", "Situação", "Dias em aberto"], [128, 345, 180, 117],
+      brief.pending.map(ticket => ["#" + ticket.id, ticket.routine, ticket.status, ticket.age]), true);
+  }
   pdf.table("Saldo anterior ainda em aberto", "Pendências abertas antes do período, ordenadas da mais antiga à mais recente.",
     ["Atendimento e abertura", "Rotina e assunto", "Situação atual", "Dias em aberto"],
     [137, 343, 175, 115], brief.pending.filter(ticket => coordinationDayKey(new Date(ticket.openedAt)) < scope.from).map(ticket => [
@@ -245,9 +221,9 @@ export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolea
     [160, 210, 60, 65, 275], report.recurrences.map(row => [
       row.routine, row.publicTheme, row.ticketIds.length, row.open, ids(row.ticketIds),
     ]));
-  pdf.table("Demanda por rotina", "Volume de aberturas e pendências dentre os atendimentos do período.",
-    ["Rotina", "Atendimentos", "Ainda abertos"], [470, 145, 155],
-    report.themes.map(row => [row.routine, row.ticketIds.length, row.open]), true);
+  pdf.table("Demanda por rotina", "Participação no recorte e chamados que exigem acompanhamento.",
+    ["Rotina", "Atendimentos", "Participação", "Ainda abertos", "Recorrentes", "Críticos", "Pós-entrega"], [249, 90, 93, 88, 87, 76, 87],
+    brief.routines.map(row => [row.routine, row.total, ratio.format(row.share), row.open, row.recurring, row.critical, row.afterRelease]), true);
   pdf.table("Categorias dos atendimentos", "Classificação atual dos chamados abertos no período.",
     ["Categoria registrada no Movidesk", "Atendimentos"], [600, 170],
     report.categories.map(category => [category.label, category.ticketIds.length]), true);

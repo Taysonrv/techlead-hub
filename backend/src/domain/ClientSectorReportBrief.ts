@@ -77,7 +77,18 @@ export function buildClientSectorBrief(report: ClientSectorReport) {
   const pendingIds = new Set(pending.map(ticket => ticket.id));
   const activeTasks = report.tasks.filter(task => task.active && task.ticketIds.some(id => pendingIds.has(id)))
     .sort((a, b) => Number(b.blocked) - Number(a.blocked) || a.id - b.id);
-  const recurrenceCount = new Set(report.recurrences.flatMap(group => group.ticketIds)).size;
+  const recurringIds = new Set(report.recurrences.flatMap(group => group.ticketIds));
+  const recurrenceCount = recurringIds.size;
+  const releaseIds = new Set(report.releaseCases.map(item => item.ticketId));
+  const criticalIds = new Set(report.critical.map(ticket => ticket.id));
+  const routines = report.themes.map(theme => ({
+    ...theme,
+    total: theme.ticketIds.length,
+    share: report.summary.opened ? theme.ticketIds.length / report.summary.opened : 0,
+    recurring: theme.ticketIds.filter(id => recurringIds.has(id)).length,
+    critical: theme.ticketIds.filter(id => criticalIds.has(id)).length,
+    afterRelease: theme.ticketIds.filter(id => releaseIds.has(id)).length,
+  }));
   const topRoutine = report.themes[0];
   const leadingTheme = topRoutine && report.summary.opened
     ? `${topRoutine.routine} concentra ${sectorNumber(topRoutine.ticketIds.length)} de ${sectorNumber(report.summary.opened)} aberturas (${percent.format(topRoutine.ticketIds.length / report.summary.opened * 100)}%).`
@@ -108,7 +119,7 @@ export function buildClientSectorBrief(report: ClientSectorReport) {
   ];
 
   return {
-    comparison, trend, leadingTheme, pending, ageBands, activeTasks, followUp,
+    comparison, trend, leadingTheme, pending, ageBands, activeTasks, followUp, routines,
     actions: report.gaps.map(gap => ({ ...gap, ...proposals[gap.key] })),
   };
 }

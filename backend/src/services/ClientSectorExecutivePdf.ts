@@ -1,8 +1,8 @@
 import { sectorEvidenceLabels, type SectorGapKey } from "../domain/ClientSectorReport";
-import { buildClientSectorBrief, sectorNumber } from "../domain/ClientSectorReportBrief";
+import { buildClientSectorBrief, sectorMonthLabel, sectorNumber } from "../domain/ClientSectorReportBrief";
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
 import { normalizeDomainText } from "../domain/TicketClassificationRules";
-import { buildLandscapePdf, fillRect, text } from "./ManagementPdfService";
+import { buildLandscapePdf, fillRect, measurePdfText as measure, text } from "./ReportPdfCanvas";
 import type { SectorReportDocument } from "./ClientSectorReportService";
 
 type Commands = string[];
@@ -35,30 +35,6 @@ const actionLabels: Record<SectorGapKey, string> = {
   link: "Conferir vínculos",
   area: "Revisar classificação por setor",
 };
-
-// Larguras dos caracteres ASCII das fontes Helvetica padrão do PDF, em milésimos de em.
-const regularWidths = [
-  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-  1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-  333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-  556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
-];
-const boldWidths = [
-  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
-  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
-  975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
-  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
-  333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
-  611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
-];
-
-function measure(value: string, size: number, bold: boolean) {
-  const widths = bold ? boldWidths : regularWidths;
-  const plain = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  return Array.from(plain).reduce((sum, char) => sum + (widths[char.charCodeAt(0) - 32] ?? 556), 0) * size / 1000;
-}
 
 function cleanPdfText(value: string) {
   return value.normalize("NFC").replace(/[–—]/g, "-").replace(/…/g, "...")
@@ -354,12 +330,81 @@ function deliveriesPage(commands: Commands, report: SectorReportDocument) {
     margin + 13, 70, 10, false, navy);
 }
 
+function evolutionPage(commands: Commands, report: SectorReportDocument, brief: Brief) {
+  const months = report.monthly.slice(-12);
+  heading(commands, "Histórico mensal de chamados e entregas", margin, 464);
+  text(commands, "Aberturas por tipo no Movidesk e conclusões com versão no Azure", margin, 446, 10, false, muted);
+  table(commands, margin, 427, [
+    { label: "Mês", width: 108 }, { label: "Aberturas", width: 79, align: "right" },
+    { label: "Suporte", width: 68, align: "right" }, { label: "Bugs", width: 62, align: "right" },
+    { label: "Melhorias", width: 77, align: "right" }, { label: "Adequações", width: 83, align: "right" },
+    { label: "Outras", width: 68, align: "right" }, { label: "Correções", width: 102, align: "right" },
+    { label: "Evoluções", width: 111, align: "right" },
+  ], months.map(row => [
+    sectorMonthLabel(row.month), row.total, row.support, row.bug, row.improvement,
+    row.adaptation, row.other, row.corrections, row.evolutions,
+  ]), 23, "Sem meses observados no período.");
+  const noteY = 427 - 24 - 23 * months.length - 30;
+  block(commands, brief.trend, margin, Math.max(76, noteY), width, 10, 2, true);
+  if (report.monthly.length > months.length) text(commands, "Últimos 12 meses. O histórico completo está no Excel.", margin, 55, 9, false, muted);
+}
+
+function recurrencePage(commands: Commands, report: SectorReportDocument) {
+  heading(commands, "Sintomas recorrentes e criticidade", margin, 464);
+  text(commands, "Principais grupos por quantidade, com exemplos para revisão", margin, 446, 10, false, muted);
+  table(commands, margin, 427, [
+    { label: "Rotina e assunto de referência", width: 377 }, { label: "Casos", width: 69, align: "right" },
+    { label: "Abertos", width: 77, align: "right" }, { label: "Críticos", width: 69, align: "right" },
+    { label: "Referências Movidesk", width: 166 },
+  ], report.recurrences.slice(0, 4).map(row => [
+    row.routine + "\n" + row.title, row.ticketIds.length, row.open, row.critical,
+    row.ticketIds.slice(0, 3).map(id => "#" + id).join(", "),
+  ]), 34, "Sem grupos de sintomas recorrentes no recorte.");
+
+  heading(commands, "Evidências após atualização", margin, 243);
+  block(commands, "Relatos e indícios devem ser validados com a versão instalada e os passos de reprodução.", margin, 225, width, 9.6, 2, false, muted);
+  table(commands, margin, 204, [
+    { label: "Chamado", width: 85 }, { label: "Rotina", width: 208 }, { label: "Evidência", width: 140 },
+    { label: "Versões citadas", width: 147 }, { label: "Tarefas candidatas", width: 178 },
+  ], report.releaseCases.slice(0, 4).map(item => [
+    "#" + item.ticketId, item.routine, sectorEvidenceLabels[item.evidence], item.versions.join(", "),
+    item.taskIds.slice(0, 3).map(id => "#" + id).join(", "),
+  ]), 31, "Sem casos pós-entrega identificados no período.");
+}
+
+function followUpPage(commands: Commands, report: SectorReportDocument, brief: Brief) {
+  heading(commands, "Idade das pendências", margin, 464);
+  text(commands, "Dias corridos na posição do relatório", margin, 447, 10, false, muted);
+  const criticalIds = new Set(report.critical.map(ticket => ticket.id));
+  table(commands, margin, 429, [
+    { label: "Faixa", width: 174 }, { label: "Chamados", width: 91, align: "right" }, { label: "Críticos", width: 74, align: "right" },
+  ], brief.ageBands.map(band => [band.label, band.tickets.length, band.tickets.filter(ticket => criticalIds.has(ticket.id)).length]),
+  34, "Sem pendências no recorte.");
+
+  const x = 400;
+  heading(commands, "Frentes ativas ligadas a pendências", x, 464);
+  text(commands, sectorNumber(brief.activeTasks.length) + " tarefa(s) em andamento no recorte", x, 447, 10, false, muted);
+  table(commands, x, 429, [
+    { label: "Task", width: 72 }, { label: "Frente e situação", width: 247 }, { label: "Vínculos", width: 81, align: "right" },
+  ], brief.activeTasks.slice(0, 4).map(task => ["#" + task.id, task.title + "\n" + (task.blocked ? "Bloqueio registrado" : task.state), task.ticketIds.length]),
+  34, "Sem tarefas ativas ligadas às pendências selecionadas.");
+
+  heading(commands, "Indicadores para a próxima revisão", margin, 231);
+  text(commands, "Linha de base para pactuar metas e responsáveis", margin, 213, 10, false, muted);
+  table(commands, margin, 194, [
+    { label: "Indicador", width: 248 }, { label: "Linha de base", width: 179 }, { label: "Como medir", width: 331 },
+  ], brief.followUp.map(row => [row.label, row.baseline, row.method]), 30, "Sem indicadores para acompanhar no recorte.");
+}
+
 export function exportClientSectorExecutivePdf(report: SectorReportDocument) {
   const brief = buildClientSectorBrief(report);
   const pages: Array<[string, (commands: Commands) => void]> = [
     ["Resumo executivo", commands => summaryPage(commands, report, brief)],
+    ["Evolução do setor", commands => evolutionPage(commands, report, brief)],
     ["Prioridades da coordenação", commands => prioritiesPage(commands, report, brief)],
     ["Entregas e conferência", commands => deliveriesPage(commands, report)],
+    ["Recorrência e evidências", commands => recurrencePage(commands, report)],
+    ["Plano de acompanhamento", commands => followUpPage(commands, report, brief)],
   ];
   return buildLandscapePdf(pages.map(([title, draw], index) => page(report, title, index + 1, pages.length, draw)));
 }

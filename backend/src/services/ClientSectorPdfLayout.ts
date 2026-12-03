@@ -1,4 +1,4 @@
-import { buildLandscapePdf, fillRect, text } from "./ManagementPdfService";
+import { buildLandscapePdf, fillRect, measurePdfText, text } from "./ReportPdfCanvas";
 
 const width = 842;
 const margin = 36;
@@ -14,26 +14,18 @@ const ink = [0.12, 0.20, 0.29];
 const muted = [0.29, 0.36, 0.43];
 const blue = [0.19, 0.36, 0.66];
 const teal = [0.09, 0.46, 0.43];
+const chartColors = [blue, teal, [0.72, 0.38, 0.14], [0.42, 0.33, 0.67]];
 const light = [0.94, 0.96, 0.99];
 const divider = [0.86, 0.9, 0.94];
 const white = [1, 1, 1];
 
 type Page = { title: string; subtitle: string; draw: (commands: string[]) => void; tableBottom?: number };
 type PreparedRow = { cells: string[][]; height: number; index: number };
-type Scope = { client: string; sector: string; audience: string; period: string; position: string };
+type Scope = { title?: string; client: string; sector: string; audience: string; period: string; position: string };
 type Cell = string | number | null;
 
 function singleLine(value: string) {
   return value.normalize("NFC").replace(/[–—]/g, "-").replace(/…/g, "...").replace(/\s+/g, " ").trim();
-}
-
-function estimateWidth(value: string, size: number) {
-  return [...value].reduce((sum, char) => {
-    if (/^[ ijlI1.,:;'!|]$/.test(char)) return sum + .35 * size;
-    if (/^[mMwW@%&]$/.test(char)) return sum + 1.04 * size;
-    if (/^[A-ZÀ-Ý]$/.test(char)) return sum + .77 * size;
-    return sum + .64 * size;
-  }, 0);
 }
 
 function wrap(value: string, available: number, size: number) {
@@ -41,18 +33,18 @@ function wrap(value: string, available: number, size: number) {
   let current = "";
   for (const word of singleLine(value).split(" ")) {
     const next = current ? current + " " + word : word;
-    if (estimateWidth(next, size) <= available) {
+    if (measurePdfText(next, size) <= available) {
       current = next;
       continue;
     }
     if (current) lines.push(current);
     current = "";
-    if (estimateWidth(word, size) <= available) {
+    if (measurePdfText(word, size) <= available) {
       current = word;
       continue;
     }
     for (const char of word) {
-      if (current && estimateWidth(current + char, size) > available) {
+      if (current && measurePdfText(current + char, size) > available) {
         lines.push(current);
         current = "";
       }
@@ -69,18 +61,25 @@ function paragraph(commands: string[], value: string, x: number, y: number, avai
   return y - lines.length * (size + 3);
 }
 
+function centered(commands: string[], value: string, y: number, size: number, bold: boolean, color: number[]) {
+  const fitted = wrap(value, bodyWidth, size)[0]!;
+  text(commands, fitted, (width - measurePdfText(fitted, size, bold)) / 2, y, size, bold, color);
+}
+
 function chrome(commands: string[], scope: Scope, page: Page, index: number, total: number) {
   fillRect(commands, 0, 526, width, 69, navy);
-  fillRect(commands, margin, 526, 56, 2.5, teal);
-  text(commands, "Diagnóstico executivo por setor", margin, 557, 20, true, white);
-  text(commands, scope.audience, margin, 538, 10, false, white);
-  const context = scope.client + " | " + scope.sector;
-  const contextSize = wrap(context, bodyWidth, 10).length > 2 ? 8 : 10;
-  paragraph(commands, context, margin, 509, bodyWidth, contextSize, true);
+  fillRect(commands, width / 2 - 24, 526, 48, 2.5, teal);
+  centered(commands, scope.title ?? "Diagnóstico executivo por setor", 557, 20, true, white);
+  centered(commands, scope.audience, 538, 10, false, white);
+  const context = [scope.client, scope.sector].filter(Boolean).join(" | ");
+  wrap(context, bodyWidth, 10).slice(0, 2).forEach((line, index) => text(commands, line, margin, 509 - index * 12, 10, true, navy));
   text(commands, scope.period, margin, 481, 9, false, muted);
-  text(commands, scope.position, margin, 468, 9, false, muted);
-  text(commands, page.title, margin, 439, 16, true, navy);
-  if (page.subtitle) paragraph(commands, page.subtitle, margin, 422, bodyWidth, 9, false, muted);
+  wrap(scope.position, bodyWidth, 8.5).slice(0, 2).forEach((line, index) => text(commands, line, margin, 468 - index * 10, 8.5, false, muted));
+  centered(commands, page.title, 439, 16, true, navy);
+  if (page.subtitle) {
+    wrap(page.subtitle, bodyWidth, 9).slice(0, 2).forEach((line, index) =>
+      text(commands, line, margin, 422 - index * 11, 9, false, muted));
+  }
   fillRect(commands, margin, 33, bodyWidth, .65, divider);
   text(commands, "TechLead Hub | Suporte SIMER", margin, 19, 8, false, muted);
   text(commands, `Página ${index} de ${total}`, width - 122, 19, 8, false, muted);
@@ -97,16 +96,17 @@ export class ClientSectorPdfLayout {
       subtitle: "Volume no período, situação atual e prioridade para a reunião",
       draw: commands => {
         const gutter = 11;
-        const cardWidth = (bodyWidth - gutter * 2) / 3;
+        const columns = metrics.length <= 5 ? Math.max(1, metrics.length) : 3;
+        const cardWidth = (bodyWidth - gutter * (columns - 1)) / columns;
         metrics.forEach((metric, index) => {
-          const x = margin + index % 3 * (cardWidth + gutter);
-          const y = 351 - Math.floor(index / 3) * 61;
+          const x = margin + index % columns * (cardWidth + gutter);
+          const y = 351 - Math.floor(index / columns) * 61;
           fillRect(commands, x, y, cardWidth, 51, light);
           fillRect(commands, x, y, 2.5, 51, index === 2 ? teal : blue);
           text(commands, metric.value, x + 13, y + 23, 20, true, navy);
-          text(commands, metric.label, x + 13, y + 8, 9.5, false, muted);
+          paragraph(commands, metric.label, x + 13, y + 14, cardWidth - 26, 9.2, false, muted);
         });
-        let y = 259;
+        let y = 319 - (Math.ceil(metrics.length / columns) - 1) * 61;
         for (const highlight of highlights) {
           text(commands, highlight.label, margin, y, 10, true, navy);
           y = paragraph(commands, highlight.value, margin, y - 13, bodyWidth - 12, 9.5) - 8;
@@ -116,37 +116,54 @@ export class ClientSectorPdfLayout {
   }
 
   monthly(points: Array<{ label: string; openings: number; deliveries: number }>, note: string) {
+    this.trend("Evolução de aberturas e entregas", ["Aberturas no Movidesk", "Correções e evoluções com versão"],
+      points.map(point => ({ label: point.label, values: [point.openings, point.deliveries] })), note);
+  }
+
+  trend(title: string, series: string[], points: Array<{ label: string; values: number[] }>, note: string) {
     if (!points.length) return;
+    const recent = points.slice(-12);
     this.pages.push({
-      title: "Evolução de aberturas e entregas",
-      subtitle: "Até 12 meses finais do recorte observado. A série mensal completa consta no anexo.",
+      title,
+      subtitle: points.length > 12 ? "Últimos 12 meses. O histórico completo está na tabela mensal." : "",
       draw: commands => {
-        const max = Math.max(1, ...points.flatMap(point => [point.openings, point.deliveries]));
+        const max = Math.max(1, ...recent.flatMap(point => point.values));
         const interval = Math.max(1, Math.ceil(max / 4));
         const scale = interval * 4;
-        const left = margin + 52;
-        const bottom = 157;
-        const chartWidth = bodyWidth - 68;
-        const chartHeight = 205;
-        const slot = chartWidth / points.length;
-        const barWidth = Math.min(26, slot * .24);
+        const left = margin + 43;
+        const bottom = 144;
+        const chartWidth = bodyWidth - 56;
+        const chartHeight = 218;
+        const slot = chartWidth / recent.length;
+        const barWidth = Math.min(27, slot * .72 / series.length);
         const scaleY = (value: number) => value / scale * chartHeight;
         [0, 1, 2, 3, 4].forEach(index => {
           const y = bottom + scaleY(interval * index);
           fillRect(commands, left, y, chartWidth, .55, divider);
           text(commands, (interval * index).toLocaleString("pt-BR"), margin, y - 3.5, 8, false, muted);
         });
-        points.forEach((point, index) => {
+        recent.forEach((point, index) => {
           const center = left + (index + .5) * slot;
-          fillRect(commands, center - barWidth - 1.5, bottom, barWidth, scaleY(point.openings), blue);
-          fillRect(commands, center + 1.5, bottom, barWidth, scaleY(point.deliveries), teal);
-          text(commands, point.label, center - estimateWidth(point.label, 8) / 2, bottom - 16, 8, false, ink);
+          point.values.forEach((value, seriesIndex) => {
+            if (value > 0) fillRect(commands, center - (series.length * barWidth) / 2 + seriesIndex * barWidth,
+              bottom, Math.max(1, barWidth - 1.4), scaleY(value), chartColors[seriesIndex % chartColors.length]!);
+          });
+          text(commands, point.label, center - measurePdfText(point.label, 8) / 2, bottom - 16, 8, false, ink);
         });
-        fillRect(commands, left, 383, 9, 9, blue);
-        text(commands, "Aberturas no Movidesk", left + 14, 384, 9, false, ink);
-        fillRect(commands, left + 171, 383, 9, 9, teal);
-        text(commands, "Correções e evoluções com versão de entrega", left + 185, 384, 9, false, ink);
-        paragraph(commands, note, margin, 102, bodyWidth, 10, false, muted);
+        let marker = left;
+        let legendY = 389;
+        series.forEach((label, index) => {
+          const legend = wrap(label, 330, 9)[0]!;
+          const legendWidth = measurePdfText(legend, 9) + 33;
+          if (marker + legendWidth > width - margin && marker !== left) {
+            marker = left;
+            legendY += 16;
+          }
+          fillRect(commands, marker, legendY, 8, 8, chartColors[index % chartColors.length]!);
+          text(commands, legend, marker + 13, legendY + 1, 9, false, ink);
+          marker += legendWidth;
+        });
+        paragraph(commands, note, margin, 99, bodyWidth, 10, false, muted);
       },
     });
   }

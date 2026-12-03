@@ -1,3 +1,4 @@
+import { deliveryVersions as versionsOf } from "./AzureDeliveryVersion";
 import { coordinationDateBoundary, coordinationDayKey, coordinationMonthKey } from "./CoordinationPeriod";
 import { qualityTaskActive, qualityTaskCompleted, qualityTicketOpen } from "./OperationalQualityEvidence";
 import { resolveSimerClient } from "./OperationalScope";
@@ -132,11 +133,6 @@ function ticketKind(category: string | null): TicketKind {
   if (["adequacao", "solicitacao de adequacao"].includes(label)) return "adaptation";
   if (["melhoria", "evolucao", "solicitacao de melhoria", "sugestao de melhoria", "solicitacao de evolucao"].includes(label)) return "improvement";
   return supportCategories.has(label) ? "support" : "other";
-}
-
-function versionsOf(value: string | null) {
-  const matches = clean(value).match(/\b\d+(?:\.\d+){1,3}(?:-[a-z][a-z0-9]*(?:\.\d+)*)?\b/g) ?? [];
-  return [...new Set(matches)];
 }
 
 function symptom(value: string) {

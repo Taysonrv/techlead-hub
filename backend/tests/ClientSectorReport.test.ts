@@ -178,7 +178,7 @@ test("sinaliza relatos e coincidências temporais, excluindo outra rotina, melho
   assert.deepEqual(byId.get(6)?.taskIds, [103]);
 });
 
-test("exporta três páginas para diretoria e coordenação e preserva a base detalhada do cliente e do Excel", async () => {
+test("exporta seis páginas para diretoria e coordenação e amplia a análise no PDF do cliente e no Excel", async () => {
   const tickets = Array.from({ length: 17 }, (_, index) => ticket(840000 + index, {
     subject: "TEXTO INTERNO SENSIVEL DO ATENDIMENTO", taskNumber: 101,
   }));
@@ -186,13 +186,15 @@ test("exporta três páginas para diretoria e coordenação e preserva a base de
   const internal = exportSectorPdf(r, false).toString("latin1");
   const customer = exportSectorPdf(r, true).toString("latin1");
   assert.match(internal, /^%PDF/);
-  assert.equal(internal.match(/\/Type \/Page\b/g)?.length, 3);
+  assert.equal(internal.match(/\/Type \/Page\b/g)?.length, 6);
   assert.match(internal, /Resumo executivo/);
   assert.match(internal, /Prioridades da coordenação/);
   assert.match(internal, /Entregas e conferência/);
   assert.match(internal, /Conferência dos dados/);
   assert.match(internal, /Excel interno detalhado/);
-  assert.doesNotMatch(internal, /Anexo \| Atendimentos|TEXTO INTERNO SENSIVEL/);
+  assert.doesNotMatch(internal, /Anexo \| Atendimentos/);
+  assert.match(internal, /Histórico mensal de chamados e entregas/);
+  assert.match(internal, /Indicadores para a próxima revisão/);
   assert.match(internal, /#840000/);
   assert.doesNotMatch(internal, /#840016/);
   assert.match(internal, /TITULO INTERNO DA TAREFA/);
@@ -219,6 +221,8 @@ test("exporta três páginas para diretoria e coordenação e preserva a base de
   assert.ok(routines.getRow(4).height! < 20);
   assert.equal(routines.getCell("D4").alignment.wrapText, undefined);
   assert.equal(routines.getCell("D4").value, tickets.map(ticket => ticket.movideskId).join(", "));
+  assert.equal(routines.getCell("F4").value, 1);
+  assert.equal(routines.getCell("F4").numFmt, "0.0%");
   assert.equal(book.getWorksheet("Atendimentos do período")?.getCell("P4").value, "Serviço registrado");
   assert.equal(book.getWorksheet("Entregas e tarefas")?.getCell("K4").value, "Versão de entrega no Azure");
 });
