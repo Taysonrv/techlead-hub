@@ -36,7 +36,7 @@ type ReleaseCase = {
 };
 type Group = { ticketIds: number[]; open: number; routine: string };
 type Report = {
-  scope: SectorScope; sectorLabel: string; generatedAt: string; releaseReviewDays: number;
+  scope: SectorScope; sectorLabel: string; generatedAt: string; observedThrough?: string; releaseReviewDays: number;
   summary: {
     opened: number; support: number; improvement: number; adaptation: number; open: number; earlierOpen: number;
     criticalOpen: number; corrections: number; evolutions: number; recurrenceGroups: number; releaseCases: number; unclassifiedArea: number;
@@ -162,12 +162,15 @@ export function ClientSectorReportPanel({ from, to, clients }: { from: string; t
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 850 }}>{report.sectorLabel}</Typography>
               <Typography variant="body2" color="text.secondary">{report.scope.client} · {textDate(from)} a {textDate(to)}</Typography>
+              {report.observedThrough && report.observedThrough < to && <Typography variant="caption" color="text.secondary">
+                Registros observados até {textDate(report.observedThrough)}
+              </Typography>}
             </Box>
             <Stack direction="row" spacing={.65} useFlexGap sx={{ flexWrap: "wrap" }}>
               <Button color="info" variant="outlined" startIcon={<DownloadOutlined />} disabled={Boolean(file)}
-                onClick={() => void exportFile("xlsx")}>{file === "xlsx" ? "Preparando Excel…" : "Excel detalhado"}</Button>
+                onClick={() => void exportFile("xlsx")}>{file === "xlsx" ? "Preparando Excel…" : "Excel interno detalhado"}</Button>
               <Button color="info" variant="outlined" startIcon={<PictureAsPdfOutlined />} disabled={Boolean(file)}
-                onClick={() => void exportFile("internal")}>{file === "internal" ? "Preparando PDF…" : "PDF para coordenação"}</Button>
+                onClick={() => void exportFile("internal")}>{file === "internal" ? "Preparando PDF…" : "PDF Diretoria e Coordenação"}</Button>
               <Button color="info" variant="outlined" startIcon={<PictureAsPdfOutlined />} disabled={Boolean(file)}
                 onClick={() => void exportFile("client")}>{file === "client" ? "Preparando PDF…" : "PDF para o cliente"}</Button>
             </Stack>

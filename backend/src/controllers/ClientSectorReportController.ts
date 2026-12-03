@@ -36,15 +36,16 @@ export class ClientSectorReportController {
       return response.status(400).json({ message: "Informe um período válido desde 01/01/2026, com até 10 anos." });
     }
     if (format === "pdf" && audience !== "internal" && audience !== "client") {
-      return response.status(400).json({ message: "Selecione o público do PDF: coordenação ou cliente." });
+      return response.status(400).json({ message: "Selecione a versão para diretoria e coordenação ou para o cliente." });
     }
     const report = await this.service.report({ client, sector, from, to });
     if (!report) return response.status(400).json({ message: "O setor informado não foi identificado para esse cliente. Atualize os filtros." });
     if (format === "json") return response.json(report);
 
-    const target = audience === "client" ? "cliente" : "coordenacao";
+    const target = audience === "client" ? "cliente" : "diretoria-coordenacao";
     const file = format === "pdf" ? exportSectorPdf(report, target === "cliente") : await exportSectorWorkbook(report);
-    const name = `techlead-hub-diagnostico-setorial-${format === "pdf" ? target + "-" : ""}${from}-${to}.${format}`;
+    const profile = format === "pdf" ? target : "base-interna";
+    const name = `techlead-hub-diagnostico-setorial-${profile}-${from}-${to}.${format}`;
     response.setHeader("Content-Type", format === "pdf"
       ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     response.setHeader("Content-Disposition", `attachment; filename="${name}"`);

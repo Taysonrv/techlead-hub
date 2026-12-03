@@ -3,6 +3,8 @@ import { test } from "node:test";
 import ExcelJS from "exceljs";
 import { buildClientSectorReport, sectorOptions, type SectorTaskInput, type SectorTicketInput } from "../src/domain/ClientSectorReport";
 import { SIMER_CLIENTS } from "../src/domain/OperationalScope";
+import { buildClientSectorBrief } from "../src/domain/ClientSectorReportBrief";
+import { ClientSectorPdfLayout } from "../src/services/ClientSectorPdfLayout";
 import { exportSectorPdf, exportSectorWorkbook } from "../src/services/ClientSectorReportExport";
 
 const client = SIMER_CLIENTS[0];
@@ -102,11 +104,71 @@ test("apresenta a base completa no Excel e omite assuntos brutos e detalhes inte
   assert.match(internal, /TITULO INTERNO DA TAREFA/);
   assert.doesNotMatch(customer, /INTERNO SENSIVEL|ANALISTA INTERNO TESTE|TITULO INTERNO DA TAREFA/);
   assert.match(customer, /840016/);
-  assert.match(customer, /16 a 17 de 17/);
+  assert.match(internal, /Diretoria e Coordenação/);
+  assert.match(customer, /Apresentação ao cliente/);
+  assert.match(customer, /Plano de trabalho conjunto/);
+  assert.match(customer, /Indicadores de acompanhamento/);
+  for (const row of tickets) {
+    assert.ok(internal.includes(`#${row.movideskId}`));
+    assert.ok(customer.includes(`#${row.movideskId}`));
+  }
+  assert.match(internal, /Cobertura das informações/);
 
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await exportSectorWorkbook(r));
   assert.equal(book.getWorksheet("Atendimentos do período")?.rowCount, 20);
   assert.equal(book.getWorksheet("Evolução mensal")?.getCell("A4").value, "2026-09");
   assert.equal(book.getWorksheet("Versões entregues")?.getCell("A4").value, "7.18.38-rc");
+  assert.equal(book.getWorksheet("Plano de trabalho")?.getCell("F3").value, "Evidência de aceite");
+  assert.equal(book.getWorksheet("Plano de trabalho")?.getCell("I4").value, null);
+  assert.equal(book.getWorksheet("Acompanhamento")?.getCell("A4").value, "Aberturas no último mês completo");
+});
+
+test("compara meses completos e calcula idade das pendências no dia de Brasília", () => {
+  const current = new Date("2026-12-01T02:59:00Z");
+  const report = buildClientSectorReport(
+    { ...scope, from: "2026-08-02", to: "2027-01-01" },
+    [
+      ticket(401, { createdDate: new Date("2026-08-01T02:00:00Z"), urgency: "P1" }),
+      ticket(402, { createdDate: new Date("2026-09-15T12:00:00Z") }),
+      ticket(403, { createdDate: new Date("2026-11-29T22:30:00Z") }),
+      ticket(404, { createdDate: new Date("2026-11-30T04:00:00Z") }),
+      ticket(405, { createdDate: new Date("2026-11-30T04:00:00Z"), taskNumber: 101 }),
+    ],
+    [task(101, { state: "Em Andamento", blockedProcess: true })],
+    current,
+  );
+  const brief = buildClientSectorBrief(report);
+  assert.equal(report.observedThrough, "2026-11-30");
+  assert.deepEqual(report.monthly.map(row => row.month), ["2026-08", "2026-09", "2026-10", "2026-11"]);
+  assert.deepEqual([brief.comparison?.previous.month, brief.comparison?.latest.month], ["2026-09", "2026-10"]);
+  assert.equal(brief.comparison?.variation, -100);
+  assert.equal(brief.pending.find(row => row.id === 403)?.age, 1);
+  assert.equal(brief.pending.find(row => row.id === 404)?.age, 0);
+  assert.deepEqual(brief.ageBands.map(band => band.tickets.length), [3, 0, 0, 2]);
+  assert.deepEqual(brief.activeTasks.map(row => row.id), [101]);
+  assert.equal(brief.actions[0]?.key, "critical");
+  assert.match(brief.actions[0]?.evidence ?? "", /Impacto/);
+
+  const nextMonth = buildClientSectorReport(report.scope, [
+    ticket(403, { createdDate: new Date("2026-11-29T22:30:00Z") }),
+  ], [], new Date("2026-12-01T10:00:00Z"));
+  const zeroBase = buildClientSectorBrief(nextMonth);
+  assert.equal(zeroBase.comparison?.previous.total, 0);
+  assert.equal(zeroBase.comparison?.variation, null);
+  assert.doesNotMatch(zeroBase.trend, /Infinity|NaN|%/);
+});
+
+test("preserva a última evidência de um texto que ocupa mais de uma página do PDF", () => {
+  const pdf = new ClientSectorPdfLayout({
+    client: "Cliente teste", sector: "Financeiro", audience: "Diretoria e Coordenação",
+    period: "01/09/2026 a 30/11/2026", position: "Posição em 03/12/2026",
+  });
+  const detailed = `Início ${"Informações para revisão da rotina de pagamentos e conciliação. ".repeat(160)} ÚLTIMA EVIDÊNCIA`;
+  pdf.table("Anexo de teste", "Anexo paginado", ["ID", "Histórico"], [110, 660], [[555, detailed], [556, "PRÓXIMO REGISTRO"]]);
+  const output = pdf.finish().toString("latin1");
+  assert.match(output, /Parte 3 de/);
+  assert.match(output, /ÚLTIMA EVIDÊNCIA/);
+  assert.match(output, /PRÓXIMO REGISTRO/);
+  assert.ok(output.indexOf("ÚLTIMA EVIDÊNCIA") < output.indexOf("PRÓXIMO REGISTRO"));
 });

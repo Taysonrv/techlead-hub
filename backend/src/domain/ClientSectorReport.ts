@@ -1,4 +1,4 @@
-import { coordinationDateBoundary, coordinationMonthKey } from "./CoordinationPeriod";
+import { coordinationDateBoundary, coordinationDayKey, coordinationMonthKey } from "./CoordinationPeriod";
 import { qualityTaskActive, qualityTaskCompleted, qualityTicketOpen } from "./OperationalQualityEvidence";
 import { resolveSimerClient } from "./OperationalScope";
 import { mapPriority, normalizeDomainText } from "./TicketClassificationRules";
@@ -145,7 +145,8 @@ type ReleaseCase = {
   ticketId: number; routine: string; openedAt: string; evidence: keyof typeof sectorEvidenceLabels;
   versions: string[]; taskIds: number[]; reason: string;
 };
-type Gap = { key: string; title: string; count: number; ticketIds: number[]; taskIds: number[]; action: string };
+export type SectorGapKey = "critical" | "recurring" | "release" | "delivery" | "link" | "area";
+type Gap = { key: SectorGapKey; title: string; count: number; ticketIds: number[]; taskIds: number[]; action: string };
 
 function prepareTicket(ticket: SectorTicketInput, tasks: SectorTaskInput[]) {
   const { area, routine, service } = identifyTicketSector(ticket);
@@ -313,7 +314,8 @@ export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketIn
     monthDeliveries.set(month, row);
     for (const version of task.versions) releases.set(version, [...(releases.get(version) ?? []), task]);
   }
-  const monthly = monthlyRange(scope.from, scope.to).map(month => ({
+  const observedThrough = coordinationDayKey(new Date(endTime));
+  const monthly = monthlyRange(scope.from, observedThrough).map(month => ({
     month, ...(openings.get(month) ?? { total: 0, support: 0, improvement: 0, adaptation: 0, other: 0 }),
     ...(monthDeliveries.get(month) ?? { corrections: 0, evolutions: 0 }),
   }));
@@ -355,7 +357,7 @@ export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketIn
   for (const item of releaseCases) item.taskIds.forEach(id => visibleTasks.add(id));
 
   return {
-    scope, generatedAt: now.toISOString(), releaseReviewDays,
+    scope, generatedAt: now.toISOString(), observedThrough, releaseReviewDays,
     summary: {
       opened: tickets.length, support: tickets.filter(ticket => ticket.kind === "support").length,
       improvement: tickets.filter(ticket => ticket.kind === "improvement").length,

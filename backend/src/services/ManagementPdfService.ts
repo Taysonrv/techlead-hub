@@ -34,14 +34,12 @@ type Datum = {
   value: number;
 };
 
-export type ManagementPdfSection = {
+type Section = {
   title: string;
   subtitle: string;
   data: Datum[];
   notes?: string[];
-  detail?: { headings: string[]; widths: number[]; rows: string[][] };
 };
-type Section = ManagementPdfSection;
 
 const COLORS = [
   [0.094, 0.78, 0.478],
@@ -769,13 +767,19 @@ function reportTitle(
   ];
 }
 
-export function buildPdf(input: {
+function buildPdf(input: {
   title: string;
   period: string;
   generatedBy: string;
   filters: string;
   sections: Section[];
 }) {
+  return buildLandscapePdf(input.sections.map((section, index) =>
+    pageContent(input, section, index + 1, input.sections.length),
+  ));
+}
+
+export function buildLandscapePdf(contents: readonly string[]) {
   const objects:
     string[] = [];
 
@@ -801,33 +805,14 @@ export function buildPdf(input: {
   const pageIds:
     number[] = [];
 
-  input.sections.forEach(
-    (
-      section,
-      index,
-    ) => {
-      const commands =
-        pageContent(
-          input,
-          section,
-          index + 1,
-          input.sections
-            .length,
-        );
-      const stream =
-        add(
-          `<< /Length ${Buffer.byteLength(commands, "latin1")} >>\nstream\n${commands}\nendstream`
-        );
-      const page =
-        add(
-          `<< /Type /Page /Parent PAGES_REF /MediaBox [0 0 842 595] /Resources << /Font << /F1 ${font} 0 R /F2 ${bold} 0 R >> >> /Contents ${stream} 0 R >>`
-        );
-
-      pageIds.push(
-        page
-      );
-    },
-  );
+  for (const commands of contents) {
+    const stream = add(
+      `<< /Length ${Buffer.byteLength(commands, "latin1")} >>\nstream\n${commands}\nendstream`,
+    );
+    pageIds.push(add(
+      `<< /Type /Page /Parent PAGES_REF /MediaBox [0 0 842 595] /Resources << /Font << /F1 ${font} 0 R /F2 ${bold} 0 R >> >> /Contents ${stream} 0 R >>`,
+    ));
+  }
 
   const pages =
     add(
@@ -859,46 +844,14 @@ export function buildPdf(input: {
         "latin1",
       ),
     ];
-  const offsets:
-    number[] = [
-      0,
-    ];
-
-  objects.forEach(
-    (
-      object,
-      index,
-    ) => {
-      offsets.push(
-        chunks.reduce(
-          (
-            total,
-            chunk,
-          ) =>
-            total +
-            chunk.length,
-          0,
-        ),
-      );
-      chunks.push(
-        Buffer.from(
-          `${index + 1} 0 obj\n${object}\nendobj\n`,
-          "latin1",
-        ),
-      );
-    },
-  );
-
-  const xrefOffset =
-    chunks.reduce(
-      (
-        total,
-        chunk,
-      ) =>
-        total +
-        chunk.length,
-      0,
-    );
+  const offsets = [0];
+  let xrefOffset = chunks[0]!.length;
+  objects.forEach((object, index) => {
+    const chunk = Buffer.from(`${index + 1} 0 obj\n${object}\nendobj\n`, "latin1");
+    offsets.push(xrefOffset);
+    chunks.push(chunk);
+    xrefOffset += chunk.length;
+  });
 
   let xref =
     `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
@@ -1031,12 +984,6 @@ function pageContent(
         12,
       );
 
-  if (section.detail) {
-    drawDetailTable(commands, section.detail);
-    text(commands, `TechLead Hub | Página ${page} de ${pageCount}`, 34, 22, 8, false, [0.45, 0.48, 0.52]);
-    return commands.join("\n");
-  }
-
   if (section.notes?.length) {
     let noteY = 440;
     section.notes.slice(0, 12).forEach((line, index) => {
@@ -1095,36 +1042,6 @@ function pageContent(
   return commands.join(
     "\n"
   );
-}
-
-function drawDetailTable(commands: string[], detail: NonNullable<Section["detail"]>) {
-  const left = 34;
-  const top = 452;
-  const height = 25;
-  const width = detail.widths.reduce((total, value) => total + value, 0);
-  fillRect(commands, left, top - 22, width, 22, [0.09, 0.19, 0.29]);
-  let x = left;
-  detail.headings.forEach((heading, index) => {
-    text(commands, heading, x + 5, top - 14, 8, true, [1, 1, 1]);
-    x += detail.widths[index] ?? 0;
-  });
-  detail.rows.forEach((row, rowIndex) => {
-    const y = top - 22 - rowIndex * height;
-    if (rowIndex % 2 === 0) fillRect(commands, left, y - height, width, height, [0.95, 0.97, 0.99]);
-    let columnX = left;
-    detail.widths.forEach((columnWidth, columnIndex) => {
-      const limit = Math.floor((columnWidth - 10) / 4.45);
-      const cell = (row[columnIndex] ?? "").replace(/\s+/g, " ").trim();
-      const space = cell.lastIndexOf(" ", limit);
-      const split = cell.length > limit && space > limit / 2 ? space : limit;
-      text(commands, cell.slice(0, split), columnX + 5, y - 9, 8, columnIndex === 0);
-      if (cell.length > split) {
-        const tail = cell.slice(split).trimStart();
-        text(commands, tail.length > limit ? tail.slice(0, limit - 3) + "..." : tail, columnX + 5, y - 19, 8);
-      }
-      columnX += columnWidth;
-    });
-  });
 }
 
 function drawTable(
@@ -1269,7 +1186,7 @@ function drawTable(
   );
 }
 
-function fillRect(
+export function fillRect(
   commands:
     string[],
   x:
@@ -1289,7 +1206,7 @@ function fillRect(
   );
 }
 
-function text(
+export function text(
   commands:
     string[],
   value:
