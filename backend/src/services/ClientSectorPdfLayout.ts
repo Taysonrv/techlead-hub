@@ -5,8 +5,8 @@ const margin = 36;
 const bodyWidth = width - margin * 2;
 const tableTop = 403;
 const pageBottom = 48;
-const lineHeight = 12;
-const rowPadding = 8;
+const lineHeight = 11;
+const rowPadding = 6;
 const font = 8.8;
 
 const navy = [0.086, 0.176, 0.278];
@@ -109,7 +109,7 @@ export class ClientSectorPdfLayout {
         let y = 259;
         for (const highlight of highlights) {
           text(commands, highlight.label, margin, y, 10, true, navy);
-          y = paragraph(commands, highlight.value, margin, y - 15, bodyWidth - 12, 9.5) - 11;
+          y = paragraph(commands, highlight.value, margin, y - 13, bodyWidth - 12, 9.5) - 8;
         }
       },
     });
@@ -145,7 +145,7 @@ export class ClientSectorPdfLayout {
         fillRect(commands, left, 383, 9, 9, blue);
         text(commands, "Aberturas no Movidesk", left + 14, 384, 9, false, ink);
         fillRect(commands, left + 171, 383, 9, 9, teal);
-        text(commands, "Correções e evoluções entregues no Azure", left + 185, 384, 9, false, ink);
+        text(commands, "Correções e evoluções com versão de entrega", left + 185, 384, 9, false, ink);
         paragraph(commands, note, margin, 102, bodyWidth, 10, false, muted);
       },
     });
@@ -198,8 +198,8 @@ export class ClientSectorPdfLayout {
     const heightOf = (part: PreparedRow[]) => part.length ? headingHeight + part.reduce((height, row) => height + row.height, 0) : 20;
     const previous = this.pages.at(-1);
     if (compact && parts.length === 1 && previous?.tableBottom !== undefined) {
-      const titleY = previous.tableBottom - 23;
-      const top = titleY - 17 - wrap(subtitle, bodyWidth, 9).length * 12;
+      const titleY = previous.tableBottom - 20;
+      const top = titleY - 14 - wrap(subtitle, bodyWidth, 9).length * 12;
       const bottom = top - heightOf(parts[0]!);
       if (bottom >= pageBottom) {
         const drawPrevious = previous.draw;
@@ -235,7 +235,7 @@ export class ClientSectorPdfLayout {
   private drawCells(commands: string[], cells: string[][], widths: number[], y: number, color: number[], heading: boolean) {
     let x = margin;
     cells.forEach((lines, index) => {
-      for (const [row, line] of lines.entries()) text(commands, line, x + 6, y - 12 - row * lineHeight, font, heading || index === 0, color);
+      for (const [row, line] of lines.entries()) text(commands, line, x + 6, y - 10 - row * lineHeight, font, heading || index === 0, color);
       x += widths[index]!;
     });
   }

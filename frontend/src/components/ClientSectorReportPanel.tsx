@@ -16,38 +16,48 @@ import { SelectableLines } from "./ExecutiveChartControls";
 import { KpiCard } from "./KpiCard";
 import { KpiGrid } from "./KpiGrid";
 
-type Kind = "support" | "improvement" | "adaptation" | "other";
-const kindLabels: Record<Kind, string> = { support: "Suporte", improvement: "Melhoria", adaptation: "Adequação", other: "Outras categorias" };
+type Kind = "support" | "bug" | "improvement" | "adaptation" | "other";
+const kindLabels: Record<Kind, string> = { support: "Suporte", bug: "Bug", improvement: "Melhoria", adaptation: "Adequação", other: "Outras categorias" };
 const evidenceLabels = { reported: "Relato registrado", temporal: "Indício temporal" };
+const taskScopeLabels = { ticket: "Atendimento do setor", module: "Cliente e módulo no Azure", process: "Cliente e rotina no Azure" };
 type Sector = { key: string; label: string };
 type SectorScope = { client: string; sector: string; from: string; to: string };
 type Ticket = {
   id: number; subject: string; openedAt: string; month: string; status: string; open: boolean; kind: Kind;
   category: string | null; routine: string; service: string | null; owner: string | null; cause: string | null;
   priority: string | null; impact: string | null; declaredTaskId: number | null; taskIds: number[];
+  routineSource: "service" | "subject" | "unknown"; classificationReview: { label: string; evidence: string } | null;
+  movideskTaskType: string | null; movideskTaskStatus: string | null; movideskTaskVersions: string[];
 };
 type Task = {
   id: number; title: string; kind: "Correção" | "Evolução"; state: string; process: string | null;
-  closedAt: string | null; versions: string[]; ticketIds: number[]; scopeEvidence: "ticket" | "module";
+  closedAt: string | null; versions: string[]; ticketIds: number[]; scopeEvidence: keyof typeof taskScopeLabels;
+  conclusionSource: "closed" | "state" | null; versionSource: "azure" | "movidesk" | null; conflictingVersion: boolean;
 };
 type ReleaseCase = {
   ticketId: number; routine: string; openedAt: string; evidence: keyof typeof evidenceLabels;
   versions: string[]; taskIds: number[]; reason: string;
 };
 type Group = { ticketIds: number[]; open: number; routine: string };
+type TaskClaim = { ticketId: number };
 type Report = {
   scope: SectorScope; sectorLabel: string; generatedAt: string; observedThrough?: string; releaseReviewDays: number;
   summary: {
-    opened: number; support: number; improvement: number; adaptation: number; open: number; earlierOpen: number;
-    criticalOpen: number; corrections: number; evolutions: number; recurrenceGroups: number; releaseCases: number; unclassifiedArea: number;
+    opened: number; support: number; bug: number; improvement: number; adaptation: number; open: number; earlierOpen: number;
+    criticalOpen: number; corrections: number; evolutions: number; evolutionsConcluded: number;
+    recurrenceGroups: number; releaseCases: number; unclassifiedArea: number;
   };
   tickets: Ticket[]; pending: Ticket[]; critical: Ticket[]; tasks: Task[]; deliveries: Task[]; releaseCases: ReleaseCase[];
+  concludedInPeriod: Task[]; taskClaims: TaskClaim[];
   monthly: Array<{ month: string; total: number; corrections: number; evolutions: number } & Record<Kind, number>>;
   gaps: Array<{ key: string; title: string; count: number; action: string; ticketIds: number[]; taskIds: number[] }>;
-  themes: Group[]; recurrences: Array<Group & { title: string; critical: number }>;
+  themes: Array<Group & { inferred: number }>; recurrences: Array<Group & { title: string; critical: number }>;
   categories: Array<{ label: string; ticketIds: number[] }>;
   versions: Array<{ version: string; latest: string; taskIds: number[]; corrections: number; evolutions: number }>;
-  coverage: { withoutVersion: number; withoutConclusionDate: number; unverifiedLinks: number };
+  coverage: {
+    withoutVersion: number; withoutConclusionDate: number; unverifiedLinks: number; routineBySubject: number;
+    unknownRoutine: number; movideskCompletedWithoutConfirmation: number;
+  };
 };
 type Inspect = { title: string; ticketIds?: number[]; taskIds?: number[]; reviews?: ReleaseCase[] };
 type Format = "xlsx" | "internal" | "client";
@@ -196,15 +206,17 @@ function SectorReportResults({ report: r, open }: { report: Report; open: (value
   const rose = dark ? "#f0a4b1" : "#a93c55";
   const taskIds = (kind: Task["kind"]) => r.deliveries.filter(task => task.kind === kind).map(task => task.id);
   const ticketIds = (tickets: Ticket[]) => tickets.map(ticket => ticket.id);
+  const evolutions = (r.concludedInPeriod ?? r.deliveries).filter(task => task.kind === "Evolução");
+  const toReview = r.tickets.filter(ticket => ticket.classificationReview);
   const cards = [
     { title: "Atendimentos abertos", value: r.summary.opened, subtitle: "Aberturas no período", ticketIds: ticketIds(r.tickets), accent: blue },
     { title: "Pendências atuais", value: r.summary.open, subtitle: `${number.format(r.summary.earlierOpen)} do saldo anterior`, ticketIds: ticketIds(r.pending), accent: blue },
     { title: "Críticos em aberto", value: r.summary.criticalOpen, subtitle: "Prioridade P1 ou bloqueio registrado", ticketIds: ticketIds(r.critical.filter(row => row.open)), accent: rose },
     { title: "Correções entregues", value: r.summary.corrections, subtitle: "Conclusão oficial e versão registrada", taskIds: taskIds("Correção"), accent: violet },
-    { title: "Evoluções entregues", value: r.summary.evolutions, subtitle: "Conclusão oficial e versão registrada", taskIds: taskIds("Evolução"), accent: violet },
+    { title: "Evoluções entregues", value: r.summary.evolutions, subtitle: `${number.format(evolutions.length)} concluídas no Azure`, taskIds: taskIds("Evolução"), accent: violet },
     { title: "Assuntos recorrentes", value: r.summary.recurrenceGroups, subtitle: "Sintomas semelhantes na mesma rotina", ticketIds: r.recurrences.flatMap(group => group.ticketIds), accent: blue },
   ];
-  const kinds: Kind[] = ["support", "improvement", "adaptation", "other"];
+  const kinds: Kind[] = ["support", "bug", "improvement", "adaptation", "other"];
   return <>
     <KpiGrid sx={{ gap: 1.25, gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))", lg: "repeat(3, minmax(0, 1fr))" } }}>
       {cards.map(({ title, value, subtitle, accent, ...selection }) => <KpiCard
@@ -249,10 +261,14 @@ function SectorReportResults({ report: r, open }: { report: Report; open: (value
           {r.categories.map(group => <ReportRow key={group.label} label={group.label} value={number.format(group.ticketIds.length)}
             onClick={() => open({ title: group.label, ticketIds: group.ticketIds })} />)}
         </Box>
+        {toReview.length > 0 && <Button color="info" size="small" onClick={() => open({
+          title: "Conferência de classificação", ticketIds: ticketIds(toReview),
+        })}>Conferir classificações e vínculos</Button>}
       </ReportSection>
       <ReportSection title="Rotinas mais acionadas" subtitle="Volume de aberturas e pendências do período.">
         <BoundedList empty={!r.themes.length}>
-          {r.themes.map(row => <ReportRow key={row.routine} label={row.routine} detail={`${number.format(row.open)} em aberto`}
+          {r.themes.map(row => <ReportRow key={row.routine} label={row.routine}
+            detail={[`${number.format(row.open)} em aberto`, row.inferred > 0 && `${number.format(row.inferred)} pelo assunto`].filter(Boolean).join(" · ")}
             value={number.format(row.ticketIds.length)} onClick={() => open({ title: row.routine, ticketIds: row.ticketIds })} />)}
         </BoundedList>
       </ReportSection>
@@ -269,12 +285,14 @@ function SectorReportResults({ report: r, open }: { report: Report; open: (value
             onClick={() => open({ title: "Caso crítico", ticketIds: [row.id] })} />)}
         </BoundedList>
       </ReportSection>
-      <ReportSection title="Versões com entregas" subtitle="Correções e evoluções com versão registrada no Azure.">
+      <ReportSection title="Versões com entregas" subtitle="Tarefas com conclusão oficial e versão de entrega registrada.">
         <BoundedList empty={!r.versions.length}>
           {r.versions.map(row => <ReportRow key={row.version} label={row.version}
             detail={`${row.corrections} correções · ${row.evolutions} evoluções · ${formatDateTime(row.latest)}`}
             onClick={() => open({ title: `Entregas da versão ${row.version}`, taskIds: row.taskIds })} />)}
         </BoundedList>
+        {evolutions.length > 0 && <Button color="info" size="small"
+          onClick={() => open({ title: "Evoluções concluídas", taskIds: evolutions.map(task => task.id) })}>Ver evoluções concluídas</Button>}
       </ReportSection>
       <ReportSection title="Casos após atualização ou melhoria" subtitle={`Relatos no Movidesk e indícios de até ${r.releaseReviewDays} dias na mesma rotina.`}>
         <BoundedList empty={!r.releaseCases.length}>
@@ -288,6 +306,21 @@ function SectorReportResults({ report: r, open }: { report: Report; open: (value
       <Typography variant="body2" color="text.secondary">
         {number.format(r.coverage.withoutVersion)} conclusões no período sem versão de entrega · {number.format(r.coverage.withoutConclusionDate)} tarefas vinculadas sem data oficial de conclusão · {number.format(r.coverage.unverifiedLinks)} vínculos a validar
       </Typography>
+      <Stack direction="row" useFlexGap spacing={.65} sx={{ flexWrap: "wrap", mt: .8 }}>
+        {r.coverage.routineBySubject > 0 && <Chip size="small" variant="outlined" color="info"
+          label={`${number.format(r.coverage.routineBySubject)} rotinas pelo assunto`} onClick={() => open({
+            title: "Rotinas identificadas pelo assunto", ticketIds: ticketIds(r.tickets.filter(ticket => ticket.routineSource === "subject")),
+          })} />}
+        {r.coverage.unknownRoutine > 0 && <Chip size="small" variant="outlined"
+          label={`${number.format(r.coverage.unknownRoutine)} chamados com rotina a identificar`} onClick={() => open({
+            title: "Rotinas a identificar", ticketIds: ticketIds(r.tickets.filter(ticket => ticket.routineSource === "unknown")),
+          })} />}
+        {r.taskClaims?.length > 0 && <Chip size="small" variant="outlined" color="warning" label="Consultar vínculos a validar"
+          onClick={() => open({ title: "Vínculos de desenvolvimento a validar", ticketIds: r.taskClaims.map(row => row.ticketId) })} />}
+      </Stack>
+      {r.coverage.movideskCompletedWithoutConfirmation > 0 && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .6 }}>
+        {number.format(r.coverage.movideskCompletedWithoutConfirmation)} tarefas constam como concluídas com versão no Movidesk e aguardam confirmação do vínculo e da data no Azure.
+      </Typography>}
       <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .65 }}>
         O relatório usa o status atual dos atendimentos. A confirmação da versão instalada e do impacto no processo é feita com o cliente.
       </Typography>
@@ -341,12 +374,21 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: Report; ins
             <TableBody>{tickets.slice(ticketPage * perPage, (ticketPage + 1) * perPage).map(ticket => <TableRow key={ticket.id}>
               <TableCell sx={{ verticalAlign: "top" }}>
                 <Typography variant="body2" sx={{ fontWeight: 750 }}>{ticket.subject}</Typography>
-                <Typography variant="caption" color="text.secondary">{formatDateTime(ticket.openedAt)} · {ticket.routine}</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {formatDateTime(ticket.openedAt)} · {ticket.routine}{ticket.routineSource === "subject" && " (pelo assunto)"}
+                </Typography>
                 <Box><Button color="info" component={Link} to={`/tickets?movidesk=${ticket.id}`} endIcon={<LaunchRounded />}>Atendimento #{ticket.id}</Button></Box>
               </TableCell>
               <TableCell sx={{ verticalAlign: "top" }}>
                 <Typography variant="body2">{ticket.category ?? "Sem categoria"} · {ticket.status}</Typography>
                 <Typography color="text.secondary" variant="caption">{[ticket.priority, ticket.impact, ticket.cause].filter(Boolean).join(" · ")}</Typography>
+                {ticket.classificationReview && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .45 }}>
+                  <strong>{ticket.classificationReview.label}</strong> · {ticket.classificationReview.evidence}
+                </Typography>}
+                {ticket.declaredTaskId && !ticket.taskIds.includes(ticket.declaredTaskId) && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .45 }}>
+                  {[`Task #${ticket.declaredTaskId} informada no Movidesk`, ticket.movideskTaskType, ticket.movideskTaskStatus,
+                    ...(ticket.movideskTaskVersions ?? [])].filter(Boolean).join(" · ")}
+                </Typography>}
                 {ticket.taskIds.map(id => {
                   const task = report.tasks.find(row => row.id === id);
                   return task && <Box key={id}><Button component={Link} color="info" to={taskRoute(task)}>Tarefa #{id}</Button></Box>;
@@ -362,9 +404,16 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: Report; ins
             sx={{ borderBottom: "1px solid", borderColor: "divider", py: .8 }}>
             <Typography variant="body2" sx={{ fontWeight: 750 }}>{task.title}</Typography>
             <Typography color="text.secondary" variant="caption">
-              {[task.kind, task.state, task.closedAt && formatDateTime(task.closedAt), task.versions.join(", "),
-                task.scopeEvidence === "module" ? "Cliente e módulo identificados no Azure" : "Vínculo com atendimento do setor"].filter(Boolean).join(" · ")}
+              {[task.kind, task.state, task.closedAt && formatDateTime(task.closedAt),
+                task.versions.length ? task.versions.join(", ") : task.closedAt && "Versão a confirmar", taskScopeLabels[task.scopeEvidence]].filter(Boolean).join(" · ")}
             </Typography>
+            {(task.conclusionSource === "state" || task.versionSource === "movidesk") && <Typography color="text.secondary" variant="caption" sx={{ display: "block" }}>
+              {[task.conclusionSource === "state" && "Conclusão pela mudança de estado no Azure",
+                task.versionSource === "movidesk" && "Versão Entregue Task do Movidesk"].filter(Boolean).join(" · ")}
+            </Typography>}
+            {task.conflictingVersion && <Typography color="text.secondary" variant="caption" sx={{ display: "block" }}>
+              Conferir divergência entre as versões registradas.
+            </Typography>}
             <Box><Button component={Link} color="info" to={taskRoute(task)} endIcon={<LaunchRounded />}>Abrir Tarefa #{task.id}</Button></Box>
           </Box>)}
           {tasks.length > perPage && <TablePagination component="div" count={tasks.length} page={taskPage}

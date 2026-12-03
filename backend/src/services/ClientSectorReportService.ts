@@ -1,18 +1,18 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { buildClientSectorReport, sectorOptions, type SectorTicketInput } from "../domain/ClientSectorReport";
-import { resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES } from "../domain/OperationalScope";
+import { resolveSimerClient, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES } from "../domain/OperationalScope";
 
 const ticketFields = {
   movideskId: true, subject: true, client: true, createdDate: true, status: true, baseStatus: true, category: true,
   cause: true, causeDetail: true, urgency: true, owner: true, taskNumber: true, businessArea: true, department: true, service: true,
-  serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
+  serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true, taskType: true, taskStatus: true, deliveredVersion: true,
 } satisfies Prisma.TicketSelect;
 
 const workItemFields = {
   id: true, title: true, workItemType: true, state: true, client: true, participantClients: true,
   module: true, process: true, movideskTicket: true, participantMovideskTickets: true,
-  azureClosedAt: true, deliveredVersion: true, criticality: true, blockedProcess: true,
+  azureClosedAt: true, stateChangedAt: true, deliveredVersion: true, criticality: true, blockedProcess: true,
 } satisfies Prisma.AzureWorkItemSelect;
 
 export class ClientSectorReportService {
@@ -47,15 +47,19 @@ export class ClientSectorReportService {
     const aliases = SIMER_CLIENT_SCOPE_NAMES.filter(name => resolveSimerClient(name) === client);
     const taskIds = tickets.flatMap(ticket => ticket.taskNumber ? [ticket.taskNumber] : []);
     const ticketIds = tickets.map(ticket => ticket.movideskId);
-    // A checagem exata dos campos multivalorados ocorre no domínio antes de expor qualquer registro.
-    const tasks = await prisma.azureWorkItem.findMany({
-      where: scopedAzureWhere({ OR: [
-        { client: { in: aliases, mode: "insensitive" } },
-        ...aliases.map(alias => ({ participantClients: { contains: alias, mode: "insensitive" as const } })),
+    // Para entregas, o vínculo com o cliente é a evidência de escopo. O criador da tarefa pode ser da fábrica.
+    // Os participantes são gravados pelo sincronizador entre vírgulas. O domínio confere os vínculos antes da exportação.
+    const related: Prisma.AzureWorkItemWhereInput[] = [
+      { client: { in: aliases, mode: "insensitive" } },
+      ...aliases.map(alias => ({ participantClients: { contains: alias, mode: "insensitive" as const } })),
+      ...(withEvidence ? [
         { id: { in: taskIds } },
         { movideskTicket: { in: ticketIds } },
-        ...(ticketIds.length ? [{ participantMovideskTickets: { not: null } }] : []),
-      ] }),
+        ...ticketIds.map(id => ({ participantMovideskTickets: { contains: `,${id},` } })),
+      ] : []),
+    ];
+    const tasks = await prisma.azureWorkItem.findMany({
+      where: { workItemType: { in: ["Correção Clientes", "Evolução", "APOIO"], mode: "insensitive" }, OR: related },
       select: workItemFields,
     });
     return { tickets, tasks };

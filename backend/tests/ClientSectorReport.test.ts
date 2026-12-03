@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import ExcelJS from "exceljs";
-import { buildClientSectorReport, sectorOptions, type SectorTaskInput, type SectorTicketInput } from "../src/domain/ClientSectorReport";
+import { buildClientSectorReport, identifyTicketSector, sectorOptions, type SectorTaskInput, type SectorTicketInput } from "../src/domain/ClientSectorReport";
 import { SIMER_CLIENTS } from "../src/domain/OperationalScope";
 import { buildClientSectorBrief } from "../src/domain/ClientSectorReportBrief";
 import { ClientSectorPdfLayout } from "../src/services/ClientSectorPdfLayout";
@@ -62,10 +62,96 @@ test("cruza cliente, setor, vínculos e datas oficiais de abertura e entrega em 
   assert.deepEqual(r.monthly.map(m => [m.month, m.total, m.corrections, m.evolutions]), [
     ["2026-09", 6, 2, 0], ["2026-10", 0, 0, 1], ["2026-11", 0, 0, 0],
   ]);
-  assert.deepEqual(r.coverage, { withoutVersion: 1, withoutConclusionDate: 1, unverifiedLinks: 1 });
+  assert.equal(r.coverage.withoutVersion, 1);
+  assert.equal(r.coverage.withoutConclusionDate, 1);
+  assert.equal(r.coverage.unverifiedLinks, 1);
   assert.ok(!r.tasks.some(item => item.id === 109));
   assert.ok(r.recurrences[0]?.ticketIds.includes(2));
   assert.ok(r.recurrences[0]?.ticketIds.includes(3));
+});
+
+test("infere a rotina financeira pelo assunto quando falta o serviço específico", () => {
+  const financial = { service: "ATENDIMENTO AO CLIENTE » SIMER » FINANCEIRO" };
+  const bordero = ticket(10, {
+    businessArea: null, service: "FINANCEIRO » SIMER » ATENDIMENTO AO CLIENTE",
+    subject: "Títulos de borderôs não baixaram após estorno", createdDate: new Date("2026-12-01T14:00:00Z"),
+  });
+  const r = buildClientSectorReport({ ...scope, to: "2026-12-03" }, [
+    bordero,
+    ticket(11, { ...financial, subject: "Relatório de contas a pagar e receber", category: "Bug" }),
+    ticket(12, { ...financial, subject: "Valor do título liberado, mas sem baixa" }),
+    ticket(13, { ...financial, subject: "Alterar o título da aba de consulta" }),
+    ticket(14, { subject: "Erro no boleto", category: "Adequação" }),
+    ticket(15, { service: "SIMER", businessArea: null, subject: "Contas a pagar" }),
+  ], [], now);
+  const rows = new Map(r.tickets.map(row => [row.id, [row.routine, row.routineSource, row.kind]]));
+  assert.deepEqual([...rows], [
+    [10, ["Borderô", "subject", "support"]],
+    [11, ["Contas a pagar e receber", "subject", "bug"]],
+    [12, ["Títulos financeiros", "subject", "support"]],
+    [13, ["Rotina não informada", "unknown", "support"]],
+    [14, ["REMESSA CNAB", "service", "adaptation"]],
+  ]);
+  assert.equal(r.tickets[0]?.classificationReview, null);
+  assert.equal(r.coverage.routineBySubject, 3);
+  assert.equal(r.coverage.unknownRoutine, 1);
+  assert.equal(r.summary.unclassifiedArea, 1);
+  assert.equal(r.summary.bug, 1);
+  assert.equal(r.monthly[0]?.bug, 1);
+  assert.equal(identifyTicketSector(ticket(16, {
+    ...financial, subject: "Relatório de análise e aprovação de crédito com limite divergente",
+  })).routine, "Análise e aprovação de crédito");
+  assert.equal(identifyTicketSector(ticket(17, {
+    service: "COMPRAS", businessArea: "Compras", subject: "Contas a pagar",
+  })).routineSource, "unknown");
+  assert.equal(identifyTicketSector(ticket(18, {
+    service: "CONTAS A RECEBER » FINANCEIRO » SIMER » ATENDIMENTO AO CLIENTE", businessArea: null,
+  })).routine, "CONTAS A RECEBER");
+});
+
+test("reconcilia conclusões e versões por vínculo e mantém a categoria original", () => {
+  const done = { taskStatus: "3 - CONCLUÍDO", deliveredVersion: "7.18.42-rc" };
+  const tickets = [
+    ticket(20, { category: "Bug", taskNumber: 201, ...done }),
+    ticket(21, { taskNumber: 202, ...done }),
+    ticket(22, { category: "Adequação", taskNumber: 203, ...done }),
+    ticket(23, { category: "Problema", taskNumber: 203, ...done }),
+    ticket(24, { subject: "Solicitação de melhoria no relatório", taskNumber: 206, ...done }),
+    ticket(25, { taskNumber: 206, ...done, deliveredVersion: "7.18.40-rc" }),
+    ticket(26, { taskType: "2 - Adequação" }),
+    ticket(27, { taskNumber: 209, ...done }),
+  ];
+  const tasks = [
+    task(201, { workItemType: "Evolução", azureClosedAt: null, stateChangedAt: new Date("2026-09-10T14:00:00Z"), deliveredVersion: null }),
+    task(202, { workItemType: "Evolução", azureClosedAt: null, deliveredVersion: null }),
+    task(203, { client: SIMER_CLIENTS[1], workItemType: "Evolução" }),
+    task(204, { workItemType: "Evolução", module: null, process: "Contas a pagar", deliveredVersion: null }),
+    task(205, { workItemType: "Evolução", module: null, process: "Título da aba" }),
+    task(206, { deliveredVersion: null }),
+    task(207, { workItemType: "Evolução", state: "Cancelado" }),
+    task(208, { workItemType: "Evolução", module: "Compras", process: "Contas a pagar" }),
+    task(209, { deliveredVersion: "7.18.45-rc" }),
+  ];
+  const r = buildClientSectorReport(scope, tickets, tasks, now);
+  assert.deepEqual(r.deliveries.map(item => item.id), [201, 209]);
+  assert.equal(r.summary.evolutions, 1);
+  assert.equal(r.summary.evolutionsConcluded, 2);
+  assert.equal(r.summary.bug, 1);
+  assert.equal(r.summary.adaptation, 1);
+  assert.equal(r.summary.improvement, 0);
+  const shipped = r.deliveries[0]!;
+  assert.deepEqual([shipped.id, shipped.versions, shipped.versionSource, shipped.conclusionSource],
+    [201, ["7.18.42-rc"], "movidesk", "state"]);
+  assert.deepEqual(r.deliveries[1]?.versions, ["7.18.45-rc"]);
+  assert.equal(r.tasks.find(row => row.id === 204)?.scopeEvidence, "process");
+  assert.equal(r.tickets[0]?.classificationReview?.label, "Conferir demanda evolutiva");
+  assert.equal(r.tickets[4]?.classificationReview?.label, "Revisar como possível bug");
+  assert.equal(r.tickets[6]?.classificationReview?.label, "Conferir possível adequação");
+  assert.deepEqual(r.taskClaims.map(row => row.ticketId), [22, 23]);
+  assert.equal(r.coverage.movideskCompletedWithoutConfirmation, 1);
+  assert.equal(r.coverage.withoutConclusionDate, 1);
+  assert.equal(r.coverage.conflictingVersion, 2);
+  assert.deepEqual(r.concludedInPeriod.map(row => row.id), [201, 204, 206, 209]);
 });
 
 test("sinaliza relatos e coincidências temporais, excluindo outra rotina, melhoria solicitada e entrega posterior", () => {
@@ -122,6 +208,13 @@ test("apresenta a base completa no Excel e omite assuntos brutos e detalhes inte
   assert.equal(book.getWorksheet("Plano de trabalho")?.getCell("F3").value, "Evidência de aceite");
   assert.equal(book.getWorksheet("Plano de trabalho")?.getCell("I4").value, null);
   assert.equal(book.getWorksheet("Acompanhamento")?.getCell("A4").value, "Aberturas no último mês completo");
+  const routines = book.getWorksheet("Rotinas")!;
+  assert.equal(routines.getCell("B4").alignment.horizontal, "left");
+  assert.ok(routines.getRow(4).height! < 20);
+  assert.equal(routines.getCell("D4").alignment.wrapText, undefined);
+  assert.equal(routines.getCell("D4").value, tickets.map(ticket => ticket.movideskId).join(", "));
+  assert.equal(book.getWorksheet("Atendimentos do período")?.getCell("P4").value, "Serviço registrado");
+  assert.equal(book.getWorksheet("Entregas e tarefas")?.getCell("K4").value, "Versão de entrega no Azure");
 });
 
 test("compara meses completos e calcula idade das pendências no dia de Brasília", () => {
