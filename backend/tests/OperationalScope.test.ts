@@ -15,6 +15,7 @@ function matches(row: Record<string, unknown>, where: any): boolean {
     if (condition.in && !condition.in.some((candidate: unknown) => text(candidate) === text(value))) return false;
     if (condition.contains && (value == null || !text(value).includes(text(condition.contains)))) return false;
     if ("equals" in condition && text(value) !== text(condition.equals)) return false;
+    if ("not" in condition && value === condition.not) return false;
     if ("gte" in condition && (!(value instanceof Date) || value < condition.gte)) return false;
     return true;
   });
@@ -105,5 +106,51 @@ test("Azure client names from the September export preserve the strict portfolio
     assert.equal(matches({ ...task, client: alias, createdByName: "Renan Stein" }, azureOperationalScope()), false);
     assert.equal(resolveSimerClient(`${alias} OUTRO CLIENTE`), null);
     assert.equal(matches({ ...task, client: `${alias} OUTRO CLIENTE` }, azureOperationalScope()), false);
+  }
+});
+
+test("Azure client filters match registered primary aliases and complete participant names", async () => {
+  const { prisma } = await import("../src/database/prisma");
+  const { AzureWorkItemService } = await import("../src/services/AzureWorkItemService");
+  const originalFindMany = prisma.azureWorkItem.findMany;
+  const originalCount = prisma.azureWorkItem.count;
+  const originalTransaction = prisma.$transaction;
+  const evolution = { ...task, workItemType: "Evolução", participantClients: null };
+  const rows = [
+    { ...evolution, id: 1, client: "COOPERATIVA BOM JESUS - LAPA-PR" },
+    { ...evolution, id: 2, client: SIMER_CLIENTS[3], participantClients: "CAMP\nBOM JESUS" },
+    { ...evolution, id: 3, client: SIMER_CLIENTS[2], participantClients: "CAMP; COOPERATIVA BOM JESUS - LAPA-PR" },
+    { ...evolution, id: 4, client: SIMER_CLIENTS[3], participantClients: SIMER_CLIENTS[0] + " OUTRO CLIENTE" },
+    { ...evolution, id: 5, client: "OUTRO CLIENTE", participantClients: "BOM JESUS" },
+    { ...evolution, id: 6, createdByName: "OUTRO ANALISTA" },
+  ];
+  const matchingRows = ({ where }: { where: unknown }) => rows.filter(row => matches(row, where));
+  prisma.azureWorkItem.findMany = (async (args: Parameters<typeof matchingRows>[0]) => matchingRows(args)) as typeof originalFindMany;
+  prisma.azureWorkItem.count = (async (args: Parameters<typeof matchingRows>[0]) => matchingRows(args).length) as typeof originalCount;
+  prisma.$transaction = ((queries: Promise<unknown>[]) => Promise.all(queries)) as typeof originalTransaction;
+  try {
+    const service = new AzureWorkItemService();
+    for (const client of [SIMER_CLIENTS[0], "BOM JESUS"]) {
+      const result = await service.list({ type: "Evolução", client });
+      assert.equal(result.total, 3);
+      assert.deepEqual(result.items.map(item => item.id), [1, 2, 3]);
+    }
+  } finally {
+    prisma.azureWorkItem.findMany = originalFindMany;
+    prisma.azureWorkItem.count = originalCount;
+    prisma.$transaction = originalTransaction;
+  }
+});
+
+test("Evolution filter options include the whole SIMER portfolio with an empty dataset", async () => {
+  const { prisma } = await import("../src/database/prisma");
+  const { AzureWorkItemService } = await import("../src/services/AzureWorkItemService");
+  const original = prisma.azureWorkItem.findMany;
+  prisma.azureWorkItem.findMany = (async () => []) as typeof original;
+  try {
+    const options = await new AzureWorkItemService().filters("Evolução");
+    assert.deepEqual(options.clients, [...SIMER_CLIENTS]);
+  } finally {
+    prisma.azureWorkItem.findMany = original;
   }
 });

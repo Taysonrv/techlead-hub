@@ -1,4 +1,7 @@
-import { scopedAzureWhere, scopedTicketWhere } from "../domain/OperationalScope";
+import {
+  azureOperationalScope, resolveSimerClient, resolveSupportCreator, scopedAzureWhere, scopedTicketWhere,
+  SIMER_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames,
+} from "../domain/OperationalScope";
 import { azureDevOpsConfiguration } from "./AzureDevOpsClient";
 import {
   Prisma,
@@ -8,7 +11,6 @@ import {
   prisma,
 } from "../database/prisma";
 import { isTerminalWorkItemState } from "../domain/OperationalLifecycleRules";
-import { azureOperationalScope, resolveSimerClient, resolveSupportCreator, supportCreatorNames } from "../domain/OperationalScope";
 import { HIGH_AZURE_CRITICALITIES, isHighAzureCriticality } from "../domain/AzureWorkItemRules";
 import { AZURE_PRODUCTIVITY_TYPES, classifyAzureProductivityOutcome, isAzureProductiveOutcome, isAzureProductivityConcluded, isAzureProductivityTerminalOutcome, type AzureProductivityOutcome } from "../domain/AzureProductivityRules";
 
@@ -108,7 +110,7 @@ export class AzureWorkItemService {
       );
 
     const where =
-      this.buildWhere(
+      await this.buildWhere(
         params,
       );
 
@@ -343,7 +345,7 @@ export class AzureWorkItemService {
             null
           : null,
 
-      participantClients: [...new Set(this.stringLines(workItem.participantClients).map(resolveSimerClient).filter((value): value is NonNullable<typeof value> => value !== null))],
+      participantClients: [...new Set(this.participantClientNames(workItem.participantClients).map(resolveSimerClient).filter((value): value is NonNullable<typeof value> => value !== null))],
       participantMovideskTickets: this.participantTicketIds(workItem.participantMovideskTickets).filter(id => tickets.some(ticket => ticket.movideskId === id)),
       relatedTicket:
         tickets[0] ??
@@ -374,7 +376,7 @@ export class AzureWorkItemService {
 
     const baseWhere:
       Prisma.AzureWorkItemWhereInput =
-      this.buildWhere({
+      await this.buildWhere({
         ...params,
         type: typeFilter,
       });
@@ -655,7 +657,7 @@ export class AzureWorkItemService {
       AzureWorkItemListParams = {},
   ) {
     const where =
-      this.buildWhere({
+      await this.buildWhere({
         ...params,
 
         /*
@@ -1873,6 +1875,7 @@ export class AzureWorkItemService {
       this.normalizeString(
         type,
       );
+    const listPortfolio = normalizedType === EVOLUTION_TYPE;
 
     const where:
       Prisma.AzureWorkItemWhereInput =
@@ -1957,13 +1960,13 @@ export class AzureWorkItemService {
           },
         }),
 
-        prisma.azureWorkItem.findMany({
+        listPortfolio ? [] : prisma.azureWorkItem.findMany({
           where: scopedAzureWhere({ AND: [where, { participantClients: { not: null } }] }),
           distinct: ["participantClients"],
           select: { participantClients: true },
         }),
 
-        prisma.azureWorkItem.findMany({
+        listPortfolio ? [] : prisma.azureWorkItem.findMany({
           where: scopedAzureWhere({
             AND: [
               where,
@@ -2093,9 +2096,9 @@ export class AzureWorkItemService {
       types: uniqueStrings(types.map((item)=>item.workItemType)),
       states: uniqueStrings(states.map((item)=>item.state)),
       assignedTo: uniqueStrings(assignedTo.map((item)=>item.assignedToName)),
-      clients: uniqueStrings([
+      clients: listPortfolio ? [...SIMER_CLIENTS] : uniqueStrings([
         ...clients.map((item)=>item.client),
-        ...participantClientRows.flatMap((item)=>this.stringLines(item.participantClients)),
+        ...participantClientRows.flatMap((item)=>this.participantClientNames(item.participantClients)),
       ].map(resolveSimerClient)),
       criticalities: uniqueStrings(criticalities.map((item)=>item.criticality)),
       modules: uniqueStrings(modules.map((item)=>item.module)),
@@ -2109,10 +2112,10 @@ export class AzureWorkItemService {
      WHERE
   ======================================================= */
 
-  private buildWhere(
+  private async buildWhere(
     params:
       AzureWorkItemListParams,
-  ): Prisma.AzureWorkItemWhereInput {
+  ): Promise<Prisma.AzureWorkItemWhereInput> {
     const and:
       Prisma.AzureWorkItemWhereInput[] =
       [azureOperationalScope()];
@@ -2179,17 +2182,6 @@ export class AzureWorkItemService {
         assignedToName:
           assignedTo,
       });
-    }
-
-    if (client) {
-      const canonical = resolveSimerClient(client);
-      and.push(canonical ? {
-        OR: [
-          { client: { equals: canonical, mode: "insensitive" } },
-          { client: { equals: client, mode: "insensitive" } },
-          { participantClients: { contains: canonical, mode: "insensitive" } },
-        ],
-      } : { id: { in: [] } });
     }
 
     if (criticality) {
@@ -2443,12 +2435,31 @@ export class AzureWorkItemService {
       });
     }
 
-    return and.length > 0
-      ? {
-          AND:
-            and,
-        }
-      : {};
+    if (client) and.push(await this.clientFilter(client, and));
+    return { AND: and };
+  }
+
+  private async clientFilter(client: string, filters: Prisma.AzureWorkItemWhereInput[]): Promise<Prisma.AzureWorkItemWhereInput> {
+    const canonical = resolveSimerClient(client);
+    if (!canonical) return { id: { in: [] } };
+
+    const names = SIMER_CLIENT_SCOPE_NAMES.filter(name => resolveSimerClient(name) === canonical);
+    const participantRows = await prisma.azureWorkItem.findMany({
+      where: { AND: [...filters, { participantClients: { not: null } }] },
+      distinct: ["participantClients"],
+      select: { participantClients: true },
+    });
+    // Confere cada participante para evitar que um nome parecido conte no recorte.
+    const participantLists = participantRows.flatMap(({ participantClients }) =>
+      participantClients && this.participantClientNames(participantClients).some(name => resolveSimerClient(name) === canonical)
+        ? [participantClients] : [],
+    );
+    return {
+      OR: [
+        { client: { in: names, mode: "insensitive" } },
+        { participantClients: { in: participantLists } },
+      ],
+    };
   }
 
   /* =======================================================
@@ -2790,8 +2801,8 @@ export class AzureWorkItemService {
      HELPERS
   ======================================================= */
 
-  private stringLines(value: string | null | undefined) {
-    return [...new Set((value ?? "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean))];
+  private participantClientNames(value: string | null | undefined) {
+    return [...new Set((value ?? "").split(/[;,|\r\n]+/).map(item => item.trim()).filter(Boolean))];
   }
 
   private participantTicketIds(value: string | null | undefined) {
