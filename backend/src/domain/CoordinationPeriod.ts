@@ -8,6 +8,10 @@ export function coordinationDateBoundary(value: string | undefined, endOfDay = f
   return new Date(start + (endOfDay ? dayMs - 1 : 0));
 }
 
+export function coordinationDayKey(date: Date) {
+  return new Date(date.getTime() - brasiliaOffsetMs).toISOString().slice(0, 10);
+}
+
 export function coordinationMonthKey(date: Date) {
-  return new Date(date.getTime() - brasiliaOffsetMs).toISOString().slice(0, 7);
+  return coordinationDayKey(date).slice(0, 7);
 }

@@ -1,0 +1,488 @@
+import { deliveryVersions as versionsOf } from "./AzureDeliveryVersion";
+import { coordinationDateBoundary, coordinationDayKey, coordinationMonthKey } from "./CoordinationPeriod";
+import { qualityTaskActive, qualityTaskCompleted, qualityTicketOpen } from "./OperationalQualityEvidence";
+import { resolveSimerClient } from "./OperationalScope";
+import { mapPriority, normalizeDomainText } from "./TicketClassificationRules";
+import { inferFinancialRoutine } from "./ClientSectorFinancialRoutine";
+
+export const releaseReviewDays = 14;
+const dayMs = 86_400_000;
+const unknownRoutine = "Rotina não informada";
+const noArea = /^(?:simer|siagri|siagri simer|atendimento(?: ao cliente)?|suporte(?: simer)?|bds|outros?|nao informado|nao informada|nao classificado|nao classificada|nao se aplica|sem setor|sem servico|geral|-)$/;
+const clean = (value?: string | null) => normalizeDomainText(value).replace(/\s+/g, " ");
+
+export type SectorTicketInput = {
+  movideskId: number; subject: string; client: string | null; createdDate: Date; status: string; baseStatus: string | null;
+  category: string | null; cause: string | null; causeDetail?: string | null; urgency: string | null; owner: string | null; taskNumber: number | null;
+  taskType?: string | null; taskStatus?: string | null; deliveredVersion?: string | null;
+  businessArea: string | null; department: string | null; service: string | null;
+  serviceFirstLevel: string | null; serviceSecondLevel: string | null; serviceThirdLevel: string | null;
+  actions: readonly { description: string | null }[];
+};
+
+export type SectorTaskInput = {
+  id: number; title: string; workItemType: string; state: string; client: string | null; participantClients: string | null;
+  module: string | null; process: string | null; movideskTicket: number | null; participantMovideskTickets: string | null;
+  azureClosedAt: Date | null; stateChangedAt?: Date | null; deliveredVersion: string | null; criticality: string | null; blockedProcess: boolean | null;
+};
+
+type Scope = { client: string; sector: string; from: string; to: string };
+type Area = { key: string; label: string };
+export type TicketKind = "support" | "bug" | "improvement" | "adaptation" | "other";
+export const sectorKindLabels: Record<TicketKind, string> = {
+  support: "Suporte", bug: "Bug", improvement: "Melhoria", adaptation: "Adequação", other: "Outras / sem classificação",
+};
+export const sectorEvidenceLabels = {
+  reported: "Relato registrado", temporal: "Indício temporal",
+} as const;
+export const sectorScopeLabels = {
+  ticket: "Atendimento do setor", module: "Cliente e módulo no Azure", process: "Cliente e rotina registrada no Azure",
+} as const;
+export const sectorRoutineSources = {
+  service: "Serviço registrado", subject: "Assunto do chamado", unknown: "Rotina não informada",
+} as const;
+export const sectorConclusionSources = { closed: "Data de encerramento no Azure", state: "Última mudança para estado concluído no Azure" } as const;
+export const sectorVersionSources = { azure: "Versão de entrega no Azure", movidesk: "Versão Entregue Task no Movidesk" } as const;
+
+const supportCategories = new Set(["problema", "duvida", "incidente", "solicitacao de servico", "orientacao", "solucao de contorno"]);
+const list = (value: string | null) => (value ?? "").split(/[;,\r\n]+/).map(item => item.trim()).filter(Boolean);
+const path = (value: string | null) => (value ?? "").split(/»|\s+[>/]\s+/).map(item => item.trim()).filter(Boolean);
+
+function areaOf(value: string | null): Area | null {
+  const label = value?.trim().replace(/^(?:área|area|setor|departamento)\s+(?:de\s+)?/i, "").trim();
+  const key = clean(label);
+  if (!label || !key || noArea.test(key)) return null;
+  if (["financeiro", "financeira", "financas", "gestao financeira"].includes(key)) return { key: "financeiro", label: "Financeiro" };
+  return { key, label };
+}
+
+function servicePath(ticket: SectorTicketInput) {
+  const reported = path(ticket.service);
+  const hierarchy = [ticket.serviceFirstLevel, ticket.serviceSecondLevel, ticket.serviceThirdLevel]
+    .flatMap(path);
+  const specific = (values: string[]) => values.filter(value => areaOf(value)).length;
+  return specific(reported) > specific(hierarchy) || (specific(reported) === specific(hierarchy) && reported.length > hierarchy.length)
+    ? reported : hierarchy;
+}
+
+export function identifyTicketSector(ticket: SectorTicketInput) {
+  const hierarchy = servicePath(ticket);
+  const product = hierarchy.findIndex(value => /^(?:siagri )?simer$/.test(clean(value)));
+  const afterProduct = product >= 0 ? hierarchy.slice(product + 1).filter(value => areaOf(value)) : [];
+  // O Movidesk também apresenta a hierarquia do nível mais específico para o mais geral.
+  const modulePath = product >= 0 && !afterProduct.length ? hierarchy.slice(0, product).reverse() : afterProduct;
+  const serviceArea = modulePath.map(areaOf).find(Boolean);
+  const financeModule = hierarchy.length === 1 && areaOf(hierarchy[0]!)?.key === "financeiro" ? areaOf(hierarchy[0]!) : null;
+  const area = areaOf(ticket.businessArea) ?? areaOf(ticket.department) ?? serviceArea ?? financeModule ?? null;
+  const registered = [...(product >= 0 ? modulePath : hierarchy)].reverse().find(value => {
+    const context = areaOf(value);
+    return context && context.key !== area?.key;
+  });
+  const inferred = !registered && area?.key === "financeiro" ? inferFinancialRoutine(ticket.subject) : null;
+  const routineSource: keyof typeof sectorRoutineSources = registered ? "service" : inferred ? "subject" : "unknown";
+  return { area, routine: registered ?? inferred ?? unknownRoutine, routineSource, service: hierarchy.join(" » ") || null };
+}
+
+function taskSector(task: SectorTaskInput) {
+  if (task.module?.trim() && !noArea.test(clean(task.module))) {
+    return { area: areaOf(path(task.module)[0] ?? task.module), source: "module" as const };
+  }
+  const processes = path(task.process);
+  const routine = inferFinancialRoutine(processes.at(-1));
+  const financial = processes.some(value => areaOf(value)?.key === "financeiro") ||
+    (routine && !["Títulos financeiros", "Adiantamentos"].includes(routine));
+  return {
+    area: financial ? { key: "financeiro", label: "Financeiro" } : null,
+    source: "process" as const,
+  };
+}
+
+function isClientOfTask(task: SectorTaskInput, client: string) {
+  return [task.client, ...list(task.participantClients)].some(name => resolveSimerClient(name) === client);
+}
+
+function taskTicketIds(task: SectorTaskInput) {
+  return [task.movideskTicket, ...list(task.participantMovideskTickets).filter(value => /^\d+$/.test(value)).map(Number)]
+    .filter((id): id is number => Boolean(id));
+}
+
+function declaredTaskKind(type: string) {
+  if (clean(type) === "correcao clientes") return "Correção" as const;
+  if (clean(type) === "evolucao") return "Evolução" as const;
+  return null;
+}
+
+export function sectorOptions(client: string, tickets: SectorTicketInput[], tasks: SectorTaskInput[]) {
+  const options = new Map<string, Area>();
+  for (const ticket of tickets) {
+    if (resolveSimerClient(ticket.client) !== client) continue;
+    const { area } = identifyTicketSector(ticket);
+    if (area) options.set(area.key, area);
+  }
+  for (const task of tasks) {
+    if (!declaredTaskKind(task.workItemType) || !isClientOfTask(task, client)) continue;
+    const { area } = taskSector(task);
+    if (area && !options.has(area.key)) options.set(area.key, area);
+  }
+  return [...options.values()].sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+}
+
+function ticketKind(category: string | null): TicketKind {
+  const label = clean(category);
+  if (["bug", "defeito"].includes(label)) return "bug";
+  if (["adequacao", "solicitacao de adequacao"].includes(label)) return "adaptation";
+  if (["melhoria", "evolucao", "solicitacao de melhoria", "sugestao de melhoria", "solicitacao de evolucao"].includes(label)) return "improvement";
+  return supportCategories.has(label) ? "support" : "other";
+}
+
+function symptom(value: string) {
+  return clean(value)
+    .replace(/\b(?:ticket|atendimento|chamado)\s*#?\d+\b/g, " ")
+    .replace(/\b\d+(?:[.\/-]\d+)*\b/g, " ")
+    .replace(/[^a-z]+/g, " ").trim().replace(/\s+/g, " ");
+}
+
+function recurringSymptom(subject: string) {
+  const key = symptom(subject);
+  const content = key.split(" ").filter(word => word.length >= 3 && !["erro", "duvida", "sistema", "financeiro", "problema", "simer", "ajuda"].includes(word));
+  return key.length >= 12 && content.length >= 2 ? key : null;
+}
+
+function plainText(value: string | null) {
+  return clean(value?.replace(/<[^>]*>/g, " ").replace(/&nbsp;|&#160;/gi, " "));
+}
+
+const blockedInMovidesk = /\b(?:rotina (?:esta |ficou )?(?:bloqueada|parada|indisponivel)|setor (?:esta |ficou )?parado|operacao (?:esta |ficou )?(?:parada|bloqueada)|impede (?:o |a )?processo|nao consegue (?:pagar|receber|fechar o caixa))\b/;
+const afterRelease = /\b(?:apos|depois d[aeo]|desde)\s+(?:(?:a |o |uma |da |do )?)(?:(?:nova |ultima )?versao|atualizacao|implantacao|liberacao|entrega|melhoria|evolucao)|\bregressao (?:com|apos|na|da)\b/;
+const failure = /\b(?:erro|falha|defeito|bug|divergencia|indisponivel|nao (?:gera|salva|funciona|abre|calcula|permite))\b/;
+const evidenceText = (ticket: SectorTicketInput) => [ticket.subject, ticket.cause, ticket.causeDetail ?? null, ...ticket.actions.map(action => action.description)].map(plainText);
+
+type TicketRow = ReturnType<typeof prepareTicket>;
+type TaskRow = {
+  id: number; title: string; kind: "Correção" | "Evolução"; state: string; process: string | null;
+  closedAt: string | null; versions: string[]; ticketIds: number[]; scopeEvidence: keyof typeof sectorScopeLabels;
+  blocked: boolean; active: boolean; missingDate: boolean;
+  conclusionSource: keyof typeof sectorConclusionSources | null;
+  versionSource: keyof typeof sectorVersionSources | null;
+  conflictingVersion: boolean;
+};
+type ReleaseCase = {
+  ticketId: number; routine: string; openedAt: string; evidence: keyof typeof sectorEvidenceLabels;
+  versions: string[]; taskIds: number[]; reason: string;
+};
+export type SectorGapKey = "critical" | "recurring" | "release" | "delivery" | "link" | "area";
+type Gap = { key: SectorGapKey; title: string; count: number; ticketIds: number[]; taskIds: number[]; action: string };
+
+function taskVersionFromTickets(tickets: SectorTicketInput[]) {
+  const reported = tickets
+    .filter(ticket => qualityTaskCompleted(movideskTaskLabel(ticket.taskStatus)))
+    .map(ticket => versionsOf(ticket.deliveredVersion ?? null).sort())
+    .filter(versions => versions.length);
+  const variants = new Set(reported.map(versions => versions.join(",")));
+  return { versions: variants.size === 1 ? reported[0]! : [], conflict: variants.size > 1 };
+}
+
+function movideskTaskLabel(value: string | null | undefined) {
+  return (value ?? "").trim().replace(/^\d+\s*[-–.:]\s*/, "");
+}
+
+function reviewCategory(ticket: SectorTicketInput, kind: TicketKind, tasks: SectorTaskInput[]) {
+  const kinds = new Set(tasks.map(task => declaredTaskKind(task.workItemType)).filter(Boolean));
+  const evolutive = kind === "improvement" || kind === "adaptation";
+  if (kinds.size > 1) return { label: "Revisar natureza", evidence: "O Azure registra Correção e Evolução vinculadas ao chamado." };
+  if (kinds.has("Correção") && kind !== "bug") {
+    return { label: "Revisar como possível bug", evidence: "O Azure registra uma Correção vinculada. Conferir a categoria no Movidesk." };
+  }
+  if (kinds.has("Evolução") && !evolutive) {
+    return { label: "Conferir demanda evolutiva", evidence: "O Azure registra uma Evolução vinculada. Conferir a categoria no Movidesk." };
+  }
+  const taskType = movideskTaskLabel(ticket.taskType);
+  const declared = ticketKind(taskType);
+  const suggested = declaredTaskKind(taskType) === "Correção" || clean(taskType) === "correcao" ? "bug" : declared;
+  if (suggested !== kind && (suggested === "bug" || suggested === "improvement" || suggested === "adaptation")) {
+    return { label: `Conferir possível ${sectorKindLabels[suggested].toLocaleLowerCase("pt-BR")}`,
+      evidence: `O campo Tipo Task no Movidesk registra "${taskType}". Conferir a categoria do atendimento.` };
+  }
+  if (kind === "bug") return kinds.has("Correção")
+    ? { label: "Bug com Correção vinculada", evidence: "Categoria do Movidesk e natureza da tarefa no Azure." }
+    : { label: "Bug registrado", evidence: "Categoria Bug no Movidesk. Vínculo com Correção a conferir." };
+  if (evolutive) return kinds.has("Evolução")
+    ? { label: `${sectorKindLabels[kind]} com Evolução vinculada`, evidence: "Categoria do Movidesk e natureza da tarefa no Azure." }
+    : { label: `${sectorKindLabels[kind]} registrada`, evidence: "Categoria registrada no Movidesk. Encaminhamento ao Azure a conferir quando aplicável." };
+
+  const subject = clean(ticket.subject);
+  if (/^\s*(?:solicitacao|sugestao|pedido)\s+(?:de\s+)?(?:melhoria|evolucao)\b/.test(subject)) {
+    return { label: "Revisar como possível melhoria", evidence: "O assunto registra um pedido de melhoria. Conferir a classificação." };
+  }
+  if (/^\s*(?:(?:solicitacao|pedido)\s+(?:de\s+)?)?adequacao\b/.test(subject)) {
+    return { label: "Revisar como possível adequação", evidence: "O assunto registra um pedido de adequação. Conferir a classificação." };
+  }
+  if (/^\s*(?:bug|defeito)\b/.test(subject)) {
+    return { label: "Revisar como possível bug", evidence: "O assunto indica bug ou defeito. Conferir a classificação e o vínculo." };
+  }
+  return null;
+}
+
+function prepareTicket(ticket: SectorTicketInput, tasks: SectorTaskInput[]) {
+  const { area, routine, routineSource, service } = identifyTicketSector(ticket);
+  const kind = ticketKind(ticket.category);
+  const validTasks = tasks.filter(task => qualityTaskActive(task.state) || qualityTaskCompleted(task.state));
+  const priorities = [ticket.urgency, ...validTasks.map(task => task.criticality)];
+  const priority = priorities.some(value => /\b(?:critic[oa]|p1)\b/.test(clean(value))) ? "P1" as const : mapPriority(...priorities);
+  const blockedBy = tasks.filter(task => task.blockedProcess === true && qualityTaskActive(task.state)).map(task => task.id);
+  const movement = evidenceText(ticket);
+  const blockedText = movement.some(value => !/\b(?:nao (?:esta|ficou|houve)|sem impacto|desbloquead[oa])\b/.test(value) && blockedInMovidesk.test(value));
+  const impact = blockedBy.length ? "Processo bloqueado no Azure" : blockedText ? "Bloqueio relatado no Movidesk" : null;
+  return {
+    id: ticket.movideskId, subject: ticket.subject, openedAt: ticket.createdDate.toISOString(),
+    month: coordinationMonthKey(ticket.createdDate), category: ticket.category, kind, classificationReview: reviewCategory(ticket, kind, validTasks),
+    status: ticket.status, open: qualityTicketOpen(ticket), area: area?.label ?? null, routine, routineSource, service,
+    owner: ticket.owner, cause: ticket.cause, priority, impact,
+    declaredTaskId: ticket.taskNumber, taskIds: tasks.map(task => task.id),
+    movideskTaskType: ticket.taskType ?? null, movideskTaskStatus: ticket.taskStatus ?? null,
+    movideskTaskVersions: versionsOf(ticket.deliveredVersion ?? null),
+  };
+}
+
+function releaseReview(input: SectorTicketInput, row: TicketRow, delivered: TaskRow[]): ReleaseCase | null {
+  const snippets = evidenceText(input);
+  const recordedProblem = ["bug", "problema", "incidente"].includes(clean(input.category));
+  const hasSymptom = failure.test(clean(input.subject));
+  const report = snippets.find(value => afterRelease.test(value) && (recordedProblem || hasSymptom || failure.test(value)));
+  if (!report && !hasSymptom) return null;
+  const versions = versionsOf(report ?? null);
+  const opened = input.createdDate.getTime();
+  const beforeOpening = delivered.filter(task => {
+    const difference = opened - Date.parse(task.closedAt!);
+    return difference > 0 && difference <= releaseReviewDays * dayMs;
+  });
+  const sameRoutine = (task: TaskRow) => row.routine !== unknownRoutine && clean(task.process) === clean(row.routine);
+  const compatible = (task: TaskRow) => sameRoutine(task) || row.taskIds.includes(task.id)
+    || row.routine === unknownRoutine || !task.process;
+  const candidate = versions.length
+    ? beforeOpening.filter(task => compatible(task) && task.versions.some(version => versions.includes(version)))
+    : beforeOpening.filter(task => sameRoutine(task) && (!report || !/\b(?:melhoria|evolucao)\b/.test(report) || task.kind === "Evolução"));
+  if (report) return {
+    ticketId: row.id, routine: row.routine, openedAt: row.openedAt, evidence: "reported", versions, taskIds: candidate.map(task => task.id),
+    reason: candidate.length ? "O Movidesk registra um relato após a mudança e há entrega anterior compatível para investigação."
+      : "O Movidesk registra um relato após a mudança. A entrega correspondente precisa ser confirmada.",
+  };
+  if (candidate.length !== 1) return null;
+  return {
+    ticketId: row.id, routine: row.routine, openedAt: row.openedAt, evidence: "temporal",
+    versions: candidate[0]!.versions, taskIds: [candidate[0]!.id],
+    reason: `Sintoma registrado na mesma rotina em até ${releaseReviewDays} dias após a entrega. A origem exige validação.`,
+  };
+}
+
+function publicSymptom(subject: string) {
+  const value = clean(subject);
+  if (/\b(?:lentidao|travamento|indisponivel|tempo limite)\b/.test(value)) return "Disponibilidade ou desempenho";
+  if (/\b(?:divergencia|saldo incorreto|valor incorreto|calculo incorreto)\b/.test(value)) return "Divergência de valores";
+  if (/\b(?:falha|erro|nao funciona)\b/.test(value)) return "Falha na rotina";
+  if (/\b(?:duvida|orientacao|como realizar|como emitir|como fazer)\b/.test(value)) return "Dúvida de procedimento";
+  return "Situação recorrente";
+}
+
+function groupSubjects(rows: TicketRow[]) {
+  const groups = new Map<string, { title: string; publicTheme: string; routine: string; ticketIds: number[]; open: number; critical: number }>();
+  for (const row of rows) {
+    const symptom = recurringSymptom(row.subject);
+    if (!symptom || row.routine === unknownRoutine) continue;
+    const key = `${clean(row.routine)}|${symptom}`;
+    const current = groups.get(key) ?? { title: row.subject, publicTheme: publicSymptom(row.subject), routine: row.routine, ticketIds: [], open: 0, critical: 0 };
+    current.ticketIds.push(row.id);
+    current.open += Number(row.open);
+    current.critical += Number(row.priority === "P1" || Boolean(row.impact));
+    groups.set(key, current);
+  }
+  return [...groups.values()].filter(group => group.ticketIds.length > 1)
+    .sort((a, b) => b.ticketIds.length - a.ticketIds.length || b.open - a.open || a.title.localeCompare(b.title, "pt-BR"));
+}
+
+function monthlyRange(from: string, to: string) {
+  const cursor = new Date(`${from.slice(0, 7)}-01T00:00:00Z`);
+  const months: string[] = [];
+  while (cursor.toISOString().slice(0, 7) <= to.slice(0, 7)) {
+    months.push(cursor.toISOString().slice(0, 7));
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  }
+  return months;
+}
+
+export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketInput[], allTasks: SectorTaskInput[], now = new Date()) {
+  const start = coordinationDateBoundary(scope.from)!;
+  const end = coordinationDateBoundary(scope.to, true)!;
+  const endTime = Math.min(now.getTime(), end.getTime());
+  const inPeriod = (date: Date) => date >= start && date.getTime() <= endTime;
+  const clientTickets = allTickets.filter(ticket => resolveSimerClient(ticket.client) === scope.client);
+  const ticketsById = new Map(clientTickets.map(ticket => [ticket.movideskId, ticket]));
+  const sectorTickets = new Map(clientTickets.flatMap(ticket => {
+    const context = identifyTicketSector(ticket);
+    return context.area?.key === scope.sector ? [[ticket.movideskId, context] as const] : [];
+  }));
+  const explicitLinks = new Map<number, number[]>();
+  for (const ticket of clientTickets) {
+    if (ticket.taskNumber) explicitLinks.set(ticket.taskNumber, [...(explicitLinks.get(ticket.taskNumber) ?? []), ticket.movideskId]);
+  }
+  const taskLinks = new Map<number, SectorTaskInput[]>();
+  const tasks: TaskRow[] = [];
+  for (const task of allTasks) {
+    const kind = declaredTaskKind(task.workItemType);
+    if (!kind) continue;
+    const reverse = taskTicketIds(task).filter(id => ticketsById.has(id));
+    const direct = isClientOfTask(task, scope.client);
+    // Uma referência unilateral para tarefa de outra conta exige confirmação no lado Azure.
+    const linked = [...new Set([...reverse, ...(direct ? explicitLinks.get(task.id) ?? [] : [])])];
+    const ticketIds = linked.filter(id => sectorTickets.has(id));
+    const sector = taskSector(task);
+    if (!ticketIds.length && (!direct || sector.area?.key !== scope.sector || linked.length)) continue;
+    for (const id of ticketIds) taskLinks.set(id, [...(taskLinks.get(id) ?? []), task]);
+    const complete = qualityTaskCompleted(task.state);
+    const official = task.azureClosedAt ?? task.stateChangedAt ?? null;
+    const closedAt = complete && official && official <= now ? official.toISOString() : null;
+    const conclusionSource = closedAt ? (task.azureClosedAt ? "closed" : "state") : null;
+    const azureVersions = versionsOf(task.deliveredVersion);
+    const movidesk = taskVersionFromTickets(ticketIds.flatMap(id => {
+      const ticket = ticketsById.get(id)!;
+      return ticket.taskNumber === task.id && ticket.createdDate <= now ? [ticket] : [];
+    }));
+    const versions = azureVersions.length ? azureVersions : movidesk.versions;
+    const versionSource = azureVersions.length ? "azure" : versions.length ? "movidesk" : null;
+    const conflictingVersion = movidesk.conflict || (azureVersions.length > 0 && movidesk.versions.some(version => !azureVersions.includes(version)));
+    const linkedRoutines = [...new Set(ticketIds.map(id => sectorTickets.get(id)!.routine).filter(routine => routine !== unknownRoutine))];
+    tasks.push({
+      id: task.id, title: task.title, kind, state: task.state, process: path(task.process).at(-1) ?? (linkedRoutines.length === 1 ? linkedRoutines[0]! : null),
+      ticketIds, closedAt, versions, scopeEvidence: ticketIds.length ? "ticket" : sector.source,
+      conclusionSource, versionSource, conflictingVersion,
+      blocked: task.blockedProcess === true, active: qualityTaskActive(task.state), missingDate: complete && !closedAt,
+    });
+  }
+  const rows = clientTickets.filter(ticket => sectorTickets.has(ticket.movideskId) && ticket.createdDate.getTime() <= endTime)
+    .map(ticket => prepareTicket(ticket, taskLinks.get(ticket.movideskId) ?? []));
+  const tickets = rows.filter(row => new Date(row.openedAt) >= start);
+  const beforePeriod = rows.filter(row => new Date(row.openedAt) < start && row.open);
+  const ticketSet = new Set(tickets.map(row => row.id));
+  const operationalTasks = tasks.filter(task => task.ticketIds.some(id => ticketSet.has(id)));
+  const periodTasks = tasks.filter(task => task.closedAt && inPeriod(new Date(task.closedAt)))
+    .sort((a, b) => b.closedAt!.localeCompare(a.closedAt!) || a.id - b.id);
+  const deliveries = periodTasks.filter(task => task.versions.length);
+  const withoutVersion = periodTasks.filter(task => !task.versions.length);
+  const missingDate = operationalTasks.filter(task => task.missingDate);
+  const similar = groupSubjects(tickets);
+  const pending = [...tickets.filter(ticket => ticket.open), ...beforePeriod];
+  const critical = [...tickets, ...beforePeriod].filter(ticket => ticket.priority === "P1" || ticket.impact)
+    .sort((a, b) => Number(b.open) - Number(a.open) || Number(Boolean(b.impact)) - Number(Boolean(a.impact)) || a.openedAt.localeCompare(b.openedAt));
+  const relevantDeliveries = tasks.filter(task => task.closedAt && task.versions.length &&
+    Date.parse(task.closedAt) >= start.getTime() - releaseReviewDays * dayMs && Date.parse(task.closedAt) <= endTime);
+  const releaseCases = tickets.flatMap(ticket => {
+    const match = releaseReview(ticketsById.get(ticket.id)!, ticket, relevantDeliveries);
+    return match ? [match] : [];
+  }).sort((a, b) => a.evidence.localeCompare(b.evidence) || b.openedAt.localeCompare(a.openedAt));
+  const categoryLabels = new Map<string, { label: string; ticketIds: number[] }>();
+  const themes = new Map<string, { routine: string; ticketIds: number[]; open: number; inferred: number }>();
+  const openings = new Map<string, { total: number } & Record<TicketKind, number>>();
+  const monthDeliveries = new Map<string, { corrections: number; evolutions: number }>();
+  for (const ticket of tickets) {
+    const key = clean(ticket.routine);
+    const theme = themes.get(key) ?? { routine: ticket.routine, ticketIds: [], open: 0, inferred: 0 };
+    theme.ticketIds.push(ticket.id);
+    theme.open += Number(ticket.open);
+    theme.inferred += Number(ticket.routineSource === "subject");
+    themes.set(key, theme);
+    const category = clean(ticket.category);
+    const group = categoryLabels.get(category) ?? { label: ticket.category ?? "Sem categoria", ticketIds: [] };
+    group.ticketIds.push(ticket.id);
+    categoryLabels.set(category, group);
+    const month = openings.get(ticket.month) ?? { total: 0, support: 0, bug: 0, improvement: 0, adaptation: 0, other: 0 };
+    month.total++;
+    month[ticket.kind]++;
+    openings.set(ticket.month, month);
+  }
+  const releases = new Map<string, TaskRow[]>();
+  for (const task of deliveries) {
+    const month = coordinationMonthKey(new Date(task.closedAt!));
+    const row = monthDeliveries.get(month) ?? { corrections: 0, evolutions: 0 };
+    row[task.kind === "Correção" ? "corrections" : "evolutions"]++;
+    monthDeliveries.set(month, row);
+    for (const version of task.versions) releases.set(version, [...(releases.get(version) ?? []), task]);
+  }
+  const observedThrough = coordinationDayKey(new Date(endTime));
+  const monthly = monthlyRange(scope.from, observedThrough).map(month => ({
+    month, ...(openings.get(month) ?? { total: 0, support: 0, bug: 0, improvement: 0, adaptation: 0, other: 0 }),
+    ...(monthDeliveries.get(month) ?? { corrections: 0, evolutions: 0 }),
+  }));
+  const unclassifiedArea = clientTickets.filter(ticket => inPeriod(ticket.createdDate) && !identifyTicketSector(ticket).area).length;
+  const otherTaskIds = new Set(allTasks.filter(task => !declaredTaskKind(task.workItemType)).map(task => task.id));
+  const unverifiedLinks = tickets.filter(ticket => ticket.declaredTaskId
+    && !ticket.taskIds.includes(ticket.declaredTaskId) && !otherTaskIds.has(ticket.declaredTaskId));
+  const taskClaims = unverifiedLinks.map(ticket => ({
+    ticketId: ticket.id, taskId: ticket.declaredTaskId!, category: ticket.category, kind: ticket.kind, routine: ticket.routine,
+    type: ticket.movideskTaskType, status: ticket.movideskTaskStatus, versions: ticket.movideskTaskVersions,
+    closedInMovidesk: qualityTaskCompleted(movideskTaskLabel(ticket.movideskTaskStatus)),
+  }));
+  const gaps: Gap[] = [];
+  const criticalOpen = critical.filter(ticket => ticket.open);
+  if (criticalOpen.length) gaps.push({
+    key: "critical", title: "Casos críticos em aberto", count: criticalOpen.length, ticketIds: criticalOpen.map(row => row.id), taskIds: [],
+    action: "Confirmar impacto com o responsável do setor e combinar contorno, prioridade e prazo.",
+  });
+  if (similar.length) gaps.push({
+    key: "recurring", title: "Sintomas repetidos na mesma rotina", count: similar.length, ticketIds: similar.flatMap(group => group.ticketIds), taskIds: [],
+    action: "Validar causa-raiz com usuários-chave e combinar uma ação preventiva e uma meta de redução.",
+  });
+  if (releaseCases.length) gaps.push({
+    key: "release", title: "Casos para investigar após entrega", count: releaseCases.length, ticketIds: releaseCases.map(row => row.ticketId),
+    taskIds: [...new Set(releaseCases.flatMap(row => row.taskIds))],
+    action: "Conferir versão instalada, data da atualização e passos de reprodução com o setor.",
+  });
+  if (withoutVersion.length || missingDate.length) gaps.push({
+    key: "delivery", title: "Entrega com versão ou data a confirmar", count: withoutVersion.length + missingDate.length, ticketIds: [],
+    taskIds: [...withoutVersion, ...missingDate].map(task => task.id),
+    action: "Conferir a conclusão oficial e preencher a versão de entrega no Azure quando disponível.",
+  });
+  if (unverifiedLinks.length) gaps.push({
+    key: "link", title: "Vínculos de desenvolvimento a validar", count: unverifiedLinks.length, ticketIds: unverifiedLinks.map(row => row.id), taskIds: [],
+    action: "Conferir a referência que consta no atendimento e a participação do cliente na Tarefa.",
+  });
+  if (unclassifiedArea) gaps.push({
+    key: "area", title: "Atendimentos do cliente sem setor identificado", count: unclassifiedArea, ticketIds: [], taskIds: [],
+    action: "Revisar a classificação no Movidesk para ampliar a cobertura dos próximos relatórios.",
+  });
+
+  const visibleTicketIds = new Set([...ticketSet, ...pending.map(ticket => ticket.id)]);
+  const visibleTasks = new Set([...periodTasks, ...missingDate].map(task => task.id));
+  for (const item of releaseCases) item.taskIds.forEach(id => visibleTasks.add(id));
+
+  return {
+    scope, generatedAt: now.toISOString(), observedThrough, releaseReviewDays,
+    summary: {
+      opened: tickets.length, support: tickets.filter(ticket => ticket.kind === "support").length,
+      bug: tickets.filter(ticket => ticket.kind === "bug").length,
+      improvement: tickets.filter(ticket => ticket.kind === "improvement").length,
+      adaptation: tickets.filter(ticket => ticket.kind === "adaptation").length,
+      open: pending.length, earlierOpen: beforePeriod.length, criticalOpen: criticalOpen.length,
+      corrections: deliveries.filter(task => task.kind === "Correção").length,
+      evolutions: deliveries.filter(task => task.kind === "Evolução").length,
+      evolutionsConcluded: periodTasks.filter(task => task.kind === "Evolução").length,
+      recurrenceGroups: similar.length, releaseCases: releaseCases.length, unclassifiedArea,
+    },
+    tickets, pending, critical, deliveries, concludedInPeriod: periodTasks, monthly, releaseCases, gaps, taskClaims,
+    coverage: {
+      withoutVersion: withoutVersion.length, withoutConclusionDate: missingDate.length, unverifiedLinks: unverifiedLinks.length,
+      conflictingVersion: periodTasks.filter(task => task.conflictingVersion).length,
+      routineBySubject: tickets.filter(ticket => ticket.routineSource === "subject").length,
+      unknownRoutine: tickets.filter(ticket => ticket.routineSource === "unknown").length,
+      movideskCompletedWithoutConfirmation: new Set(taskClaims.filter(task => task.closedInMovidesk && task.versions.length).map(task => task.taskId)).size,
+    },
+    tasks: tasks.filter(task => visibleTasks.has(task.id) || task.ticketIds.some(id => visibleTicketIds.has(id))),
+    recurrences: similar, categories: [...categoryLabels.values()].sort((a, b) => b.ticketIds.length - a.ticketIds.length),
+    themes: [...themes.values()].sort((a, b) => b.ticketIds.length - a.ticketIds.length || a.routine.localeCompare(b.routine, "pt-BR")),
+    versions: [...releases].map(([version, items]) => ({
+      version, taskIds: items.map(task => task.id), corrections: items.filter(task => task.kind === "Correção").length,
+      evolutions: items.filter(task => task.kind === "Evolução").length, latest: items[0]!.closedAt!,
+    })).sort((a, b) => b.latest.localeCompare(a.latest) || a.version.localeCompare(b.version, "pt-BR", { numeric: true })),
+  };
+}
+
+export type ClientSectorReport = ReturnType<typeof buildClientSectorReport>;

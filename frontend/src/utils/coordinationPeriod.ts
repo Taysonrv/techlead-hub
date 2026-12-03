@@ -29,7 +29,7 @@ const fullDate = (value: string) => value.split("-").reverse().join("/");
 const shortDate = (value: string) => fullDate(value).slice(0, 5);
 const monthLabel = new Intl.DateTimeFormat("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" });
 
-export function coordinationPresetRange(preset: Exclude<CoordinationPreset, "custom">, now = new Date()): CoordinationRange {
+export function coordinationPresetRange(preset: Exclude<CoordinationPreset, "custom"> | "365d", now = new Date()): CoordinationRange {
   const today = new Date(now.getTime() - brasiliaOffsetMs);
   const year = today.getUTCFullYear();
   const month = today.getUTCMonth();
