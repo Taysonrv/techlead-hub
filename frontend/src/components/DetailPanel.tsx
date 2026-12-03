@@ -2,11 +2,11 @@ import { Box, Divider, IconButton, Stack, Typography, useTheme } from "@mui/mate
 import { CloseOutlined } from "@mui/icons-material";
 import type { ReactNode } from "react";
 
-export function DetailPanelHeader({ eyebrow, title, identifier, onClose, children }: { eyebrow?: string; title: string; identifier?: ReactNode; onClose: () => void; children?: ReactNode }) {
+export function DetailPanelHeader({ eyebrow, title, identifier, onClose, children, appearance }: { eyebrow?: string; title: string; identifier?: ReactNode; onClose: () => void; children?: ReactNode; appearance?: "neutral" }) {
   const theme = useTheme();
   const dark = theme.palette.mode === "dark";
   return <>
-    <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "flex-start", gap: 2, mx: -0.5, p: 1.25, borderRadius: "10px", background: dark ? "linear-gradient(90deg,rgba(24,199,122,.07),rgba(34,211,238,.025),transparent)" : "linear-gradient(90deg,rgba(24,199,122,.055),transparent)" }}>
+    <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "flex-start", gap: 2, mx: -0.5, p: 1.25, borderRadius: "10px", background: appearance === "neutral" ? (dark ? "#172337" : "#eef3fb") : dark ? "linear-gradient(90deg,rgba(24,199,122,.07),rgba(34,211,238,.025),transparent)" : "linear-gradient(90deg,rgba(24,199,122,.055),transparent)" }}>
       <Box sx={{ minWidth: 0 }}>
         {eyebrow && <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 750, lineHeight: 1.2 }}>{eyebrow}</Typography>}
         <Typography sx={{ fontWeight: 800, fontSize: "1.25rem", letterSpacing: "-.02em", lineHeight: 1.25 }}>{title}</Typography>

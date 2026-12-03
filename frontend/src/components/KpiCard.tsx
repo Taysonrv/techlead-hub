@@ -35,6 +35,7 @@ type KpiCardProps = {
   accent?: string;
   active?: boolean;
   density?: "default" | "compact";
+  appearance?: "neutral";
   onClick?: () => void;
   favorite?: boolean;
   onToggleFavorite?: () => void;
@@ -52,6 +53,7 @@ export function KpiCard({
   accent = aliareColors.green,
   active = false,
   density = "default",
+  appearance,
   onClick,
   favorite,
   onToggleFavorite,
@@ -74,6 +76,7 @@ export function KpiCard({
   });
   const theme = useTheme();
   const dark = theme.palette.mode === "dark";
+  const neutral = appearance === "neutral";
 
   const activate = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && onClick && (event.key === "Enter" || event.key === " ")) {
@@ -102,14 +105,14 @@ export function KpiCard({
         "@media (prefers-reduced-motion: reduce)": { transition: "none", "&:hover": { transform: "none" } },
         minHeight: density === "compact" ? { xs: 98, md: 104 } : kpiLayout.height,
         border: "1px solid",
-        borderColor: active ? accent : dark ? "rgba(117,171,190,.22)" : "rgba(15,23,42,.085)",
-        borderRadius: "18px",
+        borderColor: active ? accent : neutral ? "divider" : dark ? "rgba(117,171,190,.22)" : "rgba(15,23,42,.085)",
+        borderRadius: neutral ? "var(--hub-radius-md)" : "18px",
         cursor: onClick ? "pointer" : "default",
         opacity: 1,
-        background: dark
+        background: neutral ? (dark ? "#141f30" : "#ffffff") : dark
           ? `radial-gradient(circle at 0% 50%, ${alpha(accent, 0.17)} 0%, ${alpha(accent, 0.075)} 24%, transparent 58%), linear-gradient(145deg, rgba(11,34,48,.98), rgba(7,25,38,.995))`
           : `radial-gradient(circle at 0% 50%, ${alpha(accent, 0.10)} 0%, ${alpha(accent, 0.04)} 28%, transparent 60%), linear-gradient(145deg, #FFFFFF, #FAFCFD)`,
-        boxShadow: active
+        boxShadow: neutral ? "none" : active
           ? dark ? "0 20px 42px rgba(0,0,0,.25)" : "0 16px 36px rgba(15,23,42,.11)"
           : dark ? "0 12px 30px rgba(0,0,0,.13)" : "0 10px 28px rgba(15,23,42,.065)",
         transition:
@@ -118,7 +121,7 @@ export function KpiCard({
           content: '""',
           position: "absolute",
           inset: "0 auto 0 0",
-          width: 5,
+          width: neutral ? 3 : 5,
           bgcolor: accent,
           opacity: active ? 1 : 0.82,
         },
@@ -126,7 +129,7 @@ export function KpiCard({
           content: '""',
           position: "absolute",
           inset: 0,
-          background: dark
+          background: neutral ? "none" : dark
             ? "linear-gradient(180deg, rgba(255,255,255,.018), transparent 32%)"
             : "linear-gradient(180deg, rgba(255,255,255,.46), transparent 30%)",
           pointerEvents: "none",
@@ -136,7 +139,7 @@ export function KpiCard({
               "&:hover": {
                 transform: "translateY(-2px)",
                 borderColor: alpha(accent, dark ? 0.5 : 0.36),
-                boxShadow: dark
+                boxShadow: neutral ? "none" : dark
                   ? "0 17px 36px rgba(0,0,0,.20)"
                   : "0 10px 26px rgba(15,23,42,.075)",
               },

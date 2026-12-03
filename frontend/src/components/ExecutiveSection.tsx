@@ -19,6 +19,7 @@ type ExecutiveSectionProps = {
   children: ReactNode;
   accent?: string;
   compact?: boolean;
+  appearance?: "neutral";
 };
 
 export function ExecutiveSection({
@@ -29,22 +30,25 @@ export function ExecutiveSection({
   children,
   accent = aliareColors.cyan,
   compact = false,
+  appearance,
 }: ExecutiveSectionProps) {
   const theme = useTheme();
   const dark = theme.palette.mode === "dark";
+  const neutral = appearance === "neutral";
 
   return (
     <Card
       elevation={0}
       sx={{
         ...analyticalPanelSx,
+        ...(neutral ? { background: dark ? "#111b2b" : "#fff", "&::after": { display: "none" }, borderColor: "divider", boxShadow: "none", "&:hover": { borderColor: "divider" } } : {}),
         maxWidth: "100%",
         isolation: "isolate",
         "&::before": {
           content: '""',
           position: "absolute",
           inset: "0 0 auto",
-          height: 4,
+          height: neutral ? 2 : 4,
           background:
             "linear-gradient(90deg, " +
             accent +
@@ -62,7 +66,7 @@ export function ExecutiveSection({
             pb: 1.4,
             borderBottom: "1px solid",
             borderColor: "divider",
-            background: dark
+            background: neutral ? "none" : dark
               ? "linear-gradient(90deg, rgba(20,53,78,.34), rgba(8,24,41,.06))"
               : "linear-gradient(90deg, rgba(8,145,178,.025), transparent)",
           }}

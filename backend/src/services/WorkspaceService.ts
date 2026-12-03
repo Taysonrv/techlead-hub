@@ -5,7 +5,7 @@ import {
 import { SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, SUPPORT_TEAMS, azureOperationalScope, ticketOperationalScope, type SupportTeamName } from "../domain/OperationalScope";
 import { MovideskService } from "./MovideskService";
 import { AnalystProductivityService } from "./AnalystProductivityService";
-import { DataQualityService } from "./DataQualityService";
+import { dataQualityService, type DataQualityParams } from "./DataQualityService";
 import { TechnicalLeadershipService } from "./TechnicalLeadershipService";
 
 const TERMINAL = ["Concluído", "Concluido", "Closed", "Done", "Resolved", "Cancelado", "Canceled"];
@@ -256,15 +256,8 @@ export class WorkspaceService {
     return new TechnicalLeadershipService().analyze(params);
   }
 
-  public async dataQuality(params: {
-    type?: string | null;
-    client?: string | null;
-    user?: string | null;
-    issue?: string | null;
-    search?: string | null;
-    exportAll?: boolean;
-  } = {}) {
-    return new DataQualityService().analyze(params);
+  public async dataQuality(params: DataQualityParams = {}) {
+    return dataQualityService.analyze(params);
   }
 
 }

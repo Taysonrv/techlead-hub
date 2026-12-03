@@ -148,32 +148,23 @@ export function isConditionalSupportTicket(client: string | null | undefined, ow
 
 export const SIMER_EXCLUDED_PRODUCTS = ["AGB", "CLOVER", "SIAGRI WEB"] as const;
 
+const ticketProductFields = ["service", "serviceFirstLevel", "serviceSecondLevel", "serviceThirdLevel", "ownerTeam"] as const;
+
 export function simerSupportTicketScope(includeDeleted = false): Prisma.TicketWhereInput {
   return {
     AND: [
       simerClientTicketScope(),
       { owner: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" } },
       ...(includeDeleted ? [] : [{ isDeleted: false }]),
-      {
-        NOT: {
-          OR: SIMER_EXCLUDED_PRODUCTS.flatMap((product) => [
-            { service: { contains: product, mode: "insensitive" as const } },
-            { serviceFirstLevel: { contains: product, mode: "insensitive" as const } },
-            { serviceSecondLevel: { contains: product, mode: "insensitive" as const } },
-            { serviceThirdLevel: { contains: product, mode: "insensitive" as const } },
-            { ownerTeam: { contains: product, mode: "insensitive" as const } },
-          ]),
-        },
-      },
-      {
+      // Um nível vazio não é evidência de produto excluído. A comparação SQL
+      // com NULL precisa do ramo explícito para não descartar o atendimento.
+      ...ticketProductFields.map((field): Prisma.TicketWhereInput => ({
         OR: [
-          { service: { contains: "SIMER", mode: "insensitive" } },
-          { serviceFirstLevel: { contains: "SIMER", mode: "insensitive" } },
-          { serviceSecondLevel: { contains: "SIMER", mode: "insensitive" } },
-          { serviceThirdLevel: { contains: "SIMER", mode: "insensitive" } },
-          { ownerTeam: { contains: "SIMER", mode: "insensitive" } },
+          { [field]: null },
+          { NOT: { OR: SIMER_EXCLUDED_PRODUCTS.map(product => ({ [field]: { contains: product, mode: "insensitive" } })) } },
         ],
-      },
+      })),
+      { OR: ticketProductFields.map(field => ({ [field]: { contains: "SIMER", mode: "insensitive" } })) },
     ],
   };
 }

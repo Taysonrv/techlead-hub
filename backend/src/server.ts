@@ -10,6 +10,7 @@ import { MovideskReferenceSyncScheduler } from "./jobs/MovideskReferenceSyncSche
 import { MovideskEnrichmentScheduler } from "./jobs/MovideskEnrichmentScheduler";
 import { MovideskTeamsAlertScheduler } from "./jobs/MovideskTeamsAlertScheduler";
 import { TeamsWorkflowScheduler } from "./jobs/TeamsWorkflowScheduler";
+import { WeeklyQualityReviewScheduler } from "./jobs/WeeklyQualityReviewScheduler";
 
 import {
   ensureApplicationSchema,
@@ -61,6 +62,7 @@ let movideskReferenceSyncScheduler: MovideskReferenceSyncScheduler | undefined;
 let movideskEnrichmentScheduler: MovideskEnrichmentScheduler | undefined;
 let movideskTeamsAlertScheduler: MovideskTeamsAlertScheduler | undefined;
 let teamsWorkflowScheduler: TeamsWorkflowScheduler | undefined;
+let weeklyQualityReviewScheduler: WeeklyQualityReviewScheduler | undefined;
 
 let server: Server | undefined;
 let databaseRecoveryTimer: NodeJS.Timeout | undefined;
@@ -75,12 +77,14 @@ function startSchedulers() {
   movideskEnrichmentScheduler = new MovideskEnrichmentScheduler();
   movideskTeamsAlertScheduler = new MovideskTeamsAlertScheduler();
   teamsWorkflowScheduler = new TeamsWorkflowScheduler();
+  weeklyQualityReviewScheduler = new WeeklyQualityReviewScheduler();
   azureSyncScheduler.start();
   movideskSyncScheduler.start();
   movideskReferenceSyncScheduler.start();
   movideskEnrichmentScheduler.start();
   movideskTeamsAlertScheduler.start();
   teamsWorkflowScheduler.start();
+  weeklyQualityReviewScheduler.start();
   schedulersStarted = true;
 }
 
@@ -125,10 +129,12 @@ function assertPrismaClientUpToDate() {
     typeof prisma.calendarMeeting?.findMany !== "function" ||
     typeof prisma.calendarMeetingParticipant?.findMany !== "function" ||
     typeof prisma.teamsAlertOutbox?.findMany !== "function" ||
+    typeof prisma.weeklyQualityReviewRun?.findFirst !== "function" ||
+    typeof prisma.weeklyQualityReviewDigest?.findFirst !== "function" ||
     typeof workflowOutbox?.findMany !== "function"
   ) {
     throw new Error(
-      "[prisma] Prisma Client desatualizado para reuniões ou alertas Teams. " +
+      "[prisma] Prisma Client desatualizado para reuniões, alertas Teams ou revisão semanal. " +
       "Execute 'npm run prisma:generate' na pasta backend, " +
       "confira as migrações com 'npm run prisma:migrate:deploy' " +
       "e reinicie o servidor.",
@@ -224,6 +230,7 @@ async function shutdown(
   movideskEnrichmentScheduler?.stop();
   movideskTeamsAlertScheduler?.stop();
   teamsWorkflowScheduler?.stop();
+  weeklyQualityReviewScheduler?.stop();
 
   try {
     if (server) {
