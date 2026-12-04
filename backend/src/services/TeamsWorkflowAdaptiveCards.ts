@@ -73,7 +73,7 @@ function buildTaskCard(title: string, payload: JsonRecord, ticketBaseUrl: string
 }
 
 export function buildAzureTaskCreatedCard(payload: JsonRecord, ticketBaseUrl: string): AdaptiveCard {
-  return buildTaskCard("Nova task do Suporte N3", payload, ticketBaseUrl);
+  return buildTaskCard("Nova task do Suporte SIMER", payload, ticketBaseUrl);
 }
 
 export function buildAzureTaskRegistroCard(payload: JsonRecord, ticketBaseUrl: string): AdaptiveCard {

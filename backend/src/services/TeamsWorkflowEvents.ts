@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { isMovideskNewTicketStatus } from "./MovideskAlertMatcher";
-import { ticketOperationalScope } from "../domain/OperationalScope";
+import { resolveSupportCreator, SUPPORT_TEAMS, ticketOperationalScope } from "../domain/OperationalScope";
 import { teamsWorkflowOutboxDelegate } from "./TeamsWorkflowOutboxClient";
 
 export const TEAMS_WORKFLOW_EVENT = {
@@ -12,13 +12,10 @@ export const TEAMS_WORKFLOW_EVENT = {
 type WorkflowTransaction = Prisma.TransactionClient;
 type JsonObject = Prisma.InputJsonObject;
 
-const SUPPORT_TASK_CREATORS = new Set([
-  "TAYSON ALVES DE ARAUJO",
-  "TAYSON ARAUJO",
-  "RENAN BRENO CARVALHO",
-  "RENAN BRENO",
-  "ALAN KARDEK DA SILVA BARROS NETO",
-  "ALAN KARDEK",
+const REGISTRO_CREATORS = new Set<string>([...SUPPORT_TEAMS["Suporte N3"], ...SUPPORT_TEAMS["Legislação N1"]]);
+const LEGACY_CREATOR_NAMES = new Map([
+  ["RENAN BRENO", "RENAN BRENO CARVALHO"],
+  ["ALAN KARDEK", "ALAN KARDEK DA SILVA BARROS NETO"],
 ]);
 
 function normalizedIdentity(value: unknown): string {
@@ -27,8 +24,9 @@ function normalizedIdentity(value: unknown): string {
     : "";
 }
 
-export function isSupportN3TaskCreator(value: unknown): boolean {
-  return SUPPORT_TASK_CREATORS.has(normalizedIdentity(value));
+function workflowCreator(value: string | null | undefined): string | null {
+  const name = value?.replace(/\s*<[^<>]*>\s*$/, "").trim();
+  return resolveSupportCreator(name) ?? LEGACY_CREATOR_NAMES.get(normalizedIdentity(name)) ?? null;
 }
 
 function workItemTicketId(workItem: Prisma.AzureWorkItemUncheckedCreateInput): number | null {
@@ -114,7 +112,7 @@ export async function enqueueCreatedSupportTask(
 ) {
   if (process.env.TEAMS_AZURE_TASK_CREATED_ENABLED?.trim().toLowerCase() !== "true") return;
   const ticketId = workItemTicketId(workItem);
-  if (!ticketId || !isSupportN3TaskCreator(workItem.createdByName)) return;
+  if (!ticketId || !workflowCreator(workItem.createdByName)) return;
   const ticketClient = await linkedTicketClient(tx, ticketId);
   await teamsWorkflowOutboxDelegate(tx).createMany({
     data: [{
@@ -136,7 +134,8 @@ export async function enqueueSupportTaskReturnedToRegistro(
 ) {
   if (process.env.TEAMS_AZURE_TASK_REGISTRO_ENABLED?.trim().toLowerCase() !== "true") return;
   const ticketId = workItemTicketId(workItem);
-  if (!ticketId || !isSupportN3TaskCreator(workItem.createdByName) || !isRegistro(workItem.state) || isRegistro(previousState)) return;
+  const creator = workflowCreator(workItem.createdByName);
+  if (!ticketId || !creator || !REGISTRO_CREATORS.has(creator) || !isRegistro(workItem.state) || isRegistro(previousState)) return;
   const ticketClient = await linkedTicketClient(tx, ticketId);
   const revision = typeof workItem.revision === "number"
     ? `r${workItem.revision}`

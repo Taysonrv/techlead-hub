@@ -5,6 +5,16 @@ import { azureCollection, azureFailureMessage } from "./AzureDevOpsResponse";
 import { azureDevOpsConfiguration, azureRequestOptions } from "./AzureDevOpsClient";
 import { checkAzureMonthlyAccess } from "./AzureDevOpsHistoricalCheckService";
 
+const TEAMS_WORKFLOW_ENV = {
+  teamsSupportTicketsEnabled: "TEAMS_SUPPORT_NEW_TICKETS_ENABLED",
+  teamsSupportTicketsWebhook: "TEAMS_SUPPORT_NEW_TICKETS_WEBHOOK_URL",
+  teamsTaskCreatedEnabled: "TEAMS_AZURE_TASK_CREATED_ENABLED",
+  teamsTaskCreatedWebhook: "TEAMS_AZURE_TASK_CREATED_WEBHOOK_URL",
+  teamsTaskRegistroEnabled: "TEAMS_AZURE_TASK_REGISTRO_ENABLED",
+  teamsTaskRegistroWebhook: "TEAMS_AZURE_TASK_REGISTRO_WEBHOOK_URL",
+  teamsTicketBaseUrl: "TEAMS_TICKET_BASE_URL",
+} as const;
+
 const SETTING_ENV = {
   organization: "AZURE_DEVOPS_ORGANIZATION",
   project: "AZURE_DEVOPS_PROJECT",
@@ -13,13 +23,7 @@ const SETTING_ENV = {
   movideskToken: "MOVIDESK_TOKEN",
   movideskUrl: "MOVIDESK_URL",
   weatherApiKey: "WEATHER_API_KEY",
-  teamsSupportTicketsEnabled: "TEAMS_SUPPORT_NEW_TICKETS_ENABLED",
-  teamsSupportTicketsWebhook: "TEAMS_SUPPORT_NEW_TICKETS_WEBHOOK_URL",
-  teamsTaskCreatedEnabled: "TEAMS_AZURE_TASK_CREATED_ENABLED",
-  teamsTaskCreatedWebhook: "TEAMS_AZURE_TASK_CREATED_WEBHOOK_URL",
-  teamsTaskRegistroEnabled: "TEAMS_AZURE_TASK_REGISTRO_ENABLED",
-  teamsTaskRegistroWebhook: "TEAMS_AZURE_TASK_REGISTRO_WEBHOOK_URL",
-  teamsTicketBaseUrl: "TEAMS_TICKET_BASE_URL",
+  ...TEAMS_WORKFLOW_ENV,
 } as const;
 
 export type SystemConfigurationInput = Partial<Record<keyof typeof SETTING_ENV, string>>;
@@ -183,6 +187,26 @@ class SystemConfigurationService {
 
   async loadIntoEnvironment() {
     const rows = await prisma.$queryRawUnsafe<SettingRow[]>(`SELECT "key", "value" FROM "SystemSetting"`);
+    const persistedKeys = await this.applySettings(rows);
+    process.env.APP_INTEGRATIONS_CONFIG_STATUS = "ready";
+    return persistedKeys;
+  }
+
+  async refreshTeamsWorkflows() {
+    try {
+      const rows = await prisma.systemSetting.findMany({
+        where: { key: { in: Object.keys(TEAMS_WORKFLOW_ENV) } },
+        select: { key: true, value: true },
+      });
+      await this.applySettings(rows);
+      return true;
+    } catch {
+      console.warn("[teams-workflows] Não foi possível atualizar a configuração compartilhada dos fluxos.");
+      return false;
+    }
+  }
+
+  private async applySettings(rows: SettingRow[]) {
     const persistedKeys = new Set<string>();
     const resolved: Array<{ envName: string; value: string }> = [];
     const legacyRows: Array<{ key: string; originalValue: string; value: string }> = [];
@@ -219,7 +243,6 @@ class SystemConfigurationService {
       });
     }
     for (const entry of resolved) process.env[entry.envName] = entry.value;
-    process.env.APP_INTEGRATIONS_CONFIG_STATUS = "ready";
     return persistedKeys;
   }
 

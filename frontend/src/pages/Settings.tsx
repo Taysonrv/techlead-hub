@@ -1024,7 +1024,7 @@ export function Settings() {
 
               <FormControlLabel
                 control={<Switch disabled={!isAdmin} checked={teamsWorkflowForm.taskCreatedEnabled} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskCreatedEnabled: event.target.checked }))} />}
-                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Task Azure criada pelo N3</Typography><Typography variant="caption" color="text.secondary">Somente tasks vinculadas a atendimento</Typography></Box>}
+                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Task Azure criada pelo suporte SIMER</Typography><Typography variant="caption" color="text.secondary">Tasks dos analistas da carteira com atendimento Movidesk vinculado</Typography></Box>}
               />
               <TextField disabled={!isAdmin} type="password" autoComplete="new-password" label="URL do Workflow de tasks criadas" value={teamsWorkflowForm.taskCreatedWebhookUrl} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskCreatedWebhookUrl: event.target.value }))} placeholder={configuration?.teamsWorkflows?.taskCreatedWebhookConfigured ? "Configurada · valor oculto" : "Não configurada"} helperText={configuration?.teamsWorkflows?.taskCreatedWebhookConfigured ? "URL já configurada; valor oculto." : "URL HTTPS fornecida pelo Workflow do Teams."} />
 
