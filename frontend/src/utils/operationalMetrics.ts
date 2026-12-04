@@ -23,7 +23,7 @@ const OPEN_BASE_STATUSES = new Set(["new", "inattendance", "stopped"]);
  * Backlog atual segue os estados canônicos aceitos pelo backend.
  * Status ausente/desconhecido não deve ser presumido como pendente.
  */
-export const isOperationallyOpen = (ticket: OperationalMetricTicket) => {
+export const isOperationallyOpen = (ticket: Pick<OperationalMetricTicket, "baseStatus">) => {
   const baseStatus = (ticket.baseStatus ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
   return OPEN_BASE_STATUSES.has(baseStatus);
 };

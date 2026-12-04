@@ -1,14 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Alert, Autocomplete, Box, Button, ButtonBase, Chip, Drawer, MenuItem, Stack,
-  Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow,
+  Alert, Autocomplete, Box, Button, ButtonBase, Chip, MenuItem, Stack, TablePagination,
   TextField, Typography, useTheme,
 } from "@mui/material";
 import { ChevronRightRounded, LaunchRounded } from "@mui/icons-material";
 import { Link } from "react-router-dom";
 import { api, getApiErrorMessage } from "../services/api";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
-import { DetailPanelHeader } from "./DetailPanel";
+import { DetailDrawer } from "./DetailDrawer";
+import { TicketDrilldownExplorer } from "./TicketDrilldownExplorer";
 import { SelectableLines } from "./ExecutiveChartControls";
 import { ContentState } from "./ContentState";
 import { KpiCard } from "./KpiCard";
@@ -296,54 +295,50 @@ function ReportRow({ label, detail, value, onClick }: { label: string; detail?: 
 }
 
 function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSectorReport; inspect: Inspect; onClose: () => void }) {
-  const [ticketPage, setTicketPage] = useState(0);
   const [taskPage, setTaskPage] = useState(0);
   const perPage = 10;
   const allTickets = new Map([...report.tickets, ...report.pending, ...report.critical].map(ticket => [ticket.id, ticket]));
-  const tickets = [...new Set(inspect.ticketIds ?? [])].flatMap(id => allTickets.get(id) ?? []);
+  const tickets = [...new Set(inspect.ticketIds ?? [])].flatMap(id => {
+    const ticket = allTickets.get(id);
+    if (!ticket) return [];
+    return [{ ...ticket, movideskId: ticket.id, client: report.scope.client, urgency: ticket.priority, category: ticket.category ?? "Sem categoria" }];
+  });
+  const allTasks = new Map(report.tasks.map(task => [task.id, task]));
   const tasks = report.tasks.filter(task => inspect.taskIds?.includes(task.id));
-  return <Drawer anchor="right" open onClose={onClose} slotProps={{ paper: { sx: { ...detailDrawerPaperSx, backgroundImage: "none" } } }}>
-    <Box sx={{ p: { xs: 1.35, md: 2 } }}>
-      <DetailPanelHeader appearance="neutral" eyebrow={report.sectorLabel} title={inspect.title} identifier={report.scope.client} onClose={onClose} />
+  return <DetailDrawer open onClose={onClose} eyebrow={report.sectorLabel} title={inspect.title} subtitle={report.scope.client}>
       <Stack spacing={1.5}>
         {inspect.reviews?.map(review => <Alert severity={review.evidence === "reported" ? "info" : "warning"} key={review.ticketId}>
           <strong>{evidenceLabels[review.evidence]}</strong> · {review.reason}
           {review.versions.length > 0 && <Typography variant="caption" sx={{ display: "block" }}>Versões: {review.versions.join(", ")}</Typography>}
         </Alert>)}
-        {tickets.length > 0 && <ReportSection title="Atendimentos Movidesk">
-          <TableContainer><Table size="small" aria-label="Atendimentos do relatório" sx={{ minWidth: 350 }}>
-            <TableHead><TableRow><TableCell>Atendimento</TableCell><TableCell>Classificação e status</TableCell></TableRow></TableHead>
-            <TableBody>{tickets.slice(ticketPage * perPage, (ticketPage + 1) * perPage).map(ticket => <TableRow key={ticket.id}>
-              <TableCell sx={{ verticalAlign: "top" }}>
-                <Typography variant="body2" sx={{ fontWeight: 750 }}>{ticket.subject}</Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {formatDateTime(ticket.openedAt)} · {ticket.routine}{ticket.routineSource === "subject" && " (pelo assunto)"}
-                </Typography>
-                <Box><Button color="info" component={Link} to={`/tickets?movidesk=${ticket.id}`} endIcon={<LaunchRounded />}>Atendimento #{ticket.id}</Button></Box>
-              </TableCell>
-              <TableCell sx={{ verticalAlign: "top" }}>
-                <Typography variant="body2">{ticket.category ?? "Sem categoria"} · {ticket.status}</Typography>
-                <Typography color="text.secondary" variant="caption">{[ticket.priority, ticket.impact, ticket.cause].filter(Boolean).join(" · ")}</Typography>
-                {ticket.classificationEvidence && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .45 }}>
+        {tickets.length > 0 && <Stack spacing={1}>
+          {tasks.length > 0 && <Typography component="h3" variant="subtitle2" sx={{ fontWeight: 800 }}>Atendimentos Movidesk</Typography>}
+          <TicketDrilldownExplorer tickets={tickets} isOpen={ticket => ticket.open} initialVisible={20} extra={ticket =>
+            <Stack spacing={.4} sx={{ mt: 1 }}>
+              <Typography variant="caption" color="text.secondary">
+                {formatDateTime(ticket.openedAt)} · {ticket.routine}{ticket.routineSource === "subject" && " (pelo assunto)"}
+              </Typography>
+              {(ticket.impact || ticket.cause) && <Typography color="text.secondary" variant="caption">
+                {[ticket.impact, ticket.cause].filter(Boolean).join(" · ")}
+              </Typography>}
+              {ticket.classificationEvidence && <Typography variant="caption" color="text.secondary">
                   <strong>{kindLabels[ticket.kind]}</strong> · {ticket.classificationEvidence}
-                </Typography>}
-                {ticket.classificationReview && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .45 }}>
+              </Typography>}
+              {ticket.classificationReview && <Typography variant="caption" color="text.secondary">
                   <strong>{ticket.classificationReview.label}</strong> · {ticket.classificationReview.evidence}
-                </Typography>}
-                {ticket.declaredTaskId && !ticket.taskIds.includes(ticket.declaredTaskId) && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .45 }}>
+              </Typography>}
+              {ticket.declaredTaskId && !ticket.taskIds.includes(ticket.declaredTaskId) && <Typography variant="caption" color="text.secondary">
                   {[`Task #${ticket.declaredTaskId} informada no Movidesk`, ticket.movideskTaskType, ticket.movideskTaskStatus,
                     ...(ticket.movideskTaskVersions ?? [])].filter(Boolean).join(" · ")}
-                </Typography>}
+              </Typography>}
+              {ticket.taskIds.length > 0 && <Stack direction="row" useFlexGap spacing={.5} sx={{ flexWrap: "wrap" }}>
                 {ticket.taskIds.map(id => {
-                  const task = report.tasks.find(row => row.id === id);
-                  return task && <Box key={id}><Button component={Link} color="info" to={taskRoute(task)}>Tarefa #{id}</Button></Box>;
+                  const task = allTasks.get(id);
+                  return task && <Button key={id} component={Link} color="info" to={taskRoute(task)}>Tarefa #{id}</Button>;
                 })}
-              </TableCell>
-            </TableRow>)}</TableBody>
-          </Table></TableContainer>
-          {tickets.length > perPage && <TablePagination component="div" count={tickets.length} page={ticketPage}
-            rowsPerPage={perPage} rowsPerPageOptions={[perPage]} onPageChange={(_, value) => setTicketPage(value)} />}
-        </ReportSection>}
+              </Stack>}
+            </Stack>} />
+        </Stack>}
         {tasks.length > 0 && <ReportSection title="Tarefas no Azure">
           {tasks.slice(taskPage * perPage, (taskPage + 1) * perPage).map(task => <Box key={task.id}
             sx={{ borderBottom: "1px solid", borderColor: "divider", py: .8 }}>
@@ -369,8 +364,7 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSecto
         </ReportSection>}
         {!tickets.length && !tasks.length && <ContentState kind="empty" title="Nenhum registro nesta seleção" description="A verificação está sem ocorrências no recorte." />}
       </Stack>
-    </Box>
-  </Drawer>;
+  </DetailDrawer>;
 }
 
 function taskRoute(task: Task) {

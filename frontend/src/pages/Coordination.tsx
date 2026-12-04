@@ -1,3 +1,5 @@
+import { DetailDrawer } from "../components/DetailDrawer";
+import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
 import { ClientExecutiveReportPanel } from "../components/BomJesusReportPanel";
 import { CoordinationFilters } from "../components/CoordinationFilters";
@@ -17,7 +19,6 @@ import {
   CardContent,
   Chip,
   CircularProgress,
-  Drawer,
   Divider,
   Button,
   LinearProgress,
@@ -36,8 +37,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { KpiCard } from "../components/KpiCard";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
-import { DetailFieldGrid, DetailPanelHeader, DetailSection } from "../components/DetailPanel";
-import { analyticalPanelSx, detailDrawerPaperSx } from "../theme/layoutTokens";
+import { DetailFieldGrid, DetailSection } from "../components/DetailPanel";
+import { analyticalPanelSx } from "../theme/layoutTokens";
 import { PageHeader } from "../components/PageHeader";
 import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { api, getApiErrorMessage } from "../services/api";
@@ -93,7 +94,7 @@ type CsatOverview = {
 type IntegrationHealth = { tickets: number; linkedTasks: number; azureItems: number; csatResponses: number; catalogServices: number; taskLinkCoveragePct: number; serviceCoveragePct: number; causeCoveragePct: number; businessAreaCoveragePct: number; latestCsatSyncAt: string | null; latestCsatResponseAt: string | null; latestCatalogSyncAt: string | null; sources: Record<string,string> };
 type IntegrationDetailRecord = {
   total: number; loaded: number; truncated: boolean;
-  tickets: Array<{movideskId:number; protocol:string|null; subject:string; status:string; urgency:string|null; client:string|null; owner:string|null; createdDate:string; lastUpdate:string|null; taskNumber:number|null; taskStatus:string|null; taskTitle:string|null; service:string|null; serviceFirstLevel:string|null; serviceSecondLevel:string|null; serviceThirdLevel:string|null; category:string|null; cause:string|null; workItem?:{id:number;title:string;state:string;remoteUrl:string|null}|null}>;
+  tickets: Array<{movideskId:number; protocol:string|null; subject:string; status:string; baseStatus?:string|null; urgency:string|null; client:string|null; owner:string|null; createdDate:string; lastUpdate:string|null; taskNumber:number|null; taskStatus:string|null; taskTitle:string|null; service:string|null; serviceFirstLevel:string|null; serviceSecondLevel:string|null; serviceThirdLevel:string|null; category:string|null; cause:string|null; workItem?:{id:number;title:string;state:string;remoteUrl:string|null}|null}>;
   workItems: Array<{id:number;workItemType:string;title:string;state:string;client:string|null;assignedToName:string|null;movideskTicket:number|null;azureChangedAt:string|null;remoteUrl:string|null}>;
   services: Array<{id:number;name:string;parentServiceId:number|null;defaultCategory:string|null;defaultUrgency:string|null;syncedAt:string;ticketCount:number}>;
 };
@@ -120,9 +121,13 @@ type CsatDetail = { periodDays:number; total:number; truncated:boolean; items:Ar
 type DetailKind = "backlog" | "critical" | "stale" | "dueSoon" | "overdue" | "blocked" | "unassigned" | "analyst" | "service" | "serviceThirdLevel" | "serviceModule" | "serviceClient" | "serviceAnalyst";
 type DetailData = {
   kind: DetailKind; analyst: string | null; total: number; loaded?: number; truncated: boolean;
-  tickets: Array<{ movideskId: number; subject: string; status: string; urgency: string | null; client: string | null; owner: string | null; lastUpdate: string | null; dueDate: string | null; taskNumber: number | null; registeredVersion: string | null; deliveredVersion: string | null; service: string | null; serviceFirstLevel: string | null; serviceSecondLevel: string | null; serviceThirdLevel: string | null; category: string | null; cause: string | null }>;
+  tickets: Array<{ movideskId: number; subject: string; status: string; baseStatus?: string | null; urgency: string | null; client: string | null; owner: string | null; lastUpdate: string | null; dueDate: string | null; taskNumber: number | null; registeredVersion: string | null; deliveredVersion: string | null; service: string | null; serviceFirstLevel: string | null; serviceSecondLevel: string | null; serviceThirdLevel: string | null; category: string | null; cause: string | null }>;
   workItems: Array<{ id: number; workItemType: string; title: string; state: string; client: string | null; assignedToName: string | null; createdByName: string | null; criticality: string | null; blockedProcess: boolean | null; movideskTicket: number | null; registeredVersion: string | null; deliveredVersion: string | null; azureChangedAt: string | null; remoteUrl: string | null }>;
 };
+
+function ticketServicePath(ticket: DetailData["tickets"][number] | IntegrationDetailRecord["tickets"][number]) {
+  return [ticket.serviceFirstLevel, ticket.serviceSecondLevel, ticket.serviceThirdLevel].filter(Boolean).join(" » ") || ticket.service;
+}
 
 const fiveCardGridSx = {
   gridTemplateColumns: { xs: "minmax(0,1fr)", sm: "repeat(2,minmax(0,1fr))", lg: "repeat(6,minmax(0,1fr))", xl: "repeat(5,minmax(0,1fr))" },
@@ -913,9 +918,14 @@ export function Coordination() {
             </Stack>
           )}
       </Stack>
-      <Drawer anchor="right" open={integrationDrawerOpen} onClose={()=>setIntegrationDrawerOpen(false)} slotProps={{paper:{sx:detailDrawerPaperSx}}}>
-        <DetailPanelHeader eyebrow="Observabilidade" title={({tickets:"Tickets Movidesk",links:"Vínculos Movidesk → Azure",azure:"Work Items Azure DevOps",services:"Catálogo de serviços"} as const)[integrationDetailKey]} identifier={integrationHealth ? `${Object.keys(integrationHealth.sources).length} fonte(s)` : undefined} onClose={()=>setIntegrationDrawerOpen(false)}/>
-        <Stack spacing={1.25} sx={{p:2}}>
+      <DetailDrawer
+        open={integrationDrawerOpen}
+        onClose={()=>setIntegrationDrawerOpen(false)}
+        eyebrow="Observabilidade"
+        title={({tickets:"Tickets Movidesk",links:"Vínculos Movidesk → Azure",azure:"Work Items Azure DevOps",services:"Catálogo de serviços"} as const)[integrationDetailKey]}
+        subtitle={integrationHealth ? `${Object.keys(integrationHealth.sources).length} fonte(s)` : undefined}
+      >
+        <Stack spacing={1.25}>
           <Typography variant="body2" color="text.secondary">{({tickets:"Tickets Movidesk no escopo operacional.",links:"Vínculos entre tickets Movidesk e Tasks do Azure DevOps.",azure:"Work Items encontrados no recorte operacional.",services:"Metadados de serviços usados para classificar os atendimentos."} as const)[integrationDetailKey]}</Typography>
           {integrationHealth&&(() => {
             const selected = {
@@ -935,7 +945,15 @@ export function Coordination() {
             : integrationRecordsError ? <Alert severity="error">{integrationRecordsError}</Alert>
             : integrationRecords ? <>
               <Typography variant="caption" color="text.secondary" sx={{display:"block",mb:1}}>{integrationRecords.total} registro(s) encontrado(s) · {integrationRecords.loaded} exibido(s)</Typography>
-              {integrationDetailKey!=="services" && integrationDetailKey!=="azure" && integrationRecords.tickets.map(ticket=><Button key={ticket.movideskId} fullWidth variant="outlined" onClick={()=>navigate(`/tickets?movidesk=${ticket.movideskId}`)} sx={{justifyContent:"flex-start",textAlign:"left",textTransform:"none",mb:.75,p:1.2}}><Box sx={{minWidth:0,width:"100%"}}><Typography sx={{fontWeight:800}}>#{ticket.movideskId} · {ticket.subject}</Typography><Typography variant="caption" color="text.secondary">{[ticket.status,ticket.client,ticket.owner].filter(Boolean).join(" · ")}</Typography>{integrationDetailKey==="links"&&<Typography variant="caption" sx={{display:"block",mt:.3,color:"primary.main"}}>{ticket.taskNumber ? `Task #${ticket.taskNumber} · ${ticket.workItem?.title ?? ticket.taskTitle ?? "Work Item não localizado no Azure"} · ${ticket.workItem?.state ?? ticket.taskStatus ?? "Estado não informado"}` : "Sem Task vinculada"}</Typography>}</Box></Button>)}
+              {integrationRecords.tickets.length > 0 && (integrationDetailKey === "tickets" || integrationDetailKey === "links") &&
+                <TicketDrilldownExplorer key={integrationDetailKey} initialVisible={30}
+                  tickets={integrationRecords.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
+                  extra={ticket => integrationDetailKey === "links" && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .65 }}>
+                    {ticket.taskNumber
+                      ? ["Task #" + ticket.taskNumber, ticket.workItem?.title ?? ticket.taskTitle ?? "Work Item não localizado no Azure",
+                        ticket.workItem?.state ?? ticket.taskStatus ?? "Estado não informado"].join(" · ")
+                      : "Sem Task vinculada"}
+                  </Typography>} />}
               {(integrationDetailKey==="azure" || integrationDetailKey==="links") && integrationRecords.workItems.map(item=><Button key={item.id} fullWidth variant="outlined" onClick={()=>item.remoteUrl ? window.open(item.remoteUrl,"_blank","noopener,noreferrer") : undefined} sx={{justifyContent:"flex-start",textAlign:"left",textTransform:"none",mb:.75,p:1.2}}><Box sx={{minWidth:0,width:"100%"}}><Typography sx={{fontWeight:800}}>#{item.id} · {item.title}</Typography><Typography variant="caption" color="text.secondary">{[item.workItemType,item.state,item.client,item.assignedToName].filter(Boolean).join(" · ")}</Typography></Box></Button>)}
               {integrationDetailKey==="services" && integrationRecords.services.map(service=><Box key={service.id} sx={{border:"1px solid",borderColor:"divider",borderRadius:2,p:1.2,mb:.75}}><Typography sx={{fontWeight:800}}>{service.name}</Typography><Typography variant="caption" color="text.secondary">{[`ID ${service.id}`,service.defaultCategory,service.defaultUrgency,`${service.ticketCount} ocorrência(s) em campos de serviço no período`].filter(Boolean).join(" · ")}</Typography></Box>)}
               {integrationRecords.total===0 && <Typography variant="body2" color="text.secondary">Nenhum registro encontrado para o período e escopo selecionados.</Typography>}
@@ -943,18 +961,26 @@ export function Coordination() {
             </> : <Typography variant="body2" color="text.secondary">Abra o card para carregar os registros.</Typography>}
           </DetailSection>
         </Stack>
-      </Drawer>
-      <Drawer anchor="right" open={Boolean(slaComponentDetail)} onClose={()=>setSlaComponentDetail(null)} slotProps={{paper:{sx:detailDrawerPaperSx}}}>
-        <DetailPanelHeader eyebrow="Saúde SLA × OLA" title={slaComponentDetail?.label ?? "Componente"} onClose={()=>setSlaComponentDetail(null)}/>
-        <Stack spacing={1.5} sx={{p:2}}>
+      </DetailDrawer>
+      <DetailDrawer
+        open={Boolean(slaComponentDetail)}
+        onClose={()=>setSlaComponentDetail(null)}
+        eyebrow="Saúde SLA × OLA"
+        title={slaComponentDetail?.label ?? "Componente"}
+      >
+        <Stack spacing={1.5}>
           {slaComponentDetail&&<Card variant="outlined" sx={{borderRadius:2.5}}><CardContent><Typography variant="overline" color="text.secondary">Pontuação do componente selecionado</Typography><Typography sx={{fontWeight:900,fontSize:"2rem",color:"primary.main"}}>{slaComponentDetail.score}%</Typography><LinearProgress variant="determinate" value={Math.max(0,Math.min(100,slaComponentDetail.score))} sx={{height:8,borderRadius:5,mt:1}}/><Typography variant="body2" sx={{mt:1}}>{slaComponentDetail.detail}</Typography><Typography variant="body2" sx={{mt:1}}>Peso no índice: {slaComponentDetail.weight}% · contribuição ponderada: {(slaComponentDetail.score*slaComponentDetail.weight/100).toLocaleString("pt-BR",{maximumFractionDigits:2})} pontos.</Typography></CardContent></Card>}
           <Typography variant="body2" color="text.secondary">Este painel detalha somente o componente selecionado. Para consultar as regras gerais de cálculo, abra a metodologia.</Typography>
           <Button variant="outlined" onClick={()=>{setSlaComponentDetail(null);setSlaInfoDrawerOpen(true)}}>Ver metodologia completa</Button>
         </Stack>
-      </Drawer>
-      <Drawer anchor="right" open={slaInfoDrawerOpen} onClose={()=>setSlaInfoDrawerOpen(false)} slotProps={{paper:{sx:detailDrawerPaperSx}}}>
-        <DetailPanelHeader eyebrow="Metodologia" title="SLA × OLA · Suporte x Desenvolvimento" onClose={()=>setSlaInfoDrawerOpen(false)}/>
-        <Stack spacing={1.5} sx={{p:2}}>
+      </DetailDrawer>
+      <DetailDrawer
+        open={slaInfoDrawerOpen}
+        onClose={()=>setSlaInfoDrawerOpen(false)}
+        eyebrow="Metodologia"
+        title="SLA × OLA · Suporte x Desenvolvimento"
+      >
+        <Stack spacing={1.5}>
           <Alert severity="info" variant="outlined">Análise preliminar, dependente da qualidade dos vínculos e timestamps disponíveis.</Alert>
           <DetailSection title="Etapas da linha do tempo">
             <DetailFieldGrid fields={[
@@ -978,30 +1004,45 @@ export function Coordination() {
           </DetailSection>}
           <Typography variant="body2" color="text.secondary">Feriados, pausas e exceções precisam ser validados antes de tratar os resultados como SLA oficial.</Typography>
         </Stack>
-      </Drawer>
-      <Drawer anchor="right" open={Boolean(slaDetail)} onClose={()=>setSlaDetail(null)} slotProps={{ paper:{ sx:detailDrawerPaperSx } }}>
-        <DetailPanelHeader eyebrow="SLA × OLA" title={slaDetail?.title ?? "Detalhes"} identifier={slaDetail ? `${slaDetail.rows.length} item(ns)` : undefined} onClose={()=>setSlaDetail(null)} />
-        <Stack spacing={1.2} sx={{ p:2 }}>{slaDetail?.rows.map((row)=><Button key={row.movideskId} variant="outlined" onClick={()=>navigate(`/tickets?movidesk=${row.movideskId}`)} sx={{ textTransform:"none", textAlign:"left", justifyContent:"flex-start", p:1.25 }}><Box><Typography sx={{fontWeight:800}}>#{row.movideskId} · {row.subject}</Typography><Typography variant="caption" color="text.secondary">{[row.client,row.owner,row.urgency,`Task #${row.taskNumber}`].filter(Boolean).join(" · ")}</Typography><Typography variant="caption" sx={{display:"block",mt:.35}}>Suporte {formatHours(row.supportMinutes)} · Desenvolvimento {formatHours(row.factoryMinutes ?? 0)} · Total {formatHours(row.totalMinutes ?? 0)}</Typography></Box></Button>)}</Stack>
-      </Drawer>
-      <Drawer anchor="right" open={Boolean(csatDetailTitle)} onClose={closeCsatDetails} slotProps={{ paper:{ sx:detailDrawerPaperSx } }}>
-        <DetailPanelHeader eyebrow="CSAT" title={csatDetailTitle || "Avaliações"} identifier={csatDetail ? `${csatDetail.total} resposta(s)` : undefined} onClose={closeCsatDetails} />
-        {csatDetailError && <Alert severity="error" sx={{ m: 2 }}>{csatDetailError}</Alert>}
-        {csatDetail && !csatDetail.items.length && <Alert severity="info" sx={{ m: 2 }}>Nenhuma avaliação no recorte.</Alert>}
-        {csatDetailLoading ? <Box sx={{py:8,display:"grid",placeItems:"center"}}><CircularProgress/></Box> : <Stack spacing={1.2} sx={{p:2}}>{csatDetail?.items.map((item)=><Button key={item.id} variant="outlined" onClick={()=>item.ticketId&&navigate(`/tickets?movidesk=${item.ticketId}`)} sx={{textTransform:"none",textAlign:"left",justifyContent:"flex-start",p:1.25}}><Box><Stack direction="row" spacing={1} sx={{alignItems:"center"}}><Typography sx={{fontWeight:800}}>#{item.ticketId} · {item.subject}</Typography><Chip size="small" label={item.value ?? "—"}/></Stack><Typography variant="caption" color="text.secondary">{[item.client,item.owner,item.service].filter(Boolean).join(" · ")}</Typography>{item.commentary&&<Typography variant="body2" sx={{mt:.65}}>{item.commentary}</Typography>}</Box></Button>)}{csatDetail?.truncated&&<Alert severity="info">Recorte limitado aos 500 registros mais recentes.</Alert>}</Stack>}
-      </Drawer>
-      <Drawer anchor="right" open={Boolean(detailTitle)} onClose={closeDetails} slotProps={{ paper: { sx: detailDrawerPaperSx } }}>
-        <DetailPanelHeader eyebrow="Coordenação" title={detailTitle || "Detalhes"} identifier={details ? `${details.total} item(ns) no recorte · ${details.loaded ?? (details.tickets.length + details.workItems.length)} carregado(s)` : undefined} onClose={closeDetails} />
-        {detailLoading ? <Box sx={{ py: 8, display: "grid", placeItems: "center" }}><CircularProgress /></Box> : detailError ? <Alert severity="error" sx={{m:2}}>{detailError}</Alert> : details ? (
+      </DetailDrawer>
+      <DetailDrawer
+        open={Boolean(slaDetail)}
+        onClose={()=>setSlaDetail(null)}
+        eyebrow="SLA × OLA"
+        title={slaDetail?.title ?? "Detalhes"}
+        subtitle={slaDetail ? `${slaDetail.rows.length} item(ns)` : undefined}
+      >
+        <Stack spacing={1.2}>{slaDetail?.rows.map((row)=><Button key={row.movideskId} variant="outlined" onClick={()=>navigate(`/tickets?movidesk=${row.movideskId}`)} sx={{ textTransform:"none", textAlign:"left", justifyContent:"flex-start", p:1.25 }}><Box><Typography sx={{fontWeight:800}}>#{row.movideskId} · {row.subject}</Typography><Typography variant="caption" color="text.secondary">{[row.client,row.owner,row.urgency,`Task #${row.taskNumber}`].filter(Boolean).join(" · ")}</Typography><Typography variant="caption" sx={{display:"block",mt:.35}}>Suporte {formatHours(row.supportMinutes)} · Desenvolvimento {formatHours(row.factoryMinutes ?? 0)} · Total {formatHours(row.totalMinutes ?? 0)}</Typography></Box></Button>)}</Stack>
+      </DetailDrawer>
+      <DetailDrawer
+        open={Boolean(csatDetailTitle)}
+        onClose={closeCsatDetails}
+        eyebrow="CSAT"
+        title={csatDetailTitle || "Avaliações"}
+        subtitle={csatDetail ? `${csatDetail.total} resposta(s)` : undefined}
+      >
+        {csatDetailError && <Alert severity="error">{csatDetailError}</Alert>}
+        {csatDetail && !csatDetail.items.length && <Alert severity="info">Nenhuma avaliação no recorte.</Alert>}
+        {csatDetailLoading ? <Box sx={{py:8,display:"grid",placeItems:"center"}}><CircularProgress/></Box> : <Stack spacing={1.2}>{csatDetail?.items.map((item)=><Button key={item.id} variant="outlined" onClick={()=>item.ticketId&&navigate(`/tickets?movidesk=${item.ticketId}`)} sx={{textTransform:"none",textAlign:"left",justifyContent:"flex-start",p:1.25}}><Box><Stack direction="row" spacing={1} sx={{alignItems:"center"}}><Typography sx={{fontWeight:800}}>#{item.ticketId} · {item.subject}</Typography><Chip size="small" label={item.value ?? "—"}/></Stack><Typography variant="caption" color="text.secondary">{[item.client,item.owner,item.service].filter(Boolean).join(" · ")}</Typography>{item.commentary&&<Typography variant="body2" sx={{mt:.65}}>{item.commentary}</Typography>}</Box></Button>)}{csatDetail?.truncated&&<Alert severity="info">Recorte limitado aos 500 registros mais recentes.</Alert>}</Stack>}
+      </DetailDrawer>
+      <DetailDrawer
+        open={Boolean(detailTitle)}
+        onClose={closeDetails}
+        eyebrow="Coordenação"
+        title={detailTitle || "Detalhes"}
+        subtitle={details ? `${details.total} item(ns) no recorte · ${details.loaded ?? (details.tickets.length + details.workItems.length)} carregado(s)` : undefined}
+      >
+        {detailLoading ? <Box sx={{ py: 8, display: "grid", placeItems: "center" }}><CircularProgress /></Box> : detailError ? <Alert severity="error">{detailError}</Alert> : details ? (
           <Stack spacing={2}>
             {details.truncated && <Alert severity="info">Este recorte possui {details.total} item(ns). Exibindo {details.loaded ?? (details.tickets.length + details.workItems.length)} registro(s) carregado(s).</Alert>}
-            {details.tickets.length > 0 && <ExportTicketsButton tickets={details.tickets.map((ticket) => ({ ...ticket, service: [ticket.serviceFirstLevel, ticket.serviceSecondLevel, ticket.serviceThirdLevel].filter(Boolean).join(" » ") || ticket.service }))} title={detailTitle || "Recorte operacional"} subtitle="Central da Coordenação · recorte para análise" />}
-            {details.tickets.length > 0 && <DetailSection title="Atendimentos Movidesk"><Stack spacing={1}>{details.tickets.map((ticket) => (
-              <Button key={ticket.movideskId} variant="outlined" onClick={() => navigate(`/tickets?movidesk=${ticket.movideskId}`)} sx={{ justifyContent: "flex-start", textTransform: "none", textAlign: "left", p: 1.25 }}>
-                <Box sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 800 }}>#{ticket.movideskId} · {ticket.subject}</Typography><Typography variant="caption" color="text.secondary">{[ticket.status, ticket.urgency, ticket.client, ticket.owner].filter(Boolean).join(" · ")}</Typography>
-                {(ticket.serviceThirdLevel || ticket.serviceSecondLevel || ticket.serviceFirstLevel || ticket.service) && <Typography variant="caption" color="primary.main" sx={{ display: "block", mt: .35 }}>{[ticket.serviceFirstLevel, ticket.serviceSecondLevel, ticket.serviceThirdLevel].filter(Boolean).join(" » ") || ticket.service}</Typography>}
-                {(ticket.category || ticket.cause) && <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{[ticket.category, ticket.cause].filter(Boolean).join(" · ")}</Typography>}</Box>
-              </Button>
-            ))}</Stack></DetailSection>}
+            {details.tickets.length > 0 && <DetailSection title="Atendimentos Movidesk">
+              <TicketDrilldownExplorer key={detailTitle} initialVisible={30}
+                tickets={details.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
+                actions={() => <ExportTicketsButton
+                  tickets={details.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
+                  title={detailTitle || "Recorte operacional"} subtitle="Central da Coordenação · recorte para análise" />}
+                extra={ticket => ticket.cause && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .65 }}>{ticket.cause}</Typography>} />
+            </DetailSection>}
             {details.workItems.length > 0 && <DetailSection title="Work Items Azure"><Stack spacing={1}>{details.workItems.map((item) => (
               <Button key={item.id} variant="outlined" onClick={() => navigate(item.workItemType.toLocaleLowerCase("pt-BR").includes("apoio") ? `/apoios?task=${item.id}` : item.workItemType.toLocaleLowerCase("pt-BR").includes("evolu") ? `/evolucoes?task=${item.id}` : `/correcoes?task=${item.id}`)} sx={{ justifyContent: "flex-start", textTransform: "none", textAlign: "left", p: 1.25 }}>
                 <Box sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 800 }}>#{item.id} · {item.title}</Typography><Typography variant="caption" color="text.secondary">{[item.workItemType, item.state, item.client, item.assignedToName ?? "Sem responsável"].filter(Boolean).join(" · ")}</Typography></Box>
@@ -1011,7 +1052,7 @@ export function Coordination() {
             {details.analyst && <DetailSection title="Escopo do analista"><DetailFieldGrid fields={[["Analista", details.analyst], ["Total carregado", details.total]]} /></DetailSection>}
           </Stack>
         ) : null}
-      </Drawer>
+      </DetailDrawer>
     </Box>
   );
 }

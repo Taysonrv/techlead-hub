@@ -272,7 +272,6 @@ function AuthenticatedLayout({
                   letterSpacing: ".015em",
                   fontWeight: 800,
                 },
-                "& .MuiDrawer-paperAnchorRight": { contain: "paint" },
                 "& .MuiAlert-root": { contain: "paint" },
                 "& .recharts-wrapper, & .recharts-surface": {
                   textRendering: "geometricPrecision",

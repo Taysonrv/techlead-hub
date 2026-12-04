@@ -73,7 +73,7 @@ export class CoordinationService {
             orderBy: [{ urgency: "desc" }, { lastUpdate: "asc" }],
             take: fetchLimit,
             select: {
-              movideskId: true, subject: true, status: true, urgency: true, client: true,
+              movideskId: true, subject: true, status: true, baseStatus: true, urgency: true, client: true,
               owner: true, lastUpdate: true, dueDate: true, taskNumber: true,
               registeredVersion: true, deliveredVersion: true,
               service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
@@ -171,7 +171,7 @@ export class CoordinationService {
       where,
       orderBy: [{ createdDate: "desc" }],
       take: 1000,
-      select: { movideskId: true, protocol: true, subject: true, status: true, urgency: true, client: true, owner: true, createdDate: true, lastUpdate: true, taskNumber: true, taskStatus: true, taskTitle: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true, category: true, cause: true },
+      select: { movideskId: true, protocol: true, subject: true, status: true, baseStatus: true, urgency: true, client: true, owner: true, createdDate: true, lastUpdate: true, taskNumber: true, taskStatus: true, taskTitle: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true, category: true, cause: true },
     });
     const linkedTickets = tickets.filter(t => t.taskNumber !== null);
     const taskIds = [...new Set(linkedTickets.map(t => t.taskNumber).filter((id): id is number => id !== null))];

@@ -1,13 +1,13 @@
+import { DetailDrawer } from "./DetailDrawer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BomJesusExecutiveDashboard, type BomJesusExecutiveAudit } from "./BomJesusExecutiveDashboard";
 import { ClientManagementOverview, ClientManagementRankings, ClientManagementTickets, ClientManagementPivot, type ClientManagementTicket, type ClientInspect } from "./ClientManagementViews";
 import { TicketDrilldownExplorer } from "./TicketDrilldownExplorer";
 import { ExecutiveSection } from "./ExecutiveSection";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
 import { aliareColors } from "../theme/theme";
 import { useNavigate } from "react-router-dom";
 import { DashboardOutlined, EmojiEventsOutlined, FormatListBulletedOutlined, AccountTreeOutlined, FactCheckOutlined, FileDownloadOutlined, RefreshOutlined } from "@mui/icons-material";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, Drawer, Stack, Tab, Tabs, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, Stack, Tab, Tabs, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { api, getApiErrorMessage } from "../services/api";
 import { allCoordinationClients, coordinationClientLabel, formatCoordinationRange, groupCoordinationTimeline, type CoordinationFilterValues } from "../utils/coordinationPeriod";
 
@@ -178,25 +178,20 @@ export function ClientExecutiveReportPanel({ filters }: { filters: CoordinationF
       </AccordionDetails></Accordion>
         </>}
       </>}
-  <Drawer anchor="right" open={Boolean(insight)} onClose={()=>setInsight(null)}
-    slotProps={{paper:{sx:detailDrawerPaperSx}}}>
-    <Box sx={{p:2.5,height:"100%",overflowY:"auto"}}>
-      <Stack direction="row" sx={{alignItems:"center",justifyContent:"space-between",gap:1,mb:2}}>
-        <Box sx={{minWidth:0}}>
-          <Typography variant="h6" sx={{fontWeight:750}}>{insight?.title||"Atendimentos do indicador"}</Typography>
-          <Typography variant="caption" color="text.secondary">
-            {insight?.tickets.length ?? 0} tickets · {report?.clientFilter} · {formatCoordinationRange(filters)}
-          </Typography>
-        </Box>
-        <Button size="small" onClick={()=>setInsight(null)}>Fechar</Button>
-      </Stack>
+  <DetailDrawer
+    open={Boolean(insight)}
+    onClose={()=>setInsight(null)}
+    title={insight?.title ?? "Atendimentos do indicador"}
+    subtitle={[report?.clientFilter, formatCoordinationRange(filters)].filter(Boolean).join(" · ")}
+  >
+    <Box sx={{ minWidth: 0 }}>
       {insight&&<TicketDrilldownExplorer key={insight.title+"-"+insight.tickets.length}
         initialVisible={70}
         tickets={insight.tickets.map(t=>({...t,movideskId:t.id,service:t.serviceContext,baseStatus:t.baseStatus??null}))}
-        onOpen={ticket=>{setInsight(null);navigate("/tickets?movidesk="+ticket.id);}}
+        onSelect={ticket=>{setInsight(null);navigate("/tickets?movidesk="+ticket.id);}}
         emptyLabel="Nenhum atendimento pertence a este segmento do gráfico."/>}
     </Box>
-  </Drawer>
+  </DetailDrawer>
   <Dialog open={Boolean(selectedHistory)} onClose={() => setSelectedHistory(null)} fullWidth maxWidth="md">
     <DialogTitle>Histórico observado de categorias · Ticket {selectedHistory?.id}</DialogTitle>
     <DialogContent>

@@ -1,6 +1,7 @@
+import { DetailDrawer } from "../components/DetailDrawer";
 import { useTheme } from "@mui/material/styles";
 import { ArrowBackRounded, ForumOutlined, ReplyOutlined, CloseOutlined, SearchOutlined, Circle, DeleteOutlineRounded, StarOutlineRounded, VolumeOffOutlined, GroupsOutlined, PersonOutlineRounded, BoltOutlined, AssignmentTurnedInOutlined, AlternateEmailOutlined, KeyboardArrowDownRounded } from "@mui/icons-material";
-import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, FormControlLabel, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popover, Skeleton, Snackbar, Stack, TextField, Typography, useMediaQuery } from "@mui/material";
+import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popover, Skeleton, Snackbar, Stack, TextField, Typography, useMediaQuery } from "@mui/material";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../services/api";
@@ -515,15 +516,13 @@ export function Chat() {
     {selected?.type === "CONTEXT" && selectedId && <IncidentActionsPanel channelId={selectedId} open={incidentActionsOpen} onClose={() => setIncidentActionsOpen(false)} />}
     {selectedId && <ChatHistorySearch channelId={selectedId} open={historySearchOpen} onClose={() => setHistorySearchOpen(false)} />}
     {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
-    <Drawer anchor="right" open={compactContext && conversationInfoOpen && Boolean(selected)} onClose={() => setConversationInfoOpen(false)}
-      sx={{ display: { xs: "block", lg: "none" } }}
-      slotProps={{ paper: { sx: { width: { xs: "min(92vw, 360px)", sm: 380 }, maxWidth: "100vw", p: 2, bgcolor: "background.paper" } } }}>
+    <DetailDrawer
+      open={compactContext && conversationInfoOpen && Boolean(selected)}
+      onClose={() => setConversationInfoOpen(false)}
+      compact
+      title="Informações da conversa"
+    >
       <Stack spacing={2}>
-        <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between" }}>
-          <Typography variant="h6" sx={{ fontWeight: 800 }}>Informações da conversa</Typography>
-          <IconButton aria-label="Fechar informações" onClick={() => setConversationInfoOpen(false)}><CloseOutlined /></IconButton>
-        </Stack>
-        <Divider />
         {selected && <>
           <Typography sx={{ fontWeight: 800 }}>{selected.name}</Typography>
           <Chip size="small" label={selected.type === "CONTEXT" ? "Sala de incidente" : selected.type === "DIRECT" ? "Conversa direta" : "Canal da equipe"} sx={{ alignSelf: "flex-start" }} />
@@ -535,7 +534,7 @@ export function Chat() {
           <Button variant="outlined" onClick={() => { setConversationInfoOpen(false); setHistorySearchOpen(true); }}>Pesquisar histórico</Button>
         </>}
       </Stack>
-    </Drawer>
+    </DetailDrawer>
     <Paper elevation={0} sx={{
       display: "grid",
       gridTemplateColumns: {

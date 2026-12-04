@@ -1,3 +1,4 @@
+import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
 import { FavoriteAction } from "../components/FavoriteAction";
@@ -17,7 +18,6 @@ import {
   MenuItem,
   Select,
   Divider,
-  Drawer,
   IconButton,
   Snackbar,
   Stack,
@@ -50,7 +50,7 @@ import { getTicketSnapshot, getTicketSnapshotState, subscribeTicketSnapshotRefre
 import { PeriodFilter } from "../components/PeriodFilter";
 import { PageHeader } from "../components/PageHeader";
 import { ContentState } from "../components/ContentState";
-import { analyticalPanelSx, detailDrawerPaperSx } from "../theme/layoutTokens";
+import { analyticalPanelSx } from "../theme/layoutTokens";
 import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
 import { useFilters } from "../context/FiltersContext";
@@ -2032,19 +2032,20 @@ export function Dashboard() {
       {/* =================================================
           DRAWER - TASKS DE DESENVOLVIMENTO
       ================================================= */}
-      <Drawer anchor="right" open={Boolean(developmentDrilldown)} onClose={() => setDevelopmentDrilldown(null)} slotProps={{ paper: { sx: detailDrawerPaperSx } }}>
-        <Box sx={{ width: "100%", minWidth: 0, boxSizing: "border-box", p: 2.5 }}>
+      <DetailDrawer
+        open={Boolean(developmentDrilldown)}
+        onClose={() => setDevelopmentDrilldown(null)}
+        eyebrow="Desenvolvimento"
+        title={developmentDrilldown?.title ?? "Tarefas do recorte"}
+        subtitle={developmentDrilldown?.subtitle}
+        actions={developmentDrilldown && <>
+          <Chip size="small" label={developmentDrilldown.items.length + " tarefa(s)"} variant="outlined" />
+          <Box><ExportTicketsButton tickets={developmentDrilldown.items} title={developmentDrilldown.title} subtitle={developmentDrilldown.subtitle} /></Box>
+          <Button size="small" onClick={() => navigate(developmentDrilldown.destinationPath)}>{developmentDrilldown.destinationLabel}</Button>
+        </>}
+      >
+        <Box sx={{ minWidth: 0 }}>
           {developmentDrilldown && <>
-            <Stack direction="row" sx={{justifyContent:"space-between",alignItems:"flex-start",gap:2}}>
-              <Box><Typography variant="h6" sx={{fontWeight:800}}>{developmentDrilldown.title}</Typography><Typography variant="body2" color="text.secondary">{developmentDrilldown.subtitle}</Typography></Box>
-              <IconButton size="small" onClick={()=>setDevelopmentDrilldown(null)}>✕</IconButton>
-            </Stack>
-            <Stack direction="row" spacing={1} useFlexGap sx={{mt:2,mb:2,alignItems:"center",flexWrap:"wrap"}}>
-              <Chip size="small" label={developmentDrilldown.items.length + " task(s)"} variant="outlined"/>
-              <Box sx={{minWidth:150}}><ExportTicketsButton tickets={developmentDrilldown.items} title={developmentDrilldown.title} subtitle={developmentDrilldown.subtitle}/></Box>
-              <Button size="small" onClick={()=>navigate(developmentDrilldown.destinationPath)}>{developmentDrilldown.destinationLabel}</Button>
-            </Stack>
-            <Divider/>
             {developmentDrilldown.items.length===0 && <Alert severity="info" sx={{mt:2}}>Nenhuma Task encontrada.</Alert>}
             {developmentDrilldown.items.map(item=><Box key={item.id} sx={{py:1.6,borderBottom:"1px solid",borderColor:"divider"}}>
               <Stack direction="row" spacing={1} sx={{justifyContent:"space-between",alignItems:"flex-start"}}>
@@ -2060,138 +2061,31 @@ export function Dashboard() {
             </Box>)}
           </>}
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
       {/* =================================================
           DRAWER - LISTAGEM
       ================================================= */}
 
-      <Drawer
-        anchor="right"
-        open={
-          Boolean(
-            drilldown
-          ) &&
-          !selectedTicket
-        }
-        onClose={() =>
-          setDrilldown(null)
-        }
-      slotProps={{ paper: { sx: detailDrawerPaperSx } }}
+      <DetailDrawer
+        open={Boolean(drilldown) && !selectedTicket}
+        onClose={() => setDrilldown(null)}
+        title={drilldown?.title ?? "Atendimentos"}
+        subtitle={drilldown?.subtitle}
+        actions={drilldown && <>
+          <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle} /></Box>
+          <Button size="small" onClick={() => navigate(drilldown.destinationPath ?? "/tickets")}>{drilldown.destinationLabel ?? "Ir para Tickets"}</Button>
+        </>}
       >
-        <Box
-          sx={{
-            width: "100%",
-            minWidth: 0,
-            boxSizing: "border-box",
-
-            p: 2.5,
-          }}
-        >
-          {drilldown && (
-            <>
-              <Stack
-                direction="row"
-                sx={{
-                  justifyContent:
-                    "space-between",
-
-                  alignItems:
-                    "flex-start",
-
-                  gap: 2,
-                }}
-              >
-                <Box>
-                  <Typography
-                    variant="h6"
-                  sx={{ fontWeight: 800 }}
-                  >
-                    {
-                      drilldown.title
-                    }
-                  </Typography>
-
-                  {drilldown.subtitle && (
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                    >
-                      {
-                        drilldown.subtitle
-                      }
-                    </Typography>
-                  )}
-                </Box>
-
-                <IconButton
-                  size="small"
-                  onClick={() =>
-                    setDrilldown(
-                      null
-                    )
-                  }
-                >
-                  ✕
-                </IconButton>
-              </Stack>
-
-              <Stack
-                direction="row"
-                spacing={1}
-                sx={{
-                  mt: 2,
-                  mb: 2,
-                  alignItems:
-                    "center",
-                }}
-              >
-                <Chip
-                  size="small"
-                  label={`${drilldown.tickets.length} ticket(s)`}
-                  variant="outlined"
-                />
-
-                <ExportTicketsButton
-                  tickets={drilldown.tickets}
-                  title={drilldown.title}
-                  subtitle={drilldown.subtitle}
-                />
-
-                <Button
-                  size="small"
-                  onClick={() => navigate(drilldown.destinationPath ?? "/tickets")}
-                >
-                  {drilldown.destinationLabel ?? "Ir para Tickets"}
-                </Button>
-              </Stack>
-
-              <Divider />
-
-              {drilldown.tickets.length ===
-                0 && (
-                <Alert
-                  severity="info"
-                  sx={{
-                    mt: 2,
-                  }}
-                >
-                  Nenhum ticket encontrado.
-                </Alert>
-              )}
-
-              <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets} onSelect={(ticket)=>setSelectedTicket(ticket)} onOpen={(ticket)=>openMovideskTicket(ticket)} />
-            </>
-          )}
-        </Box>
-      </Drawer>
+        {drilldown && <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
+          onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
+      </DetailDrawer>
 
       {/* =================================================
           DRAWER - DETALHE DO TICKET
       ================================================= */}
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={Boolean(
           selectedTicket
         )}
@@ -2200,60 +2094,12 @@ export function Dashboard() {
             null
           )
         }
-      slotProps={{ paper: { sx: detailDrawerPaperSx } }}
+        title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
+        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
       >
-        <Box
-          sx={{
-            width: "100%",
-            minWidth: 0,
-            boxSizing: "border-box",
-
-            p: 2.5,
-          }}
-        >
+        <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
             <>
-              <Stack
-                direction="row"
-                sx={{
-                  justifyContent:
-                    "space-between",
-                  alignItems:
-                    "flex-start",
-                  gap: 2,
-                }}
-              >
-                <Box>
-                  <Typography
-                    variant="h6"
-                  sx={{ fontWeight: 800 }}
-                  >
-                    Ticket #
-                    {
-                      selectedTicket.movideskId
-                    }
-                  </Typography>
-
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                  >
-                    {selectedTicket.protocol ??
-                      "Sem protocolo"}
-                  </Typography>
-                </Box>
-
-                <IconButton
-                  size="small"
-                  onClick={() =>
-                    setSelectedTicket(
-                      null
-                    )
-                  }
-                >
-                  ✕
-                </IconButton>
-              </Stack>
 
               <Stack
                 direction="row"
@@ -2574,7 +2420,7 @@ export function Dashboard() {
             </>
           )}
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
       <Snackbar
         open={Boolean(copyMessage)}
