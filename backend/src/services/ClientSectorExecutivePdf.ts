@@ -1,4 +1,4 @@
-import { sectorEvidenceLabels, sectorTaskKindLabel, type SectorGapKey } from "../domain/ClientSectorReport";
+import { sectorAdjustmentPeriodNote, sectorEvidenceLabels, sectorTaskKindLabel, type SectorGapKey } from "../domain/ClientSectorReport";
 import { buildClientSectorBrief, sectorMonthLabel, sectorNumber } from "../domain/ClientSectorReportBrief";
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
 import { normalizeDomainText } from "../domain/TicketClassificationRules";
@@ -189,7 +189,7 @@ function summaryPage(commands: Commands, report: SectorReportDocument, brief: Br
     ["Pendências atuais", s.open, navy],
     ["Críticos em aberto", s.criticalOpen, s.criticalOpen ? amber : navy],
     ["Correções entregues", s.corrections, teal],
-    ["Evoluções entregues", s.evolutions, teal],
+    ["Ajustes no período", s.adjustments, teal],
   ];
   const cardWidth = (width - 4 * 10) / 5;
   metrics.forEach(([label, value, color], index) => {
@@ -217,7 +217,7 @@ function summaryPage(commands: Commands, report: SectorReportDocument, brief: Br
   fillRect(commands, margin, 112, width, .7, line);
   heading(commands, "Perfil dos chamados", margin, 91);
   const profile: Array<[string, number]> = [
-    ["Suporte", s.support], ["Bugs", s.bug], ["Melhorias", s.improvement], ["Adequações", s.adaptation],
+    ["Suporte", s.support], ["Bugs", s.bug], ["Ajustes", s.improvement + s.adaptation],
     ["Outros", s.opened - s.support - s.bug - s.improvement - s.adaptation],
   ];
   profile.forEach(([label, total], index) => {
@@ -225,10 +225,6 @@ function summaryPage(commands: Commands, report: SectorReportDocument, brief: Br
     text(commands, label, x, 66, 10, false, muted);
     right(commands, sectorNumber(total), x + width / profile.length - 17, 65, 13, true, navy);
   });
-  if (brief.adaptationsByEvidence) {
-    text(commands, "Chamados de adequação identificados pelo cruzamento com tarefas (" + sectorNumber(brief.adaptationsByEvidence) + ")",
-      margin, 49, 8.8, false, muted);
-  }
 }
 
 function prioritiesPage(commands: Commands, report: SectorReportDocument, brief: Brief) {
@@ -282,7 +278,7 @@ function prioritiesPage(commands: Commands, report: SectorReportDocument, brief:
   });
 }
 
-function deliveriesPage(commands: Commands, report: SectorReportDocument, brief: Brief) {
+function deliveriesPage(commands: Commands, report: SectorReportDocument) {
   const s = report.summary;
   const deliveries = report.deliveries.slice(0, 6);
   heading(commands, "Entregas mais recentes", margin, 464);
@@ -294,11 +290,12 @@ function deliveriesPage(commands: Commands, report: SectorReportDocument, brief:
     task.closedAt ? day(coordinationDayKey(new Date(task.closedAt))) : "",
   ]), 42, "Sem entregas com versão registrada no recorte.");
   const withoutVersion = s.evolutionsConcluded - s.evolutions;
-  if (s.evolutionsConcluded) {
+  if (s.adjustments) {
     const versionNote = withoutVersion ? " | " + sectorNumber(withoutVersion) + " com versão a confirmar" : "";
-    block(commands, sectorNumber(s.evolutionsConcluded) + " evoluções concluídas" + versionNote,
+    block(commands, sectorNumber(s.evolutionsConcluded) + " ajustes concluídos" + versionNote,
       margin, 135, 459, 10, 2, true, navy);
-    text(commands, brief.evolutionNatureSummary, margin, 114, 9.8, false, muted);
+    text(commands, sectorNumber(s.adjustments - s.evolutionsConcluded) + " registrados como demanda no período",
+      margin, 114, 9.8, false, muted);
   }
 
   const x = 521;
@@ -339,19 +336,18 @@ function deliveriesPage(commands: Commands, report: SectorReportDocument, brief:
 function evolutionPage(commands: Commands, report: SectorReportDocument, brief: Brief) {
   const months = report.monthly.slice(-12);
   heading(commands, "Histórico mensal de chamados e entregas", margin, 464);
-  text(commands, "Aberturas por tipo no Movidesk e conclusões com versão no Azure", margin, 446, 10, false, muted);
+  text(commands, "Chamados abertos no Movidesk, correções entregues e ajustes do período", margin, 446, 10, false, muted);
   table(commands, margin, 427, [
-    { label: "Mês", width: 108 }, { label: "Aberturas", width: 79, align: "right" },
-    { label: "Suporte", width: 68, align: "right" }, { label: "Bugs", width: 62, align: "right" },
-    { label: "Melhorias", width: 77, align: "right" }, { label: "Adequações", width: 83, align: "right" },
-    { label: "Outras", width: 68, align: "right" }, { label: "Correções", width: 102, align: "right" },
-    { label: "Evoluções", width: 111, align: "right" },
+    { label: "Mês", width: 108 }, { label: "Aberturas", width: 102, align: "right" },
+    { label: "Suporte", width: 96, align: "right" }, { label: "Bugs", width: 80, align: "right" },
+    { label: "Outros", width: 85, align: "right" }, { label: "Correções entregues", width: 150, align: "right" },
+    { label: "Ajustes", width: 137, align: "right" },
   ], months.map(row => [
-    sectorMonthLabel(row.month), row.total, row.support, row.bug, row.improvement,
-    row.adaptation, row.other, row.corrections, row.evolutions,
+    sectorMonthLabel(row.month), row.total, row.support, row.bug, row.other, row.corrections, row.adjustments,
   ]), 23, "Sem meses observados no período.");
   const noteY = 427 - 24 - 23 * months.length - 30;
   block(commands, brief.trend, margin, Math.max(76, noteY), width, 10, 2, true);
+  block(commands, sectorAdjustmentPeriodNote, margin, noteY - 21, width, 9, 2, false, muted);
   if (report.monthly.length > months.length) text(commands, "Últimos 12 meses. O histórico completo está no Excel.", margin, 55, 9, false, muted);
 }
 
@@ -408,7 +404,7 @@ export function exportClientSectorExecutivePdf(report: SectorReportDocument) {
     ["Resumo executivo", commands => summaryPage(commands, report, brief)],
     ["Evolução do setor", commands => evolutionPage(commands, report, brief)],
     ["Prioridades da coordenação", commands => prioritiesPage(commands, report, brief)],
-    ["Entregas e conferência", commands => deliveriesPage(commands, report, brief)],
+    ["Entregas e conferência", commands => deliveriesPage(commands, report)],
     ["Recorrência e evidências", commands => recurrencePage(commands, report)],
     ["Plano de acompanhamento", commands => followUpPage(commands, report, brief)],
   ];
