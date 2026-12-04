@@ -223,24 +223,37 @@ export function coordinationTicketScope(): Prisma.TicketWhereInput {
   return ticketOperationalScope();
 }
 
-/** Identidades Azure usadas para atribuir Correções Clientes e APOIOs ao suporte. */
-export const AZURE_SUPPORT_CREATORS = [
-  ...SUPPORT_ANALYSTS,
-  ...SUPPORT_ANALYSTS.map((name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")),
-  "Alan Neto", "Renan Sousa", "Tayson Araujo",
+/** Criadores de APOIO e Correção Clientes que entram nos avisos automáticos. */
+const TASK_NOTIFICATION_CREATORS = [
+  { name: "TAYSON ALVES DE ARAUJO", aliases: ["Tayson Araujo"] },
+  { name: "RENAN BRENO CARVALHO", aliases: ["Renan Sousa", "Renan Breno"] },
+  { name: "ALAN KARDEK DA SILVA BARROS NETO", aliases: ["Alan Neto", "Alan Kardek"] },
+  { name: "LUIZ ANTÔNIO COSTA CUNHA", aliases: ["Luiz Antônio"] },
 ] as const;
+
+function azureNameVariants(names: readonly string[]) {
+  return [...new Set(names.flatMap(name => [
+    name,
+    name.normalize("NFD").replace(/[\u0300-\u036f]/g, ""),
+  ]))];
+}
+
+export const AZURE_SUPPORT_CREATORS = azureNameVariants([
+  ...SUPPORT_ANALYSTS,
+  ...TASK_NOTIFICATION_CREATORS.flatMap(({ aliases }) => [...aliases]),
+]);
+
+const azureTaskNotificationCreators = azureNameVariants(TASK_NOTIFICATION_CREATORS.flatMap(({ name, aliases }) => [name, ...aliases]));
+const supportTaskTypes = [AZURE_PRODUCTIVITY_TYPES.correction, AZURE_PRODUCTIVITY_TYPES.support];
 
 /** Identidade do criador, sem confundir pessoas com nomes parecidos. */
 export function resolveSupportCreator(value: string | null | undefined): string | null {
-  const normalized = normalizeClientScopeValue(value ?? "");
+  const normalized = normalizeClientScopeValue(value?.replace(/\s*<[^<>]*>\s*$/, "") ?? "");
   const fullName = SUPPORT_ANALYSTS.find(name => normalizeClientScopeValue(name) === normalized);
   if (fullName) return fullName;
-  const aliases: Record<string, string> = {
-    "ALAN NETO": SUPPORT_ANALYSTS[0],
-    "RENAN SOUSA": SUPPORT_ANALYSTS[4],
-    "TAYSON ARAUJO": SUPPORT_ANALYSTS[5],
-  };
-  return aliases[normalized] ?? null;
+  return TASK_NOTIFICATION_CREATORS.find(({ aliases }) => aliases.some(alias =>
+    normalizeClientScopeValue(alias) === normalized,
+  ))?.name ?? null;
 }
 
 export function supportCreatorNames(value: string): string[] {
@@ -248,18 +261,32 @@ export function supportCreatorNames(value: string): string[] {
   return canonical ? [...new Set(AZURE_SUPPORT_CREATORS.filter(name => resolveSupportCreator(name) === canonical))] : [];
 }
 
-export function azureOperationalScope(): Prisma.AzureWorkItemWhereInput {
-  const { correction, evolution, support } = AZURE_PRODUCTIVITY_TYPES;
+export function isSupportTaskNotificationEligible(workItemType: string, createdByName: string | null | undefined) {
+  const creator = resolveSupportCreator(createdByName);
+  const type = normalizeClientScopeValue(workItemType);
+  return TASK_NOTIFICATION_CREATORS.some(({ name }) => name === creator)
+    && supportTaskTypes.some(supportType => normalizeClientScopeValue(supportType) === type);
+}
+
+function azurePortfolioScope(creatorNames: readonly string[]): Prisma.AzureWorkItemWhereInput {
   return {
     client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" },
     OR: [
-      { workItemType: { equals: evolution, mode: "insensitive" } },
+      { workItemType: { equals: AZURE_PRODUCTIVITY_TYPES.evolution, mode: "insensitive" } },
       {
-        workItemType: { in: [correction, support], mode: "insensitive" },
-        createdByName: { in: [...AZURE_SUPPORT_CREATORS], mode: "insensitive" },
+        workItemType: { in: [...supportTaskTypes], mode: "insensitive" },
+        createdByName: { in: [...creatorNames], mode: "insensitive" },
       },
     ],
   };
+}
+
+export function azureOperationalScope(): Prisma.AzureWorkItemWhereInput {
+  return azurePortfolioScope(AZURE_SUPPORT_CREATORS);
+}
+
+export function scopedAzureNotificationWhere(where: Prisma.AzureWorkItemWhereInput): Prisma.AzureWorkItemWhereInput {
+  return { AND: [azurePortfolioScope(azureTaskNotificationCreators), where] };
 }
 
 export function coordinationAzureScope(): Prisma.AzureWorkItemWhereInput {

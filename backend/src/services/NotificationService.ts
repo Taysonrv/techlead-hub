@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { filterKnownProblemsToScope } from "./KnownProblemScopeService";
-import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
+import { scopedAzureNotificationWhere, scopedAzureWhere, scopedTicketWhere, supportCreatorNames } from "../domain/OperationalScope";
 import { canAccessRoutine } from "../middlewares/roleMiddleware";
 import { weeklyQualityReviewService } from "./WeeklyQualityReviewService";
 import {
@@ -193,15 +193,14 @@ export class NotificationService {
     const since = new Date();
     since.setDate(since.getDate() - 45);
 
+    const identityName = { in: [...new Set([user.name, ...supportCreatorNames(user.name)])], mode: "insensitive" as const };
+
     const relatedTickets =
       await prisma.ticket.findMany({
         where: scopedTicketWhere({
           AND: [
             {
-              owner: {
-                equals: user.name,
-                mode: "insensitive",
-              },
+              owner: identityName,
             },
             { isDeleted: false },
             { baseStatus: { in: ["New", "InAttendance", "Stopped"] } },
@@ -232,18 +231,8 @@ export class NotificationService {
 
     const identities = [
       ...(followedRows.length ? [{ id: { in: followedRows.map(row => row.workItemId) } }] : []),
-      {
-        createdByName: {
-          equals: user.name,
-          mode: "insensitive" as const,
-        },
-      },
-      {
-        assignedToName: {
-          equals: user.name,
-          mode: "insensitive" as const,
-        },
-      },
+      { createdByName: identityName },
+      { assignedToName: identityName },
       ...(user.email
         ? [
             {
@@ -274,7 +263,7 @@ export class NotificationService {
     const [workItems, versions, chatMentions, rawKnownProblems, meetingNotifications] =
       await Promise.all([
         prisma.azureWorkItem.findMany({
-          where: scopedAzureWhere({
+          where: scopedAzureNotificationWhere({
             AND: [
               { OR: identities },
               {
