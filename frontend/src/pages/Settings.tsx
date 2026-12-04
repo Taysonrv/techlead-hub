@@ -854,7 +854,7 @@ export function Settings() {
           <TextField fullWidth type="password" label="Nova chave WeatherAPI" value={form.weatherApiKey} disabled={!isAdmin}
             onChange={event=>updateField("weatherApiKey",event.target.value)} autoComplete="new-password"
             placeholder={configuration?.weatherConfigured?"Chave configurada · valor oculto":"Não configurada"}
-            helperText={configuration?.weatherCredentialSource==="environment"?"Chave somente no ambiente deste serviço. Salve uma chave central para disponibilizar também nas instalações Desktop.":"Validada ao salvar e armazenada criptografada no banco. Não é incorporada ao instalador."}/>
+            helperText={configuration?.weatherCredentialSource==="environment"?"O backend tenta compartilhar a chave deste ambiente ao iniciar. O Desktop precisa acessar o mesmo banco e usar a chave de configuração do Hub.":"A chave é validada ao salvar e fica criptografada no banco compartilhado."}/>
         </CardContent></Card>
         <Card
           elevation={0}

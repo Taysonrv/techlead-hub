@@ -72,9 +72,7 @@ export class CalendarWeatherService {
   }
 
   async getForecast(userId: number) {
-    await systemConfigurationService.loadIntoEnvironment();
-    const city = await this.getLocation(userId);
-    const apiKey = process.env.WEATHER_API_KEY?.trim() ?? "";
+    const [city, apiKey] = await Promise.all([this.getLocation(userId), systemConfigurationService.getWeatherApiKey()]);
     if (!apiKey) return { configured: false, city, location: null, days: [] as ForecastDay[] };
     if (!city) return { configured: true, city: null, location: null, days: [] as ForecastDay[] };
 
