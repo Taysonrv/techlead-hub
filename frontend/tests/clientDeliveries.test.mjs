@@ -32,3 +32,12 @@ test('comparação do intervalo usa datas de evento, inclusive resolução de ti
  assert.deepEqual(a.movements.map(m=>[m.current,m.previous]),[[1,1],[1,0],[1,1]]);
  assert.equal(a.movements[1].rate,null);
 });
+test('Clientes usa o intervalo exato e a comparação indicada no seletor',()=>{
+ const previous={start:new Date('2026-09-01T00:00:00-03:00'),end:new Date('2026-09-10T23:59:59.999-03:00')};
+ const a=buildClientDeliveries([row(1,1),row(2,2,{azureClosedAt:'2026-09-10T12:00:00-03:00'}),
+  row(3,3,{azureClosedAt:'2026-09-30T12:00:00-03:00'}),row(4,4,{azureClosedAt:'2026-10-11T00:00:00-03:00'})],
+  start,end,previous);
+ assert.deepEqual(a.delivered.map(item=>item.id),[1]);
+ assert.deepEqual(a.previous.map(item=>item.id),[2]);
+ assert.deepEqual(a.months,[]);
+});

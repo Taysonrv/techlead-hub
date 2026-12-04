@@ -24,6 +24,7 @@ type KpiCardProps = {
   subtitle?: string;
   info?: string;
   infoContent?: ReactNode;
+  footer?: ReactNode;
   icon?: ReactNode;
   progress?: number;
   metadata?: {
@@ -48,6 +49,7 @@ export function KpiCard({
   info,
   metadata,
   infoContent,
+  footer,
   icon,
   progress,
   accent = aliareColors.green,
@@ -101,7 +103,7 @@ export function KpiCard({
         overflow: "hidden",
         width: "100%",
         minWidth: 0,
-        height: density === "compact" ? { xs: 98, md: 104 } : kpiLayout.height,
+        height: footer ? "auto" : density === "compact" ? { xs: 98, md: 104 } : kpiLayout.height,
         "@media (prefers-reduced-motion: reduce)": { transition: "none", "&:hover": { transform: "none" } },
         minHeight: density === "compact" ? { xs: 98, md: 104 } : kpiLayout.height,
         border: "1px solid",
@@ -288,6 +290,7 @@ export function KpiCard({
               {subtitle}
             </Typography>
           ) : null}
+          {footer && <Box sx={{ mt: .65 }}>{footer}</Box>}
         </Box>
       </CardContent>
     </Card>
