@@ -327,6 +327,10 @@ function deliveriesPage(commands: Commands, report: SectorReportDocument) {
     right(commands, sectorNumber(total), 842 - margin, y, 11, true, amber);
     fillRect(commands, x, y - 9, 279, .4, line);
   });
+  if (report.coverage.sectorBySubject) {
+    block(commands, sectorNumber(report.coverage.sectorBySubject) + " chamado(s) incluído(s) pelo assunto.",
+      x, 252 - Math.max(warnings.length, 1) * 24, 279, 9.7, 2, false, muted);
+  }
 
   fillRect(commands, margin, 57, width, 35, surface);
   text(commands, "Detalhes e metodologia em Relatórios Gerenciais > Diagnóstico executivo por setor > Excel interno detalhado.",

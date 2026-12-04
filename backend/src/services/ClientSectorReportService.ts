@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
-import { buildClientSectorReport, sectorOptions, type SectorTicketInput } from "../domain/ClientSectorReport";
+import { buildClientSectorReport, reportSectorKey, sectorOptions, type SectorTicketInput } from "../domain/ClientSectorReport";
 import { resolveSimerClient, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES } from "../domain/OperationalScope";
 
 const ticketFields = {
@@ -23,9 +23,10 @@ export class ClientSectorReportService {
 
   async report(params: { client: string; sector: string; from: string; to: string }) {
     const { tickets, tasks } = await this.load(params.client, true);
-    const option = sectorOptions(params.client, tickets, tasks).find(sector => sector.key === params.sector);
+    const key = reportSectorKey(params.sector);
+    const option = sectorOptions(params.client, tickets, tasks).find(sector => sector.key === key);
     if (!option) return null;
-    return { ...buildClientSectorReport(params, tickets, tasks), sectorLabel: option.label };
+    return { ...buildClientSectorReport({ ...params, sector: key }, tickets, tasks), sectorLabel: option.label };
   }
 
   private async load(client: string, withEvidence: boolean) {

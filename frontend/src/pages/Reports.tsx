@@ -239,7 +239,7 @@ export function Reports() {
                     const value = preview.params[key as FilterKey];
                     return value ? [<Chip key={key} label={label + " · " + value} size="small" variant="outlined" sx={appliedFilterSx} />] : [];
                   })}
-                  {preview.data.kind === "sector" && <Chip label={"Setor · " + preview.data.report.sectorLabel} size="small" variant="outlined" sx={appliedFilterSx} />}
+                  {preview.data.kind === "sector" && <Chip label={"Setor ou serviço · " + preview.data.report.sectorLabel} size="small" variant="outlined" sx={appliedFilterSx} />}
                   {preview.data.kind === "management" && !Object.keys(preview.params).some(key =>
                     key in filterDefinitions && Boolean(preview.params[key as FilterKey])) &&
                     <Typography variant="body2" color="text.secondary">Carteira operacional SIMER</Typography>}

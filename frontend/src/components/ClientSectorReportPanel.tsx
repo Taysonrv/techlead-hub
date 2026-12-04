@@ -23,6 +23,7 @@ type Ticket = {
   id: number; subject: string; openedAt: string; month: string; status: string; open: boolean; kind: Kind;
   category: string | null; routine: string; service: string | null; owner: string | null; cause: string | null;
   priority: string | null; impact: string | null; declaredTaskId: number | null; taskIds: number[];
+  sectorSource?: "area" | "service" | "subject";
   routineSource: "service" | "subject" | "unknown"; classificationReview: { label: string; evidence: string } | null;
   classificationEvidence?: string | null;
   movideskTaskType: string | null; movideskTaskStatus: string | null; movideskTaskVersions: string[];
@@ -108,11 +109,11 @@ export function ClientSectorFilters({ client, sector, clients, disabled, onClien
     <Autocomplete size="small" options={clients} value={client || null} disabled={disabled || !clients.length}
       onChange={(_, value) => { setLoaded(null); setFailure(null); onClient(value ?? ""); }}
       renderInput={params => <TextField {...params} label="Cliente da carteira SIMER" placeholder="Selecionar cliente" />} />
-    <TextField select fullWidth size="small" label="Setor" value={choices.some(item => item.key === sector) ? sector : ""}
+    <TextField select fullWidth size="small" label="Setor ou serviço" value={choices.some(item => item.key === sector) ? sector : ""}
       onChange={event => onSector(event.target.value)} disabled={!choices.length || disabled}
-      helperText={loading ? "Consultando setores…" : client && !message && !choices.length ? "Nenhum setor identificado para este cliente." : undefined}
+      helperText={loading ? "Consultando setores e serviços…" : client && !message && !choices.length ? "Nenhum setor ou serviço identificado para este cliente." : undefined}
       slotProps={{ inputLabel: { shrink: true } }}>
-      <MenuItem value="" disabled>Selecionar setor</MenuItem>
+      <MenuItem value="" disabled>Selecionar setor ou serviço</MenuItem>
       {choices.map(item => <MenuItem key={item.key} value={item.key}>{item.label}</MenuItem>)}
     </TextField>
     {message && <Alert severity="error" sx={{ gridColumn: "1 / -1" }} action={<Button size="small" color="inherit" onClick={() => {
@@ -150,6 +151,8 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
   const ticketIds = (tickets: Ticket[]) => tickets.map(ticket => ticket.id);
   const concludedAdjustments = r.adjustments.filter(adjustment => adjustment.concluded);
   const toReview = r.tickets.filter(ticket => ticket.classificationReview);
+  const bySubject = r.tickets.filter(ticket => ticket.sectorSource === "subject");
+  const routinesBySubject = r.tickets.filter(ticket => ticket.routineSource === "subject" && ticket.sectorSource !== "subject");
   const cards = [
     { title: "Atendimentos abertos", value: r.summary.opened, subtitle: "Aberturas no período", ticketIds: ticketIds(r.tickets), accent: blue },
     { title: "Pendências atuais", value: r.summary.open, subtitle: `${number.format(r.summary.earlierOpen)} do saldo anterior`, ticketIds: ticketIds(r.pending), accent: blue },
@@ -248,9 +251,13 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
         {number.format(r.coverage.withoutVersion)} conclusões no período sem versão de entrega · {number.format(r.coverage.withoutConclusionDate)} tarefas vinculadas sem data oficial de conclusão · {number.format(r.coverage.unverifiedLinks)} vínculos a validar
       </Typography>
       <Stack direction="row" useFlexGap spacing={.65} sx={{ flexWrap: "wrap", mt: .8 }}>
-        {r.coverage.routineBySubject > 0 && <Chip size="small" variant="outlined" color="info"
-          label={`${number.format(r.coverage.routineBySubject)} rotinas pelo assunto`} onClick={() => open({
-            title: "Rotinas identificadas pelo assunto", ticketIds: ticketIds(r.tickets.filter(ticket => ticket.routineSource === "subject")),
+        {bySubject.length > 0 && <Chip size="small" variant="outlined" color="info"
+          label={`${number.format(bySubject.length)} no recorte pelo assunto`} onClick={() => open({
+            title: "Atendimentos incluídos pelo assunto", ticketIds: ticketIds(bySubject),
+          })} />}
+        {routinesBySubject.length > 0 && <Chip size="small" variant="outlined" color="info"
+          label={`${number.format(routinesBySubject.length)} rotinas pelo assunto`} onClick={() => open({
+            title: "Rotinas identificadas pelo assunto", ticketIds: ticketIds(routinesBySubject),
           })} />}
         {r.coverage.unknownRoutine > 0 && <Chip size="small" variant="outlined"
           label={`${number.format(r.coverage.unknownRoutine)} chamados com rotina a identificar`} onClick={() => open({
@@ -316,7 +323,8 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSecto
           <TicketDrilldownExplorer tickets={tickets} isOpen={ticket => ticket.open} initialVisible={20} extra={ticket =>
             <Stack spacing={.4} sx={{ mt: 1 }}>
               <Typography variant="caption" color="text.secondary">
-                {formatDateTime(ticket.openedAt)} · {ticket.routine}{ticket.routineSource === "subject" && " (pelo assunto)"}
+                {formatDateTime(ticket.openedAt)} · {ticket.routine}
+                {ticket.sectorSource === "subject" ? " · Incluído pelo assunto" : ticket.routineSource === "subject" && " (pelo assunto)"}
               </Typography>
               {(ticket.impact || ticket.cause) && <Typography color="text.secondary" variant="caption">
                 {[ticket.impact, ticket.cause].filter(Boolean).join(" · ")}
