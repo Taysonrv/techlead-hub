@@ -137,7 +137,7 @@ test("reconcilia conclusões e versões por vínculo e mantém a categoria origi
   assert.equal(r.summary.evolutions, 1);
   assert.equal(r.summary.evolutionsConcluded, 2);
   assert.equal(r.summary.bug, 1);
-  assert.equal(r.summary.adaptation, 1);
+  assert.equal(r.summary.adaptation, 2);
   assert.equal(r.summary.improvement, 0);
   const shipped = r.deliveries[0]!;
   assert.deepEqual([shipped.id, shipped.versions, shipped.versionSource, shipped.conclusionSource],
@@ -146,12 +146,87 @@ test("reconcilia conclusões e versões por vínculo e mantém a categoria origi
   assert.equal(r.tasks.find(row => row.id === 204)?.scopeEvidence, "process");
   assert.equal(r.tickets[0]?.classificationReview?.label, "Conferir demanda evolutiva");
   assert.equal(r.tickets[4]?.classificationReview?.label, "Revisar como possível bug");
-  assert.equal(r.tickets[6]?.classificationReview?.label, "Conferir possível adequação");
+  assert.match(r.tickets[6]?.classificationEvidence ?? "", /Tipo Task “Adequação”/);
   assert.deepEqual(r.taskClaims.map(row => row.ticketId), [22, 23]);
   assert.equal(r.coverage.movideskCompletedWithoutConfirmation, 1);
   assert.equal(r.coverage.withoutConclusionDate, 1);
   assert.equal(r.coverage.conflictingVersion, 2);
   assert.deepEqual(r.concludedInPeriod.map(row => row.id), [201, 204, 206, 209]);
+});
+
+test("apura adequações e melhorias por evidência e distingue chamados de tarefas concluídas", async () => {
+  const tickets = [
+    ticket(301, { category: "Problema", taskNumber: 401 }),
+    ticket(302, { category: "Dúvida", taskNumber: 402 }),
+    ticket(303, { category: "Solicitação de serviço", taskType: "4 - Adequação" }),
+    ticket(304, { category: "Bug", taskNumber: 401 }),
+    ticket(305, { category: "Problema", taskNumber: 403 }),
+    ticket(306, { category: "Adequação", taskNumber: 404 }),
+    ticket(307, { category: "Problema", taskNumber: 405 }),
+    ticket(308, { category: "Problema", subject: "Solicitação de adequação do relatório" }),
+    ticket(309, { category: "Problema", taskNumber: 406, taskType: "4 - Adequação" }),
+    ticket(310, { category: "Problema", taskNumber: 410 }),
+    ticket(311, { category: "Problema", taskNumber: 411 }),
+  ];
+  const evolution = (id: number, overrides: Partial<SectorTaskInput> = {}) =>
+    task(id, { workItemType: "Evolução", ...overrides });
+  const tasks = [
+    evolution(401, { tags: "Produto; Adequação fiscal" }),
+    evolution(402, { title: "[Financeiro] Adequação da remessa", deliveredVersion: null }),
+    evolution(403, { title: "Falha após adequação do relatório" }),
+    evolution(404),
+    evolution(405, { tags: "Melhoria", title: "Adequação da consulta" }),
+    task(406),
+    evolution(407, { client: "OUTRO CLIENTE", participantClients: "CAMP | BOM JESUS", title: "[Adequação] Ajustar leiaute" }),
+    evolution(408, { module: "Compras", tags: "Adequação" }),
+    evolution(409, { client: "OUTRO CLIENTE", tags: "Adequação" }),
+    evolution(410, { tags: "Melhoria" }),
+    evolution(411, { tags: "Adequação", state: "Cancelado" }),
+    evolution(412, { movideskTicket: 309, state: "Em andamento" }),
+  ];
+  const report = { ...buildClientSectorReport(scope, tickets, tasks, now), sectorLabel: "Financeiro" };
+  const ticketById = new Map(report.tickets.map(item => [item.id, item]));
+  const taskById = new Map(report.tasks.map(item => [item.id, item]));
+
+  assert.deepEqual(report.tickets.filter(row => row.kind === "adaptation").map(row => row.id), [301, 302, 303, 306]);
+  assert.equal(report.summary.adaptation, 4);
+  assert.equal(report.summary.improvement, 1);
+  assert.equal(report.monthly[0]?.adaptation, 4);
+  assert.equal(report.summary.bug, 1);
+  assert.equal(ticketById.get(301)?.category, "Problema");
+  assert.match(ticketById.get(301)?.classificationEvidence ?? "", /Etiqueta .*#401/);
+  assert.match(ticketById.get(302)?.classificationEvidence ?? "", /título .*#402/);
+  assert.match(ticketById.get(303)?.classificationEvidence ?? "", /Tipo Task/);
+  assert.equal(ticketById.get(305)?.kind, "support");
+  assert.equal(ticketById.get(307)?.kind, "support");
+  assert.equal(ticketById.get(308)?.kind, "support");
+  assert.match(ticketById.get(308)?.classificationReview?.label ?? "", /possível adequação/);
+  assert.equal(ticketById.get(309)?.kind, "support");
+  assert.equal(ticketById.get(311)?.kind, "support");
+  assert.deepEqual(report.categories.find(category => category.label === "Adequação")?.ticketIds, [306]);
+  assert.equal(taskById.get(403)?.nature, null);
+  assert.match(taskById.get(404)?.nature?.evidence ?? "", /Categoria .*#306/);
+  assert.equal(taskById.get(405)?.nature, null);
+  assert.equal(taskById.get(407)?.scopeEvidence, "module");
+  assert.equal(taskById.get(412)?.nature, null);
+  for (const id of [408, 409]) assert.equal(taskById.has(id), false);
+  assert(!report.deliveries.some(task => task.id === 402 || task.id === 411));
+
+  const brief = buildClientSectorBrief(report);
+  assert.equal(brief.adaptationsByEvidence, 3);
+  assert.deepEqual(brief.evolutionsByNature, { adaptation: 4, improvement: 1, unclassified: 2 });
+  assert.equal(report.summary.evolutionsConcluded, 7);
+  assert.equal(report.summary.evolutions, 6);
+  const internal = exportSectorPdf(report, false).toString("latin1");
+  const customer = exportSectorPdf(report, true).toString("latin1");
+  for (const pdf of [internal, customer]) assert.match(pdf, /Adequações 4.*Melhorias 1.*A classificar 2/);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await exportSectorWorkbook(report));
+  const worksheet = workbook.getWorksheet("Atendimentos do período")!;
+  assert.equal(worksheet.getCell("F4").value, "Problema");
+  assert.match(String(worksheet.getCell("S4").value), /#401/);
+  const conclusionRows = workbook.getWorksheet("Evoluções concluídas")!.getRows(4, 7)!;
+  assert.equal(conclusionRows.filter(row => row.getCell("M").value === "Adequação").length, 4);
 });
 
 test("sinaliza relatos e coincidências temporais, excluindo outra rotina, melhoria solicitada e entrega posterior", () => {

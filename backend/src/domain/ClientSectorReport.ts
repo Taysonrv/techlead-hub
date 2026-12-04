@@ -24,11 +24,14 @@ export type SectorTaskInput = {
   id: number; title: string; workItemType: string; state: string; client: string | null; participantClients: string | null;
   module: string | null; process: string | null; movideskTicket: number | null; participantMovideskTickets: string | null;
   azureClosedAt: Date | null; stateChangedAt?: Date | null; deliveredVersion: string | null; criticality: string | null; blockedProcess: boolean | null;
+  tags?: string | null;
 };
 
 type Scope = { client: string; sector: string; from: string; to: string };
 type Area = { key: string; label: string };
 export type TicketKind = "support" | "bug" | "improvement" | "adaptation" | "other";
+type EvolutionNature = "adaptation" | "improvement";
+type NatureEvidence = { kind: EvolutionNature; source: "azure" | "movidesk"; evidence: string };
 export const sectorKindLabels: Record<TicketKind, string> = {
   support: "Suporte", bug: "Bug", improvement: "Melhoria", adaptation: "Adequação", other: "Outras / sem classificação",
 };
@@ -45,7 +48,7 @@ export const sectorConclusionSources = { closed: "Data de encerramento no Azure"
 export const sectorVersionSources = { azure: "Versão de entrega no Azure", movidesk: "Versão Entregue Task no Movidesk" } as const;
 
 const supportCategories = new Set(["problema", "duvida", "incidente", "solicitacao de servico", "orientacao", "solucao de contorno"]);
-const list = (value: string | null) => (value ?? "").split(/[;,\r\n]+/).map(item => item.trim()).filter(Boolean);
+const list = (value: string | null) => (value ?? "").split(/[;,|\r\n]+/).map(item => item.trim()).filter(Boolean);
 const path = (value: string | null) => (value ?? "").split(/»|\s+[>/]\s+/).map(item => item.trim()).filter(Boolean);
 
 function areaOf(value: string | null): Area | null {
@@ -128,10 +131,11 @@ export function sectorOptions(client: string, tickets: SectorTicketInput[], task
 }
 
 function ticketKind(category: string | null): TicketKind {
-  const label = clean(category);
+  const label = clean(movideskTaskLabel(category));
   if (["bug", "defeito"].includes(label)) return "bug";
-  if (["adequacao", "solicitacao de adequacao"].includes(label)) return "adaptation";
-  if (["melhoria", "evolucao", "solicitacao de melhoria", "sugestao de melhoria", "solicitacao de evolucao"].includes(label)) return "improvement";
+  const nature = natureFromLabel(category);
+  if (nature) return nature;
+  if (["evolucao", "solicitacao de evolucao"].includes(label)) return "improvement";
   return supportCategories.has(label) ? "support" : "other";
 }
 
@@ -160,12 +164,17 @@ const evidenceText = (ticket: SectorTicketInput) => [ticket.subject, ticket.caus
 type TicketRow = ReturnType<typeof prepareTicket>;
 type TaskRow = {
   id: number; title: string; kind: "Correção" | "Evolução"; state: string; process: string | null;
+  nature: NatureEvidence | null;
   closedAt: string | null; versions: string[]; ticketIds: number[]; scopeEvidence: keyof typeof sectorScopeLabels;
   blocked: boolean; active: boolean; missingDate: boolean;
   conclusionSource: keyof typeof sectorConclusionSources | null;
   versionSource: keyof typeof sectorVersionSources | null;
   conflictingVersion: boolean;
 };
+
+export function sectorTaskKindLabel(task: Pick<TaskRow, "kind" | "nature">) {
+  return task.nature ? sectorKindLabels[task.nature.kind] : task.kind;
+}
 type ReleaseCase = {
   ticketId: number; routine: string; openedAt: string; evidence: keyof typeof sectorEvidenceLabels;
   versions: string[]; taskIds: number[]; reason: string;
@@ -184,6 +193,62 @@ function taskVersionFromTickets(tickets: SectorTicketInput[]) {
 
 function movideskTaskLabel(value: string | null | undefined) {
   return (value ?? "").trim().replace(/^\d+\s*[-–.:]\s*/, "");
+}
+
+function natureFromWord(value: string | undefined): EvolutionNature | null {
+  if (value === "adequacao") return "adaptation";
+  if (value === "melhoria") return "improvement";
+  return null;
+}
+
+function natureFromLabel(value: string | null | undefined) {
+  const label = clean(movideskTaskLabel(value));
+  const match = /^(?:(?:solicitacao|sugestao|pedido) de )?(adequacao|melhoria)(?: (?:legal|fiscal|legislativa|normativa|regulatoria|tributaria))?$/.exec(label);
+  return natureFromWord(match?.[1]);
+}
+
+function natureFromTitle(value: string) {
+  const title = clean(movideskTaskLabel(value)).replace(/^(?:\[(?:simer|siagri simer|financeiro|produto)\]\s*)+/, "");
+  const match = /^(?:(?:solicitacao|sugestao|pedido) de )?(?:\[(adequacao|melhoria)\]|(adequacao|melhoria)\b)/.exec(title);
+  return natureFromWord(match?.[1] ?? match?.[2]);
+}
+
+function consistentNature(signals: NatureEvidence[]) {
+  const first = signals[0];
+  return first && signals.every(signal => signal.kind === first.kind) ? first : null;
+}
+
+function evolutionNature(task: SectorTaskInput, originTickets: SectorTicketInput[]) {
+  const signals: NatureEvidence[] = list(task.tags ?? null).flatMap(tag => {
+    const kind = natureFromLabel(tag);
+    return kind ? [{ kind, source: "azure" as const, evidence: `Etiqueta “${tag}” na Evolução #${task.id} no Azure.` }] : [];
+  });
+  const titleKind = natureFromTitle(task.title);
+  if (titleKind) signals.push({ kind: titleKind, source: "azure", evidence: `Natureza explícita no título da Evolução #${task.id} no Azure.` });
+  if (signals.length) return consistentNature(signals);
+
+  return consistentNature(originTickets.flatMap(ticket => {
+    const typeKind = !ticket.taskNumber || ticket.taskNumber === task.id ? natureFromLabel(ticket.taskType) : null;
+    const kind = typeKind ?? natureFromLabel(ticket.category);
+    if (!kind) return [];
+    const field = typeKind ? "Tipo Task" : "Categoria";
+    return [{ kind, source: "movidesk", evidence: `${field} no atendimento de origem #${ticket.movideskId}.` }];
+  }));
+}
+
+function inferTicketNature(ticket: SectorTicketInput, registeredKind: TicketKind, tasks: SectorTaskInput[], taskNatures: ReadonlyMap<number, NatureEvidence>) {
+  if (registeredKind === "bug" || registeredKind === "adaptation" || registeredKind === "improvement") return null;
+  if (tasks.some(task => declaredTaskKind(task.workItemType) === "Correção")) return null;
+
+  const signals = tasks.flatMap(task => {
+    const nature = taskNatures.get(task.id);
+    return nature?.source === "azure" ? [nature] : [];
+  });
+  const typeKind = natureFromLabel(ticket.taskType);
+  if (typeKind) signals.unshift({
+    kind: typeKind, source: "movidesk", evidence: `Tipo Task “${movideskTaskLabel(ticket.taskType)}” no Movidesk.`,
+  });
+  return consistentNature(signals);
 }
 
 function reviewCategory(ticket: SectorTicketInput, kind: TicketKind, tasks: SectorTaskInput[]) {
@@ -223,10 +288,12 @@ function reviewCategory(ticket: SectorTicketInput, kind: TicketKind, tasks: Sect
   return null;
 }
 
-function prepareTicket(ticket: SectorTicketInput, tasks: SectorTaskInput[]) {
+function prepareTicket(ticket: SectorTicketInput, tasks: SectorTaskInput[], taskNatures: ReadonlyMap<number, NatureEvidence>) {
   const { area, routine, routineSource, service } = identifyTicketSector(ticket);
-  const kind = ticketKind(ticket.category);
+  const registeredKind = ticketKind(ticket.category);
   const validTasks = tasks.filter(task => qualityTaskActive(task.state) || qualityTaskCompleted(task.state));
+  const classification = inferTicketNature(ticket, registeredKind, validTasks, taskNatures);
+  const kind = classification?.kind ?? registeredKind;
   const priorities = [ticket.urgency, ...validTasks.map(task => task.criticality)];
   const priority = priorities.some(value => /\b(?:critic[oa]|p1)\b/.test(clean(value))) ? "P1" as const : mapPriority(...priorities);
   const blockedBy = tasks.filter(task => task.blockedProcess === true && qualityTaskActive(task.state)).map(task => task.id);
@@ -235,7 +302,9 @@ function prepareTicket(ticket: SectorTicketInput, tasks: SectorTaskInput[]) {
   const impact = blockedBy.length ? "Processo bloqueado no Azure" : blockedText ? "Bloqueio relatado no Movidesk" : null;
   return {
     id: ticket.movideskId, subject: ticket.subject, openedAt: ticket.createdDate.toISOString(),
-    month: coordinationMonthKey(ticket.createdDate), category: ticket.category, kind, classificationReview: reviewCategory(ticket, kind, validTasks),
+    month: coordinationMonthKey(ticket.createdDate), category: ticket.category, kind,
+    classificationEvidence: classification?.evidence ?? null,
+    classificationReview: classification ? null : reviewCategory(ticket, registeredKind, validTasks),
     status: ticket.status, open: qualityTicketOpen(ticket), area: area?.label ?? null, routine, routineSource, service,
     owner: ticket.owner, cause: ticket.cause, priority, impact,
     declaredTaskId: ticket.taskNumber, taskIds: tasks.map(task => task.id),
@@ -326,6 +395,7 @@ export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketIn
     if (ticket.taskNumber) explicitLinks.set(ticket.taskNumber, [...(explicitLinks.get(ticket.taskNumber) ?? []), ticket.movideskId]);
   }
   const taskLinks = new Map<number, SectorTaskInput[]>();
+  const taskNatures = new Map<number, NatureEvidence>();
   const tasks: TaskRow[] = [];
   for (const task of allTasks) {
     const kind = declaredTaskKind(task.workItemType);
@@ -337,6 +407,11 @@ export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketIn
     const ticketIds = linked.filter(id => sectorTickets.has(id));
     const sector = taskSector(task);
     if (!ticketIds.length && (!direct || sector.area?.key !== scope.sector || linked.length)) continue;
+    const originTickets = ticketIds.map(id => ticketsById.get(id)!).filter(ticket =>
+      ticket.createdDate.getTime() <= endTime && (ticket.movideskId === task.movideskTicket || ticket.taskNumber === task.id),
+    );
+    const nature = kind === "Evolução" ? evolutionNature(task, originTickets) : null;
+    if (nature) taskNatures.set(task.id, nature);
     for (const id of ticketIds) taskLinks.set(id, [...(taskLinks.get(id) ?? []), task]);
     const complete = qualityTaskCompleted(task.state);
     const official = task.azureClosedAt ?? task.stateChangedAt ?? null;
@@ -352,14 +427,15 @@ export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketIn
     const conflictingVersion = movidesk.conflict || (azureVersions.length > 0 && movidesk.versions.some(version => !azureVersions.includes(version)));
     const linkedRoutines = [...new Set(ticketIds.map(id => sectorTickets.get(id)!.routine).filter(routine => routine !== unknownRoutine))];
     tasks.push({
-      id: task.id, title: task.title, kind, state: task.state, process: path(task.process).at(-1) ?? (linkedRoutines.length === 1 ? linkedRoutines[0]! : null),
+      id: task.id, title: task.title, kind, nature, state: task.state,
+      process: path(task.process).at(-1) ?? (linkedRoutines.length === 1 ? linkedRoutines[0]! : null),
       ticketIds, closedAt, versions, scopeEvidence: ticketIds.length ? "ticket" : sector.source,
       conclusionSource, versionSource, conflictingVersion,
       blocked: task.blockedProcess === true, active: qualityTaskActive(task.state), missingDate: complete && !closedAt,
     });
   }
   const rows = clientTickets.filter(ticket => sectorTickets.has(ticket.movideskId) && ticket.createdDate.getTime() <= endTime)
-    .map(ticket => prepareTicket(ticket, taskLinks.get(ticket.movideskId) ?? []));
+    .map(ticket => prepareTicket(ticket, taskLinks.get(ticket.movideskId) ?? [], taskNatures));
   const tickets = rows.filter(row => new Date(row.openedAt) >= start);
   const beforePeriod = rows.filter(row => new Date(row.openedAt) < start && row.open);
   const ticketSet = new Set(tickets.map(row => row.id));

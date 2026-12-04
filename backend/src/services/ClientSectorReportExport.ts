@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import {
-  sectorConclusionSources, sectorEvidenceLabels, sectorKindLabels, sectorRoutineSources, sectorScopeLabels, sectorVersionSources,
+  sectorConclusionSources, sectorEvidenceLabels, sectorKindLabels, sectorRoutineSources, sectorScopeLabels, sectorTaskKindLabel, sectorVersionSources,
 } from "../domain/ClientSectorReport";
 import { buildClientSectorBrief, sectorMonthLabel, sectorNumber } from "../domain/ClientSectorReportBrief";
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
@@ -22,7 +22,8 @@ function methodology(report: SectorReportDocument) {
     "A comparação usa somente os dois últimos meses completos do recorte. Meses parciais continuam no histórico mensal.",
     "O setor vem da área de negócio, do departamento ou do módulo na hierarquia do serviço SIMER.",
     "No Financeiro, quando falta a rotina no serviço, termos específicos do assunto sugerem a rotina. A origem consta na planilha interna.",
-    "A categoria vem do Movidesk. O tipo de tarefa, o vínculo no Azure e pedidos explícitos no assunto ajudam a conferir a classificação.",
+    "O tipo apurado usa a categoria do Movidesk. Em categorias genéricas, o Tipo Task ou uma Evolução vinculada com natureza explícita pode identificar adequação ou melhoria.",
+    "A natureza da Evolução usa etiqueta ou título explícito no Azure ou a classificação do chamado de origem. A classificação da tarefa e a abertura do chamado têm contagens próprias.",
     "O saldo anterior mostra atendimentos anteriores ao início do período que continuam abertos.",
     "A conclusão usa o encerramento do Azure ou a última mudança para um estado concluído. A versão pode vir do Azure ou de uma Task concluída no Movidesk com o mesmo ID.",
     "Os vínculos informados apenas no Movidesk ficam em conferência. A instalação da versão é validada com o cliente.",
@@ -33,13 +34,17 @@ function methodology(report: SectorReportDocument) {
   ];
 }
 
-function indicators(r: SectorReportDocument): Array<[string, number]> {
+function indicators(r: SectorReportDocument, brief: ReturnType<typeof buildClientSectorBrief>): Array<[string, number]> {
   const s = r.summary;
   return [
     ["Atendimentos abertos no período", s.opened], ["Suporte", s.support], ["Bug", s.bug], ["Melhoria", s.improvement],
     ["Adequação", s.adaptation], ["Pendências atuais no recorte", s.open], ["Saldo anterior ainda aberto", s.earlierOpen],
     ["Críticos ainda abertos", s.criticalOpen], ["Correções entregues", s.corrections],
     ["Evoluções concluídas", s.evolutionsConcluded], ["Evoluções com versão de entrega", s.evolutions],
+    ["Evoluções de adequação concluídas", brief.evolutionsByNature.adaptation],
+    ["Evoluções de melhoria concluídas", brief.evolutionsByNature.improvement],
+    ["Evoluções concluídas com natureza a classificar", brief.evolutionsByNature.unclassified],
+    ["Chamados de adequação identificados pelo cruzamento", brief.adaptationsByEvidence],
     ["Grupos de assuntos recorrentes", s.recurrenceGroups], ["Casos após entrega para investigar", s.releaseCases],
   ];
 }
@@ -51,6 +56,7 @@ function ticketRows(report: SectorReportDocument, rows: SectorReportDocument["ti
     sectorKindLabels[ticket.kind], ticket.category, ticket.routine, ticket.service, ticket.status, ticket.priority,
     ticket.impact, ticket.owner, ticket.cause, ticket.declaredTaskId, ids(ticket.taskIds),
     sectorRoutineSources[ticket.routineSource], ticket.classificationReview?.label ?? null, ticket.classificationReview?.evidence ?? null,
+    ticket.classificationEvidence,
   ]);
 }
 
@@ -63,7 +69,7 @@ export async function exportSectorWorkbook(report: SectorReportDocument) {
     return addReportSheet(book, { name, context: scope, headings, rows, widths, percentColumn });
   }
 
-  sheet("Resumo executivo", ["Indicador", "Quantidade"], indicators(report), [59, 22]);
+  sheet("Resumo executivo", ["Indicador", "Quantidade"], indicators(report, brief), [59, 22]);
   sheet("Leitura executiva", ["Dimensão", "Leitura"], [
     ["Público do arquivo", "Uso interno | Diretoria e Coordenação"],
     ["Período observado até", day(report.observedThrough)],
@@ -92,8 +98,9 @@ export async function exportSectorWorkbook(report: SectorReportDocument) {
   sheet("Assuntos recorrentes", ["Assunto de referência", "Rotina", "Ocorrências", "Abertos", "Críticos", "IDs Movidesk"],
     report.recurrences.map(group => [group.title, group.routine, group.ticketIds.length, group.open, group.critical, ids(group.ticketIds)]), [56, 35, 15, 12, 12, 65]);
   const headings = ["ID Movidesk", "Assunto", "Abertura", "Origem", "Tipo", "Categoria atual", "Rotina", "Serviço", "Status atual", "Prioridade",
-    "Evidência de impacto", "Responsável", "Causa registrada", "Tarefa informada", "Tarefas confirmadas", "Origem da rotina", "Conferência de categoria", "Evidência da classificação"];
-  const widths = [16, 52, 22, 18, 20, 23, 28, 44, 22, 15, 34, 29, 26, 20, 32, 27, 39, 62];
+    "Evidência de impacto", "Responsável", "Causa registrada", "Tarefa informada", "Tarefas confirmadas", "Origem da rotina", "Conferência de categoria",
+    "Evidência da classificação", "Evidência do tipo apurado"];
+  const widths = [16, 52, 22, 18, 20, 23, 28, 44, 22, 15, 34, 29, 26, 20, 32, 27, 39, 62, 54];
   sheet("Atendimentos do período", headings, ticketRows(report, report.tickets), widths);
   const ageById = new Map(brief.pending.map(ticket => [ticket.id, ticket.age]));
   sheet("Pendências atuais", [...headings, "Dias em aberto"],
@@ -107,12 +114,14 @@ export async function exportSectorWorkbook(report: SectorReportDocument) {
     report.taskClaims.map(task => [task.ticketId, task.taskId, task.category, task.routine, task.type, task.status, task.versions.join(", ")]),
     [16, 20, 26, 35, 30, 35, 28]);
   const taskHeadings = ["ID Azure", "Título", "Tipo", "Estado atual", "Conclusão oficial", "Versões de entrega", "Rotina", "Origem do vínculo",
-    "Atendimentos", "Fonte da conclusão", "Fonte da versão", "Conferência da versão"];
-  const taskWidths = [15, 52, 16, 23, 23, 34, 32, 38, 38, 36, 36, 34];
+    "Atendimentos", "Fonte da conclusão", "Fonte da versão", "Conferência da versão", "Natureza da evolução", "Evidência da natureza"];
+  const taskWidths = [15, 52, 16, 23, 23, 34, 32, 38, 38, 36, 36, 34, 25, 58];
   const taskRows = (tasks: SectorReportDocument["tasks"]) => tasks.map(task => [task.id, task.title, task.kind, task.state, date(task.closedAt),
     task.versions.join(", "), task.process, sectorScopeLabels[task.scopeEvidence], ids(task.ticketIds),
     task.conclusionSource && sectorConclusionSources[task.conclusionSource], task.versionSource && sectorVersionSources[task.versionSource],
-    task.conflictingVersion ? "Divergência de versões registradas" : task.closedAt && !task.versions.length ? "Versão a confirmar" : null]);
+    task.conflictingVersion ? "Divergência de versões registradas" : task.closedAt && !task.versions.length ? "Versão a confirmar" : null,
+    task.nature ? sectorTaskKindLabel(task) : task.kind === "Evolução" ? "A classificar" : null,
+    task.nature?.evidence ?? null]);
   sheet("Entregas e tarefas", taskHeadings, taskRows(report.tasks), taskWidths);
   sheet("Evoluções concluídas", taskHeadings, taskRows(report.concludedInPeriod.filter(task => task.kind === "Evolução")), taskWidths);
   sheet("Versões entregues", ["Versão", "Última conclusão", "Correções", "Evoluções", "IDs Azure"],
@@ -168,7 +177,11 @@ export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolea
     { label: "Comportamento das aberturas", value: brief.trend },
     { label: "Concentração da demanda", value: brief.leadingTheme },
     { label: "Estoque anterior", value: previousStock },
-    { label: "Evoluções no período", value: `${sectorNumber(summary.evolutionsConcluded)} com conclusão oficial. ${sectorNumber(summary.evolutions)} com versão de entrega registrada.` },
+    { label: "Evoluções no período", value: `${sectorNumber(summary.evolutionsConcluded)} concluídas. ${brief.evolutionNatureSummary}. ${sectorNumber(summary.evolutions)} com versão de entrega registrada.` },
+    ...(summary.adaptation ? [{
+      label: "Chamados de adequação",
+      value: `${sectorNumber(summary.adaptation)} no período. O cruzamento com tarefas identificou ${sectorNumber(brief.adaptationsByEvidence)}.`,
+    }] : []),
     { label: "Primeiro encaminhamento proposto", value: brief.actions[0]?.action ?? "Sem tratativa proposta pelos critérios do diagnóstico." },
   ]);
 
@@ -213,7 +226,7 @@ export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolea
   pdf.table("Frentes de desenvolvimento", "Correções e evoluções ativas ligadas a atendimentos em aberto do setor.",
     ["Tipo", "Rotina e tarefa", "Andamento", "Atendimentos relacionados"], [110, 280, 130, 250],
     brief.activeTasks.map(task => [
-      task.kind, task.process, task.blocked ? "Bloqueio registrado" : "Em aberto",
+      sectorTaskKindLabel(task), task.process, task.blocked ? "Bloqueio registrado" : "Em aberto",
       ids(task.ticketIds),
     ]));
   pdf.table("Assuntos recorrentes", "Casos com sintomas agrupados na mesma rotina, com referência para investigação.",
@@ -231,13 +244,13 @@ export function exportSectorPdf(report: SectorReportDocument, clientCopy: boolea
   pdf.table("Correções e evoluções entregues", "Conclusão oficial no Azure e versão de entrega registrada.",
     ["Tipo", "Rotina e entrega", "Conclusão oficial", "Versões", "Atendimentos relacionados"],
     [90, 215, 125, 145, 195], report.deliveries.map(task => [
-      task.kind, task.process, date(task.closedAt), task.versions.join(", "), ids(task.ticketIds),
+      sectorTaskKindLabel(task), task.process, date(task.closedAt), task.versions.join(", "), ids(task.ticketIds),
     ]));
   const evolutionsWithoutVersion = report.concludedInPeriod.filter(task => task.kind === "Evolução" && !task.versions.length);
   if (evolutionsWithoutVersion.length) {
     pdf.table("Evoluções concluídas com versão a confirmar", "Conclusão oficial no Azure. A versão de entrega está em conferência.",
-      ["Rotina e entrega", "Conclusão oficial", "Atendimentos relacionados"], [340, 165, 265],
-      evolutionsWithoutVersion.map(task => [task.process, date(task.closedAt), ids(task.ticketIds)]), true);
+      ["Tipo", "Rotina e entrega", "Conclusão oficial", "Atendimentos relacionados"], [100, 240, 165, 265],
+      evolutionsWithoutVersion.map(task => [sectorTaskKindLabel(task), task.process, date(task.closedAt), ids(task.ticketIds)]), true);
   }
   pdf.table("Versões do período", "Uma tarefa pode estar vinculada a mais de uma versão.",
     ["Versão", "Última conclusão", "Correções", "Evoluções"], [270, 200, 145, 155],
