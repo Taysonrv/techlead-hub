@@ -97,6 +97,12 @@ const EXPORTS: Array<{ format: ReportFormat; label: string }> = [
 
 const generateId = (scope: ReportScope) => "generate-report-" + scope;
 const resultId = "report-preview";
+const appliedFilterSx = {
+  maxWidth: "100%",
+  height: "auto",
+  minHeight: 25,
+  "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: .35, lineHeight: 1.35 },
+} as const;
 
 export function Reports() {
   const [calendar] = useState(() => {
@@ -113,6 +119,7 @@ export function Reports() {
   const [exportError, setExportError] = useState("");
   const request = useRef<AbortController | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<ReportScope | null>(null);
   const previewParams = preview?.params;
 
   useEffect(() => {
@@ -134,7 +141,12 @@ export function Reports() {
   useEffect(() => () => request.current?.abort(), []);
 
   useEffect(() => {
-    if (!previewParams) return;
+    if (!previewParams) {
+      const scope = returnFocus.current;
+      returnFocus.current = null;
+      if (scope) document.getElementById(generateId(scope))?.focus();
+      return;
+    }
     const element = resultRef.current;
     element?.focus({ preventScroll: true });
     const instant = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -187,10 +199,9 @@ export function Reports() {
   }
 
   function closePreview() {
-    const scope = preview?.definition.scope;
+    returnFocus.current = preview?.definition.scope ?? null;
     request.current?.abort();
     setPreview(null);
-    if (scope) document.getElementById(generateId(scope))?.focus({ preventScroll: true });
   }
 
   return <Stack spacing={2.5} sx={{ minWidth: 0 }}>
@@ -211,7 +222,8 @@ export function Reports() {
         })}
       </Box>
       {preview && row.some(definition => definition.scope === preview.definition.scope) &&
-        <Box ref={resultRef} id={resultId} tabIndex={-1} sx={{ minWidth: 0, scrollMarginTop: 85, outline: "none" }}>
+        <Box ref={resultRef} id={resultId} role="region" aria-label={"Prévia de " + preview.definition.title}
+          tabIndex={-1} sx={{ minWidth: 0, scrollMarginTop: 85, outline: "none" }}>
           <ExecutiveSection appearance="neutral" title={preview.definition.title}
             subtitle={dateLabel(preview.params.from) + " a " + dateLabel(preview.params.to)}
             accent={preview.definition.accent} icon={<preview.definition.icon />}
@@ -220,25 +232,27 @@ export function Reports() {
             {preview.state === "error" && <ContentState kind="error" title="Não foi possível gerar a análise" errorDetail={preview.error}
               onRetry={() => void generate(preview.definition, preview.params)} />}
             {preview.state === "ready" && <Stack spacing={2}>
-              <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" } }}>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1fr) auto" },
+                gap: 1.25, alignItems: "start" }}>
                 <Stack direction="row" spacing={.6} useFlexGap sx={{ flexWrap: "wrap", minWidth: 0 }}>
                   {Object.entries(filterDefinitions).flatMap(([key, [label]]) => {
                     const value = preview.params[key as FilterKey];
-                    return value ? [<Chip key={key} label={label + " · " + value} size="small" variant="outlined" sx={{ maxWidth: "100%" }} />] : [];
+                    return value ? [<Chip key={key} label={label + " · " + value} size="small" variant="outlined" sx={appliedFilterSx} />] : [];
                   })}
-                  {preview.data.kind === "sector" && <Chip label={"Setor · " + preview.data.report.sectorLabel} size="small" variant="outlined" />}
+                  {preview.data.kind === "sector" && <Chip label={"Setor · " + preview.data.report.sectorLabel} size="small" variant="outlined" sx={appliedFilterSx} />}
                   {preview.data.kind === "management" && !Object.keys(preview.params).some(key =>
                     key in filterDefinitions && Boolean(preview.params[key as FilterKey])) &&
                     <Typography variant="body2" color="text.secondary">Carteira operacional SIMER</Typography>}
                 </Stack>
-                <Stack direction="row" spacing={.75} useFlexGap sx={{ flexWrap: "wrap", flexShrink: 0 }}>
+                <Box sx={{ display: { xs: "grid", sm: "flex" }, gridTemplateColumns: "minmax(0, 1fr)",
+                  flexWrap: "wrap", gap: .75, "& > .MuiButton-root": { whiteSpace: "normal", textAlign: "center" } }}>
                   {EXPORTS.map(({ format, label }) => <Button key={format} variant={format === "xlsx" ? "contained" : "outlined"}
                     size="small" startIcon={format === "xlsx" ? <DownloadOutlined /> : <PictureAsPdfOutlined />}
                     loading={exporting === format} disabled={exporting !== null} onClick={() => void exportFile(format)}>
                     {label}
                   </Button>)}
-                </Stack>
-              </Stack>
+                </Box>
+              </Box>
               {exportError && <Alert severity="error" onClose={() => setExportError("")}>{exportError}</Alert>}
               {preview.data.kind === "sector" ? <ClientSectorReportPreview report={preview.data.report} />
                 : <ManagementReportPreview report={preview.data.report} accent={preview.definition.accent} />}
