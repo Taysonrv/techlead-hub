@@ -212,21 +212,59 @@ test("apura adequações e melhorias por evidência e distingue chamados de tare
   for (const id of [408, 409]) assert.equal(taskById.has(id), false);
   assert(!report.deliveries.some(task => task.id === 402 || task.id === 411));
 
-  const brief = buildClientSectorBrief(report);
-  assert.equal(brief.adaptationsByEvidence, 3);
-  assert.deepEqual(brief.evolutionsByNature, { adaptation: 4, improvement: 1, unclassified: 2 });
   assert.equal(report.summary.evolutionsConcluded, 7);
   assert.equal(report.summary.evolutions, 6);
+  assert.equal(report.summary.adjustments, 8);
   const internal = exportSectorPdf(report, false).toString("latin1");
   const customer = exportSectorPdf(report, true).toString("latin1");
-  for (const pdf of [internal, customer]) assert.match(pdf, /Adequações 4.*Melhorias 1.*A classificar 2/);
+  for (const pdf of [internal, customer]) {
+    assert.match(pdf, /Ajustes no período/);
+    assert.doesNotMatch(pdf, /Natureza da evolução|Adequações 4|Melhorias 1/);
+  }
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(await exportSectorWorkbook(report));
-  const worksheet = workbook.getWorksheet("Atendimentos do período")!;
-  assert.equal(worksheet.getCell("F4").value, "Problema");
-  assert.match(String(worksheet.getCell("S4").value), /#401/);
-  const conclusionRows = workbook.getWorksheet("Evoluções concluídas")!.getRows(4, 7)!;
-  assert.equal(conclusionRows.filter(row => row.getCell("M").value === "Adequação").length, 4);
+  const worksheet = workbook.getWorksheet("Atendimentos")!;
+  assert.equal(worksheet.getCell("F4").value, "Ajuste");
+  assert.equal(worksheet.getCell("G4").value, "Problema");
+  assert.match(String(worksheet.getCell("O4").value), /#401/);
+  const development = workbook.getWorksheet("Desenvolvimento")!;
+  const adjustmentRows = development.getRows(4, development.rowCount - 3)!.filter(row => row.getCell("E").value);
+  assert.equal(adjustmentRows.length, 8);
+  assert(adjustmentRows.every(row => row.getCell("C").value === "Ajuste"));
+});
+
+test("consolida ajustes por tarefa confirmada e usa o mês de conclusão ou da primeira abertura", () => {
+  const tickets = [
+    ticket(701, { category: "Adequação", taskNumber: 810 }),
+    ticket(702, { category: "Melhoria", taskNumber: 810, createdDate: new Date("2026-10-02T12:00:00Z") }),
+    ticket(703, { category: "Melhoria", taskNumber: 811, createdDate: new Date("2026-10-03T12:00:00Z") }),
+    ticket(704, { category: "Adequação", taskNumber: 811 }),
+    ticket(705, { category: "Adequação", createdDate: new Date("2026-10-05T12:00:00Z") }),
+    ticket(706, { category: "Bug", taskNumber: 814 }),
+    ticket(707, { category: "Ajuste", taskNumber: 815, createdDate: new Date("2026-10-06T12:00:00Z") }),
+  ];
+  const tasks = [
+    task(810, { workItemType: "Evolução", azureClosedAt: new Date("2026-11-05T12:00:00Z") }),
+    task(811, { workItemType: "Evolução", state: "Em andamento", azureClosedAt: null }),
+    task(813, { workItemType: "Evolução", azureClosedAt: new Date("2026-10-14T12:00:00Z"), deliveredVersion: null }),
+    task(814),
+    task(815, { workItemType: "Evolução", azureClosedAt: new Date("2026-08-14T12:00:00Z") }),
+  ];
+  const report = buildClientSectorReport(scope, tickets, tasks, now);
+  assert.equal(report.summary.adjustments, 5);
+  assert.equal(report.summary.evolutionsConcluded, 2);
+  assert.deepEqual(report.monthly.map(row => [row.month, row.adjustments]), [
+    ["2026-09", 1], ["2026-10", 3], ["2026-11", 1],
+  ]);
+  assert.deepEqual(report.adjustments.find(item => item.taskId === 810), {
+    taskId: 810, ticketIds: [701, 702], month: "2026-11", concluded: true,
+  });
+  assert.deepEqual(report.adjustments.find(item => item.taskId === 811), {
+    taskId: 811, ticketIds: [703, 704], month: "2026-09", concluded: false,
+  });
+  assert.deepEqual(report.adjustments.find(item => item.taskId === null)?.ticketIds, [705]);
+  assert.equal(report.adjustments.find(item => item.taskId === 815)?.concluded, false);
+  assert.equal(report.summary.corrections, 1);
 });
 
 test("sinaliza relatos e coincidências temporais, excluindo outra rotina, melhoria solicitada e entrega posterior", () => {
@@ -285,21 +323,22 @@ test("exporta seis páginas para diretoria e coordenação e amplia a análise n
 
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await exportSectorWorkbook(r));
-  assert.equal(book.getWorksheet("Atendimentos do período")?.rowCount, 20);
-  assert.equal(book.getWorksheet("Evolução mensal")?.getCell("A4").value, "2026-09");
-  assert.equal(book.getWorksheet("Versões entregues")?.getCell("A4").value, "7.18.38-rc");
+  assert.deepEqual(book.worksheets.map(sheet => sheet.name),
+    ["Resumo executivo", "Histórico mensal", "Atendimentos", "Desenvolvimento", "Rotinas", "Plano de trabalho"]);
+  assert.equal(book.getWorksheet("Atendimentos")?.rowCount, 20);
+  const monthly = book.getWorksheet("Histórico mensal")!;
+  assert.equal(monthly.getCell("A4").value, "2026-09");
+  assert.deepEqual(monthly.getRow(3).values, [, "Mês", "Aberturas", "Suporte", "Bugs", "Outros", "Correções entregues", "Ajustes"]);
+  assert.equal(book.getWorksheet("Desenvolvimento")?.getCell("G4").value, "7.18.38-rc");
   assert.equal(book.getWorksheet("Plano de trabalho")?.getCell("F3").value, "Evidência de aceite");
   assert.equal(book.getWorksheet("Plano de trabalho")?.getCell("I4").value, null);
-  assert.equal(book.getWorksheet("Acompanhamento")?.getCell("A4").value, "Aberturas no último mês completo");
   const routines = book.getWorksheet("Rotinas")!;
   assert.equal(routines.getCell("B4").alignment.horizontal, "left");
   assert.ok(routines.getRow(4).height! < 20);
-  assert.equal(routines.getCell("D4").alignment.wrapText, undefined);
-  assert.equal(routines.getCell("D4").value, tickets.map(ticket => ticket.movideskId).join(", "));
-  assert.equal(routines.getCell("F4").value, 1);
-  assert.equal(routines.getCell("F4").numFmt, "0.0%");
-  assert.equal(book.getWorksheet("Atendimentos do período")?.getCell("P4").value, "Serviço registrado");
-  assert.equal(book.getWorksheet("Entregas e tarefas")?.getCell("K4").value, "Versão de entrega no Azure");
+  assert.equal(routines.getCell("D4").value, 1);
+  assert.equal(routines.getCell("D4").numFmt, "0.0%");
+  assert.equal(book.getWorksheet("Atendimentos")?.getCell("G4").value, "Problema");
+  assert.equal(book.getWorksheet("Desenvolvimento")?.getCell("I4").value, tickets.map(ticket => ticket.movideskId).join(", "));
 });
 
 test("compara meses completos e calcula idade das pendências no dia de Brasília", () => {

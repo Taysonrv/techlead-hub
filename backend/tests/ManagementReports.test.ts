@@ -63,6 +63,19 @@ test("versões compostas são exibidas separadamente e os itens não são duplic
   assert.deepEqual(report.tables.find(table => table.sheet === "Versões")?.rows, [["7.18.41-rc", 1], ["7.18.42-rc", 1]]);
 });
 
+test("relatórios gerenciais agrupam rótulos de ajuste nas categorias e nas tarefas", () => {
+  const adjustmentTickets = ["Melhoria", "Solicitação de adequação", "Evolução"].map((category, index) => ({
+    ...tickets[0]!, movideskId: 130 + index, category,
+  }));
+  const executive = buildManagementReport({ scope: "executive", from, to, filters: {} }, adjustmentTickets, []);
+  assert.deepEqual(executive.tables.find(table => table.sheet === "Categorias")?.rows, [["Ajuste", 3, 1]]);
+  assert(executive.details[0]?.rows.every(row => row[6] === "Ajuste"));
+  const versions = buildManagementReport({ scope: "versions", from, to, filters: {} }, [], [
+    { ...tasks[0]!, workItemType: "Evolução" },
+  ]);
+  assert.deepEqual(versions.tables.find(table => table.sheet === "Tipos de tarefa")?.rows, [["Ajuste", 1, 1]]);
+});
+
 test("a situação atual prevalece para chamados reabertos e cancelados", () => {
   const reopened = { ...tickets[0]!, status: "Reaberto", baseStatus: "InAttendance", closedDate: reference };
   const cancelled = { ...tickets[1]!, status: "Cancelado", baseStatus: "Closed" };

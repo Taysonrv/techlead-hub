@@ -15,7 +15,7 @@ import { KpiCard } from "./KpiCard";
 import { KpiGrid } from "./KpiGrid";
 
 type Kind = "support" | "bug" | "improvement" | "adaptation" | "other";
-const kindLabels: Record<Kind, string> = { support: "Suporte", bug: "Bug", improvement: "Melhoria", adaptation: "Adequação", other: "Outras categorias" };
+const kindLabels: Record<Kind, string> = { support: "Suporte", bug: "Bug", improvement: "Ajuste", adaptation: "Ajuste", other: "Outras categorias" };
 const evidenceLabels = { reported: "Relato registrado", temporal: "Indício temporal" };
 const taskScopeLabels = { ticket: "Atendimento do setor", module: "Cliente e módulo no Azure", process: "Cliente e rotina no Azure" };
 type Sector = { key: string; label: string };
@@ -40,19 +40,19 @@ type ReleaseCase = {
 };
 type Group = { ticketIds: number[]; open: number; routine: string };
 type TaskClaim = { ticketId: number };
+type Adjustment = { taskId: number | null; ticketIds: number[]; month: string; concluded: boolean };
 export type ClientSectorReport = {
-  scope: SectorScope; sectorLabel: string; generatedAt: string; observedThrough?: string; releaseReviewDays: number;
+  scope: SectorScope; sectorLabel: string; generatedAt: string; observedThrough?: string; releaseReviewDays: number; adjustmentPeriodNote: string;
   summary: {
     opened: number; support: number; bug: number; improvement: number; adaptation: number; open: number; earlierOpen: number;
-    criticalOpen: number; corrections: number; evolutions: number; evolutionsConcluded: number;
+    criticalOpen: number; corrections: number; evolutionsConcluded: number; adjustments: number;
     recurrenceGroups: number; releaseCases: number; unclassifiedArea: number;
   };
   tickets: Ticket[]; pending: Ticket[]; critical: Ticket[]; tasks: Task[]; deliveries: Task[]; releaseCases: ReleaseCase[];
-  concludedInPeriod: Task[]; taskClaims: TaskClaim[];
-  monthly: Array<{ month: string; total: number; corrections: number; evolutions: number } & Record<Kind, number>>;
+  adjustments: Adjustment[]; taskClaims: TaskClaim[];
+  monthly: Array<{ month: string; total: number; corrections: number; adjustments: number } & Record<Kind, number>>;
   gaps: Array<{ key: string; title: string; count: number; action: string; ticketIds: number[]; taskIds: number[] }>;
   themes: Array<Group & { inferred: number }>; recurrences: Array<Group & { title: string; critical: number }>;
-  categories: Array<{ label: string; ticketIds: number[] }>;
   versions: Array<{ version: string; latest: string; taskIds: number[]; corrections: number; evolutions: number }>;
   coverage: {
     withoutVersion: number; withoutConclusionDate: number; unverifiedLinks: number; routineBySubject: number;
@@ -60,6 +60,10 @@ export type ClientSectorReport = {
   };
 };
 type Inspect = { title: string; ticketIds?: number[]; taskIds?: number[]; reviews?: ReleaseCase[] };
+const adjustmentSelection = (adjustments: Adjustment[]) => ({
+  ticketIds: adjustments.flatMap(row => row.ticketIds),
+  taskIds: adjustments.flatMap(row => row.taskId === null ? [] : [row.taskId]),
+});
 
 const reportEndpoint = "/reports/client-sector";
 const brDateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
@@ -143,25 +147,20 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
   const blue = dark ? "#94baff" : "#385cae";
   const violet = dark ? "#beb0fa" : "#6a4bb0";
   const rose = dark ? "#f0a4b1" : "#a93c55";
-  const taskIds = (kind: Task["kind"]) => r.deliveries.filter(task => task.kind === kind).map(task => task.id);
+  const corrections = r.deliveries.filter(task => task.kind === "Correção");
   const ticketIds = (tickets: Ticket[]) => tickets.map(ticket => ticket.id);
-  const evolutions = (r.concludedInPeriod ?? r.deliveries).filter(task => task.kind === "Evolução");
-  const adaptationsByEvidence = r.tickets.filter(ticket => ticket.kind === "adaptation" && ticket.classificationEvidence).length;
-  const evolutionGroups = [
-    { label: "Adequações", tasks: evolutions.filter(task => task.nature?.kind === "adaptation") },
-    { label: "Melhorias", tasks: evolutions.filter(task => task.nature?.kind === "improvement") },
-    { label: "A classificar", tasks: evolutions.filter(task => !task.nature) },
-  ];
+  const concludedAdjustments = r.adjustments.filter(adjustment => adjustment.concluded);
   const toReview = r.tickets.filter(ticket => ticket.classificationReview);
   const cards = [
     { title: "Atendimentos abertos", value: r.summary.opened, subtitle: "Aberturas no período", ticketIds: ticketIds(r.tickets), accent: blue },
     { title: "Pendências atuais", value: r.summary.open, subtitle: `${number.format(r.summary.earlierOpen)} do saldo anterior`, ticketIds: ticketIds(r.pending), accent: blue },
     { title: "Críticos em aberto", value: r.summary.criticalOpen, subtitle: "Prioridade P1 ou bloqueio registrado", ticketIds: ticketIds(r.critical.filter(row => row.open)), accent: rose },
-    { title: "Correções entregues", value: r.summary.corrections, subtitle: "Conclusão oficial e versão registrada", taskIds: taskIds("Correção"), accent: violet },
-    { title: "Evoluções entregues", value: r.summary.evolutions, subtitle: `${number.format(evolutions.length)} concluídas no Azure`, taskIds: taskIds("Evolução"), accent: violet },
+    { title: "Correções entregues", value: r.summary.corrections, subtitle: "Conclusão oficial e versão registrada", taskIds: corrections.map(task => task.id), accent: violet },
+    { title: "Ajustes no período", value: r.summary.adjustments, subtitle: `${number.format(concludedAdjustments.length)} concluídos no Azure`,
+      ...adjustmentSelection(r.adjustments), accent: violet },
     { title: "Assuntos recorrentes", value: r.summary.recurrenceGroups, subtitle: "Sintomas semelhantes na mesma rotina", ticketIds: r.recurrences.flatMap(group => group.ticketIds), accent: blue },
   ];
-  const kinds: Kind[] = ["support", "bug", "improvement", "adaptation", "other"];
+  const kinds = ["Suporte", "Bug", "Ajuste", "Outras categorias"];
   return <>
     <KpiGrid sx={{ gap: 1.25, gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))", lg: "repeat(3, minmax(0, 1fr))" } }}>
       {cards.map(({ title, value, subtitle, accent, ...selection }) => <KpiCard
@@ -177,38 +176,31 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
       </Box> : <Typography variant="body2" color="text.secondary">Nenhum ponto de atenção identificado pelos critérios do relatório.</Typography>}
     </ReportSection>
 
-    <ReportSection title="Evolução mensal do setor" subtitle="Aberturas pela data do Movidesk. Entregas pela conclusão oficial no Azure.">
+    <ReportSection title="Histórico mensal do setor" subtitle={r.adjustmentPeriodNote}>
       <SelectableLines embedded title="" description="" data={r.monthly.map(row => ({ ...row, label: monthLabel(row.month) }))}
         series={[{ key: "total", name: "Aberturas", color: blue }, { key: "corrections", name: "Correções entregues", color: violet },
-          { key: "evolutions", name: "Evoluções entregues", color: dark ? "#efbb78" : "#aa631e" }]}
+          { key: "adjustments", name: "Ajustes", color: dark ? "#efbb78" : "#aa631e" }]}
         onInspect={(month, series) => {
           const title = monthLabel(month);
           if (series === "total") open({ title: `Atendimentos de ${title}`, ticketIds: ticketIds(r.tickets.filter(ticket => ticket.month === month)) });
+          else if (series === "adjustments") open({ title: `Ajustes de ${title}`, ...adjustmentSelection(r.adjustments.filter(row => row.month === month)) });
           else {
-            const kind = series === "corrections" ? "Correção" : "Evolução";
-            const monthTasks = r.deliveries.filter(task => task.kind === kind && task.closedAt &&
+            const monthTasks = corrections.filter(task => task.closedAt &&
               brasiliaMonthKey(task.closedAt) === month);
-            open({ title: `Entregas de ${title}`, taskIds: monthTasks.map(task => task.id) });
+            open({ title: `Correções entregues de ${title}`, taskIds: monthTasks.map(task => task.id) });
           }
         }} />
     </ReportSection>
 
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "repeat(2, minmax(0, 1fr))" }, gap: 1.35 }}>
-      <ReportSection title="Perfil dos atendimentos" subtitle="Tipo apurado pelo relatório e categoria registrada no Movidesk.">
+      <ReportSection title="Perfil dos atendimentos" subtitle="Chamados abertos no período por tipo apurado.">
         <Stack direction="row" spacing={.6} useFlexGap sx={{ flexWrap: "wrap", mb: .7 }}>
-          {kinds.map(kind => {
-            const rows = r.tickets.filter(ticket => ticket.kind === kind);
-            return <Chip key={kind} size="small" variant="outlined" label={`${kindLabels[kind]} · ${number.format(rows.length)}`}
-              onClick={() => open({ title: kindLabels[kind], ticketIds: ticketIds(rows) })} />;
+          {kinds.map(label => {
+            const rows = r.tickets.filter(ticket => kindLabels[ticket.kind] === label);
+            return <Chip key={label} size="small" variant="outlined" label={`${label} · ${number.format(rows.length)}`}
+              onClick={rows.length ? () => open({ title: label === "Ajuste" ? "Chamados de ajuste" : label, ticketIds: ticketIds(rows) }) : undefined} />;
           })}
         </Stack>
-        {adaptationsByEvidence > 0 && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: .7 }}>
-          Adequações identificadas pelo cruzamento com tarefas ({number.format(adaptationsByEvidence)}).
-        </Typography>}
-        <Box sx={{ maxHeight: 245, overflowY: "auto" }}>
-          {r.categories.map(group => <ReportRow key={group.label} label={group.label} value={number.format(group.ticketIds.length)}
-            onClick={() => open({ title: group.label, ticketIds: group.ticketIds })} />)}
-        </Box>
         {toReview.length > 0 && <Button color="info" size="small" onClick={() => open({
           title: "Conferência de classificação", ticketIds: ticketIds(toReview),
         })}>Conferir classificações e vínculos</Button>}
@@ -236,21 +228,13 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
       <ReportSection title="Versões com entregas" subtitle="Tarefas com conclusão oficial e versão de entrega registrada.">
         <BoundedList empty={!r.versions.length}>
           {r.versions.map(row => <ReportRow key={row.version} label={row.version}
-            detail={`${row.corrections} correções · ${row.evolutions} evoluções · ${formatDateTime(row.latest)}`}
+            detail={`${row.corrections} correções · ${row.evolutions} ajustes · ${formatDateTime(row.latest)}`}
             onClick={() => open({ title: `Entregas da versão ${row.version}`, taskIds: row.taskIds })} />)}
         </BoundedList>
-        {evolutions.length > 0 && <Stack spacing={.65} sx={{ mt: .9 }}>
-          <Typography variant="caption" color="text.secondary">Evoluções concluídas por natureza</Typography>
-          <Stack direction="row" spacing={.6} useFlexGap sx={{ flexWrap: "wrap" }}>
-            {evolutionGroups.map(({ label, tasks }) => <Chip key={label} size="small" variant="outlined"
-              label={`${label} · ${number.format(tasks.length)}`}
-              onClick={tasks.length ? () => open({ title: label, taskIds: tasks.map(task => task.id) }) : undefined} />)}
-          </Stack>
-          <Button color="info" size="small" sx={{ alignSelf: "flex-start" }}
-            onClick={() => open({ title: "Evoluções concluídas", taskIds: evolutions.map(task => task.id) })}>Ver evoluções concluídas</Button>
-        </Stack>}
+        {concludedAdjustments.length > 0 && <Button color="info" size="small"
+          onClick={() => open({ title: "Ajustes concluídos", ...adjustmentSelection(concludedAdjustments) })}>Ver ajustes concluídos</Button>}
       </ReportSection>
-      <ReportSection title="Casos após atualização ou melhoria" subtitle={`Relatos no Movidesk e indícios de até ${r.releaseReviewDays} dias na mesma rotina.`}>
+      <ReportSection title="Casos após atualização" subtitle={`Relatos no Movidesk e indícios de até ${r.releaseReviewDays} dias na mesma rotina.`}>
         <BoundedList empty={!r.releaseCases.length}>
           {r.releaseCases.map(row => <ReportRow key={row.ticketId} label={`#${row.ticketId} · ${row.routine}`}
             detail={[evidenceLabels[row.evidence], ...row.versions].join(" · ")}
@@ -363,7 +347,7 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSecto
             sx={{ borderBottom: "1px solid", borderColor: "divider", py: .8 }}>
             <Typography variant="body2" sx={{ fontWeight: 750 }}>{task.title}</Typography>
             <Typography color="text.secondary" variant="caption">
-              {[task.kind, task.nature && kindLabels[task.nature.kind], task.state, task.closedAt && formatDateTime(task.closedAt),
+              {[task.kind === "Evolução" ? "Ajuste" : task.kind, task.state, task.closedAt && formatDateTime(task.closedAt),
                 task.versions.length ? task.versions.join(", ") : task.closedAt && "Versão a confirmar", taskScopeLabels[task.scopeEvidence]].filter(Boolean).join(" · ")}
             </Typography>
             {task.nature && <Typography color="text.secondary" variant="caption" sx={{ display: "block" }}>

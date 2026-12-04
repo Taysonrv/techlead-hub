@@ -118,16 +118,8 @@ export function buildClientSectorBrief(report: ClientSectorReport) {
     },
   ];
 
-  const evolutionsByNature = { adaptation: 0, improvement: 0, unclassified: 0 };
-  for (const task of report.concludedInPeriod) {
-    if (task.kind === "Evolução") evolutionsByNature[task.nature?.kind ?? "unclassified"]++;
-  }
-  const evolutionNatureSummary = `Adequações ${sectorNumber(evolutionsByNature.adaptation)} · Melhorias ${sectorNumber(evolutionsByNature.improvement)} · A classificar ${sectorNumber(evolutionsByNature.unclassified)}`;
-  const adaptationsByEvidence = report.tickets.filter(ticket => ticket.kind === "adaptation" && ticket.classificationEvidence).length;
-
   return {
     comparison, trend, leadingTheme, pending, ageBands, activeTasks, followUp, routines,
-    evolutionsByNature, evolutionNatureSummary, adaptationsByEvidence,
     actions: report.gaps.map(gap => ({ ...gap, ...proposals[gap.key] })),
   };
 }

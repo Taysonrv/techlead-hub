@@ -70,7 +70,7 @@ const filterDefinitions: Record<FilterKey, [string, keyof FilterOptions]> = {
 };
 
 const REPORTS: ReportDefinition[] = [
-  { scope: "client-sector", title: "Diagnóstico executivo por setor", description: "Cruze os atendimentos do setor com correções, evoluções e versões do Azure.",
+  { scope: "client-sector", title: "Diagnóstico executivo por setor", description: "Cruze os atendimentos do setor com correções, ajustes e versões do Azure.",
     topics: ["Recorrências e criticidade", "Entregas", "Prioridades"], icon: FactCheckOutlined, accent: aliareColors.info },
   { scope: "executive", title: "Histórico e Saúde do Cliente", description: "Indicadores da carteira para visitas, reuniões e acompanhamento da operação.",
     topics: ["Atendimentos", "SLA", "Correções"], icon: AssessmentOutlined, accent: aliareColors.green, fields: ["client", "analyst", "category"] },
@@ -82,7 +82,7 @@ const REPORTS: ReportDefinition[] = [
     topics: ["Ranking de clientes", "Categorias", "Situação"], icon: BusinessOutlined, accent: aliareColors.cyan, fields: ["client", "category", "ticketStatus"] },
   { scope: "development", title: "Correções de Suporte", description: "Acompanhe as correções de suporte e sustentação registradas no Azure.",
     topics: ["Priorização", "Bloqueios", "Estados Azure"], icon: BugReportOutlined, accent: aliareColors.warning, fields: ["client", "analyst", "azureState"] },
-  { scope: "versions", title: "Versões", description: "Consulte correções, evoluções e apoios com versão registrada.",
+  { scope: "versions", title: "Versões", description: "Consulte correções, ajustes e apoios com versão registrada.",
     topics: ["Versões individuais", "Tipos de tarefa", "Estados Azure"], icon: SellOutlined, accent: "#cf4a65", fields: ["version", "client", "workItemType", "azureState"] },
   { scope: "operational-causes", title: "Causas e Soluções de Contorno", description: "Acompanhe causas registradas e a concentração de problemas por área.",
     topics: ["Causas", "Áreas", "Prevenção"], icon: QueryStatsOutlined, accent: "#ba7609", fields: ["client", "analyst", "category", "ticketStatus"] },
@@ -154,7 +154,9 @@ export function Reports() {
       let data: PreviewData;
       if (definition.scope === "client-sector") {
         const { data: report } = await api.get<ClientSectorReport>(endpoint, config);
-        if (!report?.summary || !Array.isArray(report.monthly)) throw new Error("A API retornou uma resposta inválida para a prévia.");
+        if (!report?.summary || !Array.isArray(report.monthly) || !Array.isArray(report.adjustments)) {
+          throw new Error("A resposta do diagnóstico está incompleta. Atualize o backend e gere o relatório novamente.");
+        }
         data = { kind: "sector", report };
       } else {
         const { data: report } = await api.get<ManagementReportPreviewData>(endpoint, config);

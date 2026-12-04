@@ -4,6 +4,7 @@ import { qualityTaskActive, qualityTaskCompleted, qualityTicketOpen } from "./Op
 import { resolveSimerClient } from "./OperationalScope";
 import { mapPriority, normalizeDomainText } from "./TicketClassificationRules";
 import { inferFinancialRoutine } from "./ClientSectorFinancialRoutine";
+import { reportAdjustmentType } from "./ReportAdjustment";
 
 export const releaseReviewDays = 14;
 const dayMs = 86_400_000;
@@ -33,8 +34,10 @@ export type TicketKind = "support" | "bug" | "improvement" | "adaptation" | "oth
 type EvolutionNature = "adaptation" | "improvement";
 type NatureEvidence = { kind: EvolutionNature; source: "azure" | "movidesk"; evidence: string };
 export const sectorKindLabels: Record<TicketKind, string> = {
-  support: "Suporte", bug: "Bug", improvement: "Melhoria", adaptation: "Adequação", other: "Outras / sem classificação",
+  support: "Suporte", bug: "Bug", improvement: "Ajuste", adaptation: "Ajuste", other: "Outras / sem classificação",
 };
+export const sectorAdjustmentPeriodNote = "Ajustes entram pela conclusão oficial no período ou pela primeira abertura no recorte. O vínculo confirmado reúne chamado e tarefa.";
+const isAdjustmentTicket = (kind: TicketKind) => kind === "improvement" || kind === "adaptation";
 export const sectorEvidenceLabels = {
   reported: "Relato registrado", temporal: "Indício temporal",
 } as const;
@@ -133,9 +136,8 @@ export function sectorOptions(client: string, tickets: SectorTicketInput[], task
 function ticketKind(category: string | null): TicketKind {
   const label = clean(movideskTaskLabel(category));
   if (["bug", "defeito"].includes(label)) return "bug";
-  const nature = natureFromLabel(category);
-  if (nature) return nature;
-  if (["evolucao", "solicitacao de evolucao"].includes(label)) return "improvement";
+  const adjustment = reportAdjustmentType(category);
+  if (adjustment) return adjustment === "evolution" ? "improvement" : adjustment;
   return supportCategories.has(label) ? "support" : "other";
 }
 
@@ -172,9 +174,10 @@ type TaskRow = {
   conflictingVersion: boolean;
 };
 
-export function sectorTaskKindLabel(task: Pick<TaskRow, "kind" | "nature">) {
-  return task.nature ? sectorKindLabels[task.nature.kind] : task.kind;
+export function sectorTaskKindLabel(task: Pick<TaskRow, "kind">) {
+  return task.kind === "Evolução" ? "Ajuste" : task.kind;
 }
+type Adjustment = { taskId: number | null; ticketIds: number[]; month: string; concluded: boolean };
 type ReleaseCase = {
   ticketId: number; routine: string; openedAt: string; evidence: keyof typeof sectorEvidenceLabels;
   versions: string[]; taskIds: number[]; reason: string;
@@ -202,9 +205,8 @@ function natureFromWord(value: string | undefined): EvolutionNature | null {
 }
 
 function natureFromLabel(value: string | null | undefined) {
-  const label = clean(movideskTaskLabel(value));
-  const match = /^(?:(?:solicitacao|sugestao|pedido) de )?(adequacao|melhoria)(?: (?:legal|fiscal|legislativa|normativa|regulatoria|tributaria))?$/.exec(label);
-  return natureFromWord(match?.[1]);
+  const type = reportAdjustmentType(value);
+  return type === "evolution" ? null : type;
 }
 
 function natureFromTitle(value: string) {
@@ -379,6 +381,40 @@ function monthlyRange(from: string, to: string) {
   return months;
 }
 
+function buildAdjustments(tickets: TicketRow[], tasks: TaskRow[], concluded: TaskRow[]): Adjustment[] {
+  type DatedAdjustment = Omit<Adjustment, "month"> & { at: string };
+  const byTask = new Map<number, DatedAdjustment>();
+  const byTicket = new Map<number, DatedAdjustment>();
+  const eligibleTaskIds = new Set(tasks
+    .filter(task => task.kind === "Evolução" && (task.active || task.closedAt || task.missingDate))
+    .map(task => task.id));
+
+  for (const task of concluded) {
+    if (task.kind === "Evolução" && task.closedAt) {
+      byTask.set(task.id, { taskId: task.id, ticketIds: [...task.ticketIds], at: task.closedAt, concluded: true });
+    }
+  }
+  for (const ticket of tickets) {
+    if (!isAdjustmentTicket(ticket.kind)) continue;
+    const linkedIds = ticket.taskIds.filter(id => eligibleTaskIds.has(id));
+    if (!linkedIds.length) {
+      byTicket.set(ticket.id, { taskId: null, ticketIds: [ticket.id], at: ticket.openedAt, concluded: false });
+    }
+    for (const id of linkedIds) {
+      const existing = byTask.get(id);
+      if (!existing) {
+        byTask.set(id, { taskId: id, ticketIds: [ticket.id], at: ticket.openedAt, concluded: false });
+        continue;
+      }
+      if (!existing.ticketIds.includes(ticket.id)) existing.ticketIds.push(ticket.id);
+      if (!existing.concluded && ticket.openedAt < existing.at) existing.at = ticket.openedAt;
+    }
+  }
+  return [...byTask.values(), ...byTicket.values()]
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map(({ at, ...adjustment }) => ({ ...adjustment, month: coordinationMonthKey(new Date(at)) }));
+}
+
 export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketInput[], allTasks: SectorTaskInput[], now = new Date()) {
   const start = coordinationDateBoundary(scope.from)!;
   const end = coordinationDateBoundary(scope.to, true)!;
@@ -442,6 +478,11 @@ export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketIn
   const operationalTasks = tasks.filter(task => task.ticketIds.some(id => ticketSet.has(id)));
   const periodTasks = tasks.filter(task => task.closedAt && inPeriod(new Date(task.closedAt)))
     .sort((a, b) => b.closedAt!.localeCompare(a.closedAt!) || a.id - b.id);
+  const adjustments = buildAdjustments(tickets, tasks, periodTasks);
+  const adjustmentsByMonth = new Map<string, number>();
+  for (const adjustment of adjustments) {
+    adjustmentsByMonth.set(adjustment.month, (adjustmentsByMonth.get(adjustment.month) ?? 0) + 1);
+  }
   const deliveries = periodTasks.filter(task => task.versions.length);
   const withoutVersion = periodTasks.filter(task => !task.versions.length);
   const missingDate = operationalTasks.filter(task => task.missingDate);
@@ -487,6 +528,7 @@ export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketIn
   const monthly = monthlyRange(scope.from, observedThrough).map(month => ({
     month, ...(openings.get(month) ?? { total: 0, support: 0, bug: 0, improvement: 0, adaptation: 0, other: 0 }),
     ...(monthDeliveries.get(month) ?? { corrections: 0, evolutions: 0 }),
+    adjustments: adjustmentsByMonth.get(month) ?? 0,
   }));
   const unclassifiedArea = clientTickets.filter(ticket => inPeriod(ticket.createdDate) && !identifyTicketSector(ticket).area).length;
   const otherTaskIds = new Set(allTasks.filter(task => !declaredTaskKind(task.workItemType)).map(task => task.id));
@@ -531,7 +573,7 @@ export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketIn
   for (const item of releaseCases) item.taskIds.forEach(id => visibleTasks.add(id));
 
   return {
-    scope, generatedAt: now.toISOString(), observedThrough, releaseReviewDays,
+    scope, generatedAt: now.toISOString(), observedThrough, releaseReviewDays, adjustmentPeriodNote: sectorAdjustmentPeriodNote,
     summary: {
       opened: tickets.length, support: tickets.filter(ticket => ticket.kind === "support").length,
       bug: tickets.filter(ticket => ticket.kind === "bug").length,
@@ -541,9 +583,10 @@ export function buildClientSectorReport(scope: Scope, allTickets: SectorTicketIn
       corrections: deliveries.filter(task => task.kind === "Correção").length,
       evolutions: deliveries.filter(task => task.kind === "Evolução").length,
       evolutionsConcluded: periodTasks.filter(task => task.kind === "Evolução").length,
+      adjustments: adjustments.length,
       recurrenceGroups: similar.length, releaseCases: releaseCases.length, unclassifiedArea,
     },
-    tickets, pending, critical, deliveries, concludedInPeriod: periodTasks, monthly, releaseCases, gaps, taskClaims,
+    tickets, pending, critical, deliveries, concludedInPeriod: periodTasks, adjustments, monthly, releaseCases, gaps, taskClaims,
     coverage: {
       withoutVersion: withoutVersion.length, withoutConclusionDate: missingDate.length, unverifiedLinks: unverifiedLinks.length,
       conflictingVersion: periodTasks.filter(task => task.conflictingVersion).length,

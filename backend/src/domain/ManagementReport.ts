@@ -1,6 +1,7 @@
 import { coordinationDayKey, coordinationMonthKey } from "./CoordinationPeriod";
 import { hasQualityField, qualityTaskCompleted, qualityTicketFinalized, qualityTicketOpen } from "./OperationalQualityEvidence";
 import { classifyLeadershipSla } from "./TechnicalLeadershipRules";
+import { reportAdjustmentType } from "./ReportAdjustment";
 import { normalizeDomainText } from "./TicketClassificationRules";
 import type { ManagementInsight } from "../services/ManagementInsightService";
 
@@ -100,6 +101,7 @@ export type ManagementTask = {
 export type ReportSelection = { scope: ReportScope; from: Date; to: Date; filters: ReportFilters };
 const fallback = "Não informado";
 const label = (value?: string | null) => value?.trim() || fallback;
+const reportTypeLabel = (value?: string | null) => reportAdjustmentType(value) ? "Ajuste" : label(value);
 const normalize = normalizeDomainText;
 const share = (value: number, total: number) => total ? value / total : 0;
 const ratioFormatter = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
@@ -228,7 +230,7 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
       { label: "Com bloqueio", value: blocked });
     timeline = dateRange(selection, "Criação mensal no Azure", ["Criados"], tasks, task => task.createdAt, () => 0);
     tables.push(ranking("Estados Azure", "Estado atual", tasks, task => label(task.state)),
-      ranking("Tipos de tarefa", "Tipo", tasks, task => label(task.workItemType)),
+      ranking("Tipos de tarefa", "Tipo", tasks, task => reportTypeLabel(task.workItemType)),
       versionTable(tasks));
     if (blocked) insights.push({ priority: "ALTA", topic: "Bloqueios registrados", finding: blocked + " item(ns) com bloqueio de processo.", recommendation: "Validar impacto, contorno e previsão para os itens sinalizados." });
   } else if (operational) {
@@ -297,8 +299,8 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
     }
     if (scope === "executive" || scope === "analysts") tables.push(groupedTickets("Analistas", tickets));
     if (scope === "executive" || scope === "clients") tables.push(groupedTickets("Clientes", tickets));
-    const categoryLabel = (ticket: ManagementTicket) => label(ticket.category);
-    tables.push(ranking("Categorias", "Categoria atual", tickets, categoryLabel),
+    const categoryLabel = (ticket: ManagementTicket) => reportTypeLabel(ticket.category);
+    tables.push(ranking("Categorias", "Categoria agrupada", tickets, categoryLabel),
       ranking("Situação dos chamados", "Status atual", tickets, ticket => label(ticket.status)));
     tables.push({ sheet: "Evolução Categorias", title: "Aberturas mensais por categoria", columns: ["Mês", "Categoria", "Aberturas"],
       rows: timeline.months.flatMap(month => ranked(byMonth.get(month.month) ?? [], categoryLabel)
@@ -338,12 +340,13 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
     sheet: "Atendimentos", title: "Atendimentos do recorte",
     columns: ["Chamado", "Assunto", "Cliente", "Responsável", "Abertura", "Status atual", "Categoria", "Área", "Causa", "SLA", "Tarefa"],
     rows: tickets.map(ticket => [ticket.movideskId, ticket.subject, ticket.client, ticket.owner, coordinationDayKey(ticket.createdDate),
-      ticket.status, ticket.category, areaLabel(ticket), causeLabel(ticket), displayedTicketSla(ticket), ticket.taskNumber]),
+      ticket.status, reportAdjustmentType(ticket.category) ? "Ajuste" : ticket.category,
+      areaLabel(ticket), causeLabel(ticket), displayedTicketSla(ticket), ticket.taskNumber]),
   });
   if (azureOnly || scope === "executive") details.push({
     sheet: "Tarefas Azure", title: "Tarefas do recorte",
     columns: ["ID Azure", "Título", "Tipo", "Estado atual", "Cliente", "Data de referência", "Conclusão", "Versões", "Chamado", "Prioridade", "Bloqueio"],
-    rows: tasks.map(task => [task.id, task.title, task.workItemType, task.state, task.client, coordinationDayKey(task.createdAt),
+    rows: tasks.map(task => [task.id, task.title, reportTypeLabel(task.workItemType), task.state, task.client, coordinationDayKey(task.createdAt),
       task.azureClosedAt ? coordinationDayKey(task.azureClosedAt) : null, task.versions.join(", ") || null, task.movideskTicket,
       task.prioritized ? "Sim" : "Não", task.blockedProcess ? "Sim" : "Não"]),
   });
