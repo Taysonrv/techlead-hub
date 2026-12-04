@@ -182,9 +182,11 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
           { key: "adjustments", name: "Ajustes", color: dark ? "#efbb78" : "#aa631e" }]}
         onInspect={(month, series) => {
           const title = monthLabel(month);
-          if (series === "total") open({ title: `Atendimentos de ${title}`, ticketIds: ticketIds(r.tickets.filter(ticket => ticket.month === month)) });
-          else if (series === "adjustments") open({ title: `Ajustes de ${title}`, ...adjustmentSelection(r.adjustments.filter(row => row.month === month)) });
-          else {
+          if (series === "total" || series === "tickets") {
+            open({ title: `Atendimentos de ${title}`, ticketIds: ticketIds(r.tickets.filter(ticket => ticket.month === month)) });
+          } else if (series === "adjustments") {
+            open({ title: `Ajustes de ${title}`, ...adjustmentSelection(r.adjustments.filter(row => row.month === month)) });
+          } else if (series === "corrections") {
             const monthTasks = corrections.filter(task => task.closedAt &&
               brasiliaMonthKey(task.closedAt) === month);
             open({ title: `Correções entregues de ${title}`, taskIds: monthTasks.map(task => task.id) });

@@ -3,7 +3,8 @@ import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { coordinationDateBoundary } from "../domain/CoordinationPeriod";
 import { OPERATIONAL_SCOPE_START, resolveSimerClient } from "../domain/OperationalScope";
 import { ClientSectorReportService } from "../services/ClientSectorReportService";
-import { exportSectorPdf, exportSectorWorkbook } from "../services/ClientSectorReportExport";
+import { exportClientSectorExecutivePdf } from "../services/ClientSectorExecutivePdf";
+import { exportSectorWorkbook } from "../services/ClientSectorReportExport";
 
 const dateLimit = 3660 * 86_400_000;
 const read = (query: AuthenticatedRequest["query"], key: string) => typeof query[key] === "string" ? query[key].trim() : "";
@@ -28,23 +29,21 @@ export class ClientSectorReportController {
     const to = read(request.query, "to");
     const start = coordinationDateBoundary(from);
     const end = coordinationDateBoundary(to, true);
-    const audience = read(request.query, "audience") || "internal";
     if (!client || !sector || sector.length > 180) {
       return response.status(400).json({ message: "Selecione um cliente da carteira SIMER e um setor." });
     }
     if (!start || !end || start < OPERATIONAL_SCOPE_START || start > end || end.getTime() - start.getTime() > dateLimit) {
       return response.status(400).json({ message: "Informe um período válido desde 01/01/2026, com até 10 anos." });
     }
-    if (format === "pdf" && audience !== "internal" && audience !== "client") {
-      return response.status(400).json({ message: "Selecione a versão para diretoria e coordenação ou para o cliente." });
+    if (format === "pdf" && request.query.audience !== undefined && request.query.audience !== "internal") {
+      return response.status(400).json({ message: "O PDF está disponível para Diretoria e Coordenação." });
     }
     const report = await this.service.report({ client, sector, from, to });
     if (!report) return response.status(400).json({ message: "O setor informado não foi identificado para esse cliente. Atualize os filtros." });
     if (format === "json") return response.json(report);
 
-    const target = audience === "client" ? "cliente" : "diretoria-coordenacao";
-    const file = format === "pdf" ? exportSectorPdf(report, target === "cliente") : await exportSectorWorkbook(report);
-    const profile = format === "pdf" ? target : "base-interna";
+    const file = format === "pdf" ? exportClientSectorExecutivePdf(report) : await exportSectorWorkbook(report);
+    const profile = format === "pdf" ? "diretoria-coordenacao" : "base-interna";
     const name = `techlead-hub-diagnostico-setorial-${profile}-${from}-${to}.${format}`;
     response.setHeader("Content-Type", format === "pdf"
       ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");

@@ -3,12 +3,10 @@ import {
 } from "../domain/ManagementReport";
 import { ClientSectorPdfLayout } from "./ClientSectorPdfLayout";
 
-function tableRows(table: ReportTable, clientCopy: boolean, limit?: number): ReportCell[][] {
+function tableRows(table: ReportTable, limit: number): ReportCell[][] {
   const percent = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
-  return table.rows.slice(0, limit).map((row, index) => row.map((value, column) => {
-    if (clientCopy && column === 0 && table.sensitive) return (table.sensitive === "analyst" ? "Responsável " : "Cliente ") + (index + 1);
-    return column === table.percentColumn && typeof value === "number" ? percent.format(value) : value;
-  }));
+  return table.rows.slice(0, limit).map(row => row.map((value, column) =>
+    column === table.percentColumn && typeof value === "number" ? percent.format(value) : value));
 }
 
 function widthsFor(table: ReportTable) {
@@ -18,15 +16,14 @@ function widthsFor(table: ReportTable) {
   return weights.map(value => value * 770 / total);
 }
 
-export function exportManagementPdf(report: ManagementReport, clientCopy: boolean) {
-  const filtered = clientCopy ? { ...report.filters, analyst: undefined } : report.filters;
+export function exportManagementPdf(report: ManagementReport) {
   const pdf = new ClientSectorPdfLayout({
     title: report.title,
     client: report.filters.client ?? "Carteira SIMER",
     sector: "",
-    audience: clientCopy ? "Apresentação ao cliente" : "Diretoria e Coordenação",
+    audience: "Diretoria e Coordenação",
     period: "Período de " + reportDayLabel(report.from) + " a " + reportDayLabel(report.to),
-    position: reportFiltersLabel(filtered),
+    position: reportFiltersLabel(report.filters),
   });
   const count = new Intl.NumberFormat("pt-BR");
   pdf.overview(
@@ -39,8 +36,8 @@ export function exportManagementPdf(report: ManagementReport, clientCopy: boolea
   );
   pdf.trend(report.timeline.title, report.timeline.series,
     report.timeline.months.map(month => ({ label: reportMonthLabel(month.month), values: month.values })), report.basis);
-  for (const table of report.tables) {
-    const rows = tableRows(table, clientCopy, 15);
+  for (const table of report.tables.filter(table => table.rows.length)) {
+    const rows = tableRows(table, 15);
     const hint = table.rows.length > rows.length ? "Primeiras " + rows.length + " de " + table.rows.length + " linhas." : "";
     pdf.table(table.title, hint, table.columns, widthsFor(table), rows, true);
   }
@@ -51,12 +48,10 @@ export function exportManagementPdf(report: ManagementReport, clientCopy: boolea
   pdf.table("Histórico mensal", "", ["Mês", ...report.timeline.series],
     [120, ...report.timeline.series.map(() => 650 / report.timeline.series.length)],
     report.timeline.months.map(month => [reportMonthLabel(month.month), ...month.values]), true);
-  if (!clientCopy) {
-    for (const table of report.details) {
-      const rows = tableRows(table, false, 15);
-      pdf.table(table.title, "Amostra de " + rows.length + " de " + table.rows.length + " registros. Base completa no Excel interno detalhado.",
-        table.columns, widthsFor(table), rows);
-    }
+  for (const table of report.details.filter(table => table.rows.length)) {
+    const rows = tableRows(table, 15);
+    pdf.table(table.title, "Amostra de " + rows.length + " de " + table.rows.length + " registros. Base completa no Excel interno detalhado.",
+      table.columns, widthsFor(table), rows);
   }
   return pdf.finish();
 }

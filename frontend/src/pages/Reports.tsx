@@ -18,11 +18,11 @@ import { coordinationPresetRange, coordinationRangeDays, formatCoordinationRange
 import { downloadReport, reportErrorMessage } from "../utils/reportDownload";
 
 type ReportScope = "client-sector" | "executive" | "analysts" | "sla" | "clients" | "development" | "versions" | "operational-causes" | "operational-errors";
-type ReportFormat = "xlsx" | "internal" | "client";
+type ReportFormat = "xlsx" | "pdf";
 type FilterKey = "client" | "analyst" | "category" | "ticketStatus" | "workItemType" | "azureState" | "version";
 type Filters = Partial<Record<FilterKey | "sector", string>>;
 type Params = Filters & { from: string; to: string };
-type FilterOptions = Record<"clients" | "analysts" | "categories" | "ticketStatuses" | "workItemTypes" | "azureStates" | "versions", string[]>;
+type FilterOptions = Record<"clients" | "analysts" | "categories" | "problemCategories" | "ticketStatuses" | "workItemTypes" | "azureStates" | "versions", string[]>;
 type ReportDefinition = {
   scope: ReportScope;
   title: string;
@@ -62,7 +62,7 @@ function reportPeriod(preset: Exclude<ReportPreset, "custom">, reference: Date):
   };
 }
 
-const EMPTY_OPTIONS: FilterOptions = { clients: [], analysts: [], categories: [], ticketStatuses: [], workItemTypes: [], azureStates: [], versions: [] };
+const EMPTY_OPTIONS: FilterOptions = { clients: [], analysts: [], categories: [], problemCategories: [], ticketStatuses: [], workItemTypes: [], azureStates: [], versions: [] };
 const filterDefinitions: Record<FilterKey, [string, keyof FilterOptions]> = {
   client: ["Cliente", "clients"], analyst: ["Analista", "analysts"], category: ["Categoria", "categories"],
   ticketStatus: ["Status do atendimento", "ticketStatuses"], workItemType: ["Tipo de tarefa", "workItemTypes"],
@@ -92,12 +92,17 @@ const REPORTS: ReportDefinition[] = [
 const REPORT_ROWS = REPORTS.filter((_, index) => index % 2 === 0).map((_, index) => REPORTS.slice(index * 2, index * 2 + 2));
 const EXPORTS: Array<{ format: ReportFormat; label: string }> = [
   { format: "xlsx", label: "Excel interno detalhado" },
-  { format: "internal", label: "PDF Diretoria e Coordenação" },
-  { format: "client", label: "PDF para o cliente" },
+  { format: "pdf", label: "PDF Diretoria e Coordenação" },
 ];
 
 const generateId = (scope: ReportScope) => "generate-report-" + scope;
 const resultId = "report-preview";
+const appliedFilterSx = {
+  maxWidth: "100%",
+  height: "auto",
+  minHeight: 25,
+  "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: .35, lineHeight: 1.35 },
+} as const;
 
 export function Reports() {
   const [calendar] = useState(() => {
@@ -114,6 +119,7 @@ export function Reports() {
   const [exportError, setExportError] = useState("");
   const request = useRef<AbortController | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<ReportScope | null>(null);
   const previewParams = preview?.params;
 
   useEffect(() => {
@@ -122,7 +128,7 @@ export function Reports() {
       .then(response => {
         if (controller.signal.aborted) return;
         if (!Array.isArray(response.data?.clients)) throw new Error("Resposta de filtros inválida.");
-        setOptions(response.data);
+        setOptions({ ...EMPTY_OPTIONS, ...response.data });
         setOptionsError("");
       })
       .catch(async cause => {
@@ -135,7 +141,12 @@ export function Reports() {
   useEffect(() => () => request.current?.abort(), []);
 
   useEffect(() => {
-    if (!previewParams) return;
+    if (!previewParams) {
+      const scope = returnFocus.current;
+      returnFocus.current = null;
+      if (scope) document.getElementById(generateId(scope))?.focus();
+      return;
+    }
     const element = resultRef.current;
     element?.focus({ preventScroll: true });
     const instant = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -174,13 +185,11 @@ export function Reports() {
     if (preview?.state !== "ready" || exporting) return;
     const { definition, params } = preview;
     const generation = request.current;
-    const extension = format === "xlsx" ? "xlsx" : "pdf";
     setExporting(format);
     setExportError("");
     try {
-      await downloadReport("/reports/" + definition.scope + "." + extension,
-        { ...params, audience: format === "xlsx" ? undefined : format },
-        "techlead-hub-" + definition.scope + "-" + params.from + "-" + params.to + "." + extension);
+      await downloadReport("/reports/" + definition.scope + "." + format, params,
+        "techlead-hub-" + definition.scope + "-" + params.from + "-" + params.to + "." + format);
     } catch (cause) {
       const error = await reportErrorMessage(cause);
       if (request.current === generation && !generation?.signal.aborted) setExportError(error);
@@ -190,10 +199,9 @@ export function Reports() {
   }
 
   function closePreview() {
-    const scope = preview?.definition.scope;
+    returnFocus.current = preview?.definition.scope ?? null;
     request.current?.abort();
     setPreview(null);
-    if (scope) document.getElementById(generateId(scope))?.focus({ preventScroll: true });
   }
 
   return <Stack spacing={2.5} sx={{ minWidth: 0 }}>
@@ -214,7 +222,8 @@ export function Reports() {
         })}
       </Box>
       {preview && row.some(definition => definition.scope === preview.definition.scope) &&
-        <Box ref={resultRef} id={resultId} tabIndex={-1} sx={{ minWidth: 0, scrollMarginTop: 85, outline: "none" }}>
+        <Box ref={resultRef} id={resultId} role="region" aria-label={"Prévia de " + preview.definition.title}
+          tabIndex={-1} sx={{ minWidth: 0, scrollMarginTop: 85, outline: "none" }}>
           <ExecutiveSection appearance="neutral" title={preview.definition.title}
             subtitle={dateLabel(preview.params.from) + " a " + dateLabel(preview.params.to)}
             accent={preview.definition.accent} icon={<preview.definition.icon />}
@@ -223,25 +232,27 @@ export function Reports() {
             {preview.state === "error" && <ContentState kind="error" title="Não foi possível gerar a análise" errorDetail={preview.error}
               onRetry={() => void generate(preview.definition, preview.params)} />}
             {preview.state === "ready" && <Stack spacing={2}>
-              <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" } }}>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1fr) auto" },
+                gap: 1.25, alignItems: "start" }}>
                 <Stack direction="row" spacing={.6} useFlexGap sx={{ flexWrap: "wrap", minWidth: 0 }}>
                   {Object.entries(filterDefinitions).flatMap(([key, [label]]) => {
                     const value = preview.params[key as FilterKey];
-                    return value ? [<Chip key={key} label={label + " · " + value} size="small" variant="outlined" sx={{ maxWidth: "100%" }} />] : [];
+                    return value ? [<Chip key={key} label={label + " · " + value} size="small" variant="outlined" sx={appliedFilterSx} />] : [];
                   })}
-                  {preview.data.kind === "sector" && <Chip label={"Setor · " + preview.data.report.sectorLabel} size="small" variant="outlined" />}
+                  {preview.data.kind === "sector" && <Chip label={"Setor · " + preview.data.report.sectorLabel} size="small" variant="outlined" sx={appliedFilterSx} />}
                   {preview.data.kind === "management" && !Object.keys(preview.params).some(key =>
                     key in filterDefinitions && Boolean(preview.params[key as FilterKey])) &&
                     <Typography variant="body2" color="text.secondary">Carteira operacional SIMER</Typography>}
                 </Stack>
-                <Stack direction="row" spacing={.75} useFlexGap sx={{ flexWrap: "wrap", flexShrink: 0 }}>
+                <Box sx={{ display: { xs: "grid", sm: "flex" }, gridTemplateColumns: "minmax(0, 1fr)",
+                  flexWrap: "wrap", gap: .75, "& > .MuiButton-root": { whiteSpace: "normal", textAlign: "center" } }}>
                   {EXPORTS.map(({ format, label }) => <Button key={format} variant={format === "xlsx" ? "contained" : "outlined"}
                     size="small" startIcon={format === "xlsx" ? <DownloadOutlined /> : <PictureAsPdfOutlined />}
                     loading={exporting === format} disabled={exporting !== null} onClick={() => void exportFile(format)}>
                     {label}
                   </Button>)}
-                </Stack>
-              </Stack>
+                </Box>
+              </Box>
               {exportError && <Alert severity="error" onClose={() => setExportError("")}>{exportError}</Alert>}
               {preview.data.kind === "sector" ? <ClientSectorReportPreview report={preview.data.report} />
                 : <ManagementReportPreview report={preview.data.report} accent={preview.definition.accent} />}
@@ -339,12 +350,14 @@ function ReportCard({ definition, options, calendar, expanded, loading, onGenera
             onClient={client => changeFilters({ client, sector: undefined })} onSector={value => changeFilters({ sector: value })} />
             : definition.fields?.map(field => {
               const [label, list] = filterDefinitions[field];
+              const values = definition.scope === "operational-causes" && field === "category"
+                ? options.problemCategories : options[list];
               return <TextField key={field} select fullWidth size="small" label={label} value={filters[field] ?? ""}
                 onChange={event => changeFilters({ [field]: event.target.value })}
                 slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, renderValue: value => value ? String(value) : "Todos" } }}
                 sx={{ minWidth: 0, "& .MuiSelect-select": { textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" } }}>
                 <MenuItem value="">Todos</MenuItem>
-                {options[list].map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                {values.map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
               </TextField>;
             })}
         </Box>

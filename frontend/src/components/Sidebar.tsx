@@ -23,7 +23,9 @@ import {
   DialogContent,
   DialogTitle,
   Chip,
+  useMediaQuery,
 } from "@mui/material";
+import type { Theme } from "@mui/material/styles";
 
 import {
   AutoFixHighOutlined,
@@ -112,6 +114,7 @@ import { readFavorites, toggleFavorite, type Favorite } from "../utils/favorites
 ========================================================= */
 
 export const drawerWidth = 256;
+const compactSidebarWidth = 76;
 
 /* =========================================================
    TIPOS
@@ -175,18 +178,27 @@ export function Sidebar() {
   }, [userId]);
 
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+  const narrowViewport = useMediaQuery((theme: Theme) => theme.breakpoints.down("sm"), { noSsr: true });
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
     try { return window.localStorage.getItem("techlead-hub.sidebar-collapsed") === "true"; }
     catch { return false; }
   });
+  const sidebarCollapsed = narrowViewport ? !mobileExpanded : desktopCollapsed;
+  const sidebarWidth = sidebarCollapsed ? compactSidebarWidth : drawerWidth;
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed((previous) => !previous);
-  }, []);
+    if (narrowViewport) setMobileExpanded(previous => !previous);
+    else setDesktopCollapsed(previous => !previous);
+  }, [narrowViewport]);
 
   useEffect(() => {
-    try { window.localStorage.setItem("techlead-hub.sidebar-collapsed", String(sidebarCollapsed)); }
+    setMobileExpanded(false);
+  }, [location.key, narrowViewport]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem("techlead-hub.sidebar-collapsed", String(desktopCollapsed)); }
     catch { /* armazenamento opcional */ }
-  }, [sidebarCollapsed]);
+  }, [desktopCollapsed]);
 
   // Atalho opcional de navegação: Alt+M alterna o menu sem interferir nos campos.
   useEffect(() => {
@@ -699,7 +711,7 @@ export function Sidebar() {
       variant="permanent"
       className={sidebarCollapsed ? "techlead-sidebar techlead-sidebar--collapsed" : "techlead-sidebar"}
       sx={{
-        width: sidebarCollapsed ? 76 : drawerWidth,
+        width: narrowViewport ? compactSidebarWidth : sidebarWidth,
 
         flexShrink:
           0,
@@ -711,7 +723,7 @@ export function Sidebar() {
           {
             // O contêiner muda o espaço do conteúdo uma vez por clique; só o
             // painel visual anima, sem redimensionar os gráficos a cada quadro.
-            width: sidebarCollapsed ? 76 : drawerWidth,
+            width: sidebarWidth,
             transition: "width 240ms cubic-bezier(0.22, 1, 0.36, 1)",
 
             boxSizing:
