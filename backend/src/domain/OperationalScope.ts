@@ -251,10 +251,14 @@ export function supportCreatorNames(value: string): string[] {
   return canonical ? [...new Set(AZURE_SUPPORT_CREATORS.filter(name => resolveSupportCreator(name) === canonical))] : [];
 }
 
+export function simerAzureClientScope(): Prisma.AzureWorkItemWhereInput {
+  return { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } };
+}
+
 export function azureOperationalScope(): Prisma.AzureWorkItemWhereInput {
   return {
     AND: [
-      { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
+      simerAzureClientScope(),
       { createdByName: { in: [...AZURE_SUPPORT_CREATORS], mode: "insensitive" } },
       { workItemType: { in: ["Correção Clientes", "Evolução", "APOIO"], mode: "insensitive" } },
     ],

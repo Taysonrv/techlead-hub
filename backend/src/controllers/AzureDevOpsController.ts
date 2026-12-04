@@ -14,6 +14,7 @@ import {
 import {
   AzureDevOpsSyncService,
 } from "../services/AzureDevOpsSyncService";
+import { AzureWorkItemService } from "../services/AzureWorkItemService";
 
 export class AzureDevOpsController {
   private static readonly MAX_CONTROLLED_FULL_ITEMS =
@@ -59,6 +60,16 @@ export class AzureDevOpsController {
         res,
         error,
       );
+    }
+  };
+
+  public evolutionCoverage = async (_req: Request, res: Response): Promise<Response> => {
+    try {
+      const discovery = await this.azureDevOpsService.discoverEvolutionWorkItemIds().catch(() => null);
+      const coverage = await new AzureWorkItemService().evolutionCoverage(discovery?.ids ?? null);
+      return res.json(coverage);
+    } catch (error) {
+      return this.handleError(res, error);
     }
   };
 

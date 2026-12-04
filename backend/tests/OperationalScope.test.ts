@@ -154,3 +154,44 @@ test("Evolution filter options include the whole SIMER portfolio with an empty d
     prisma.azureWorkItem.findMany = original;
   }
 });
+
+test("Evolution coverage reconciles the unfiltered list, the local scope and Azure IDs", async () => {
+  const { prisma } = await import("../src/database/prisma");
+  const { AzureWorkItemService } = await import("../src/services/AzureWorkItemService");
+  const originalFindMany = prisma.azureWorkItem.findMany;
+  const originalCount = prisma.azureWorkItem.count;
+  const originalTransaction = prisma.$transaction;
+  const evolution = { ...task, workItemType: "Evolução" };
+  const eligible = Array.from({ length: 16 }, (_, index) => ({ ...evolution, id: index + 1 }));
+  eligible[0]!.workItemType = "EVOLUÇÃO";
+  const rows = [
+    ...eligible,
+    { ...evolution, id: 17, client: "OUTRO CLIENTE" },
+    { ...evolution, id: 18, createdByName: "PRODUTO" },
+    { ...evolution, id: 19, client: null, participantClients: "BOM JESUS" },
+    { ...task, id: 20 },
+  ];
+  const matchingRows = (where: unknown) => rows.filter((row) => matches(row, where));
+  prisma.azureWorkItem.findMany = (async ({ where, skip = 0, take }: { where: unknown; skip?: number; take?: number }) =>
+    matchingRows(where).slice(skip, take === undefined ? undefined : skip + take)) as typeof originalFindMany;
+  prisma.azureWorkItem.count = (async ({ where }: { where: unknown }) => matchingRows(where).length) as typeof originalCount;
+  prisma.$transaction = ((queries: Promise<unknown>[]) => Promise.all(queries)) as typeof originalTransaction;
+  try {
+    const service = new AzureWorkItemService();
+    const list = await service.list({ type: "Evolução", pageSize: 10, page: 2 });
+    assert.equal(list.total, 16);
+    assert.equal(list.items.length, 6);
+    const local = { synchronized: 19, eligible: 16, outsidePortfolio: 2, outsideSupport: 1 };
+    const azureIds = [...eligible.map(({ id }) => id), 17, 18, 20, 99];
+    assert.deepEqual(await service.evolutionCoverage(azureIds), {
+      ...local,
+      azure: { total: 20, missingFromLocal: 2 },
+    });
+    assert.deepEqual(await service.evolutionCoverage(null), { ...local, azure: null });
+    assert.deepEqual(await service.evolutionCoverage([]), { ...local, azure: { total: 0, missingFromLocal: 0 } });
+  } finally {
+    prisma.azureWorkItem.findMany = originalFindMany;
+    prisma.azureWorkItem.count = originalCount;
+    prisma.$transaction = originalTransaction;
+  }
+});

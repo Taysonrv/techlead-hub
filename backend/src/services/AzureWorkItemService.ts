@@ -1,6 +1,6 @@
 import {
   azureOperationalScope, resolveSimerClient, resolveSupportCreator, scopedAzureWhere, scopedTicketWhere,
-  SIMER_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames,
+  simerAzureClientScope, SIMER_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames,
 } from "../domain/OperationalScope";
 import { azureDevOpsConfiguration } from "./AzureDevOpsClient";
 import {
@@ -81,6 +81,10 @@ const EVOLUTION_TYPE = AZURE_PRODUCTIVITY_TYPES.evolution;
 
 const SUPPORT_TYPE = AZURE_PRODUCTIVITY_TYPES.support;
 
+function workItemOfType(type: string): Prisma.AzureWorkItemWhereInput {
+  return { workItemType: { equals: type, mode: "insensitive" } };
+}
+
 const INVALID_VERSION_VALUES = new Set([
   "",
   "-",
@@ -160,6 +164,29 @@ export class AzureWorkItemService {
       hasPreviousPage: page > 1,
       hasNextPage: page < totalPages,
       items,
+    };
+  }
+
+  public async evolutionCoverage(azureIds: number[] | null) {
+    const evolution = workItemOfType(EVOLUTION_TYPE);
+    const [synchronized, portfolio, eligible, synchronizedFromAzure] = await prisma.$transaction([
+      prisma.azureWorkItem.count({ where: evolution }),
+      prisma.azureWorkItem.count({
+        where: { AND: [evolution, simerAzureClientScope()] },
+      }),
+      prisma.azureWorkItem.count({ where: scopedAzureWhere(evolution) }),
+      prisma.azureWorkItem.count({ where: { ...evolution, id: { in: azureIds ?? [] } } }),
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+
+    return {
+      synchronized,
+      eligible,
+      outsidePortfolio: synchronized - portfolio,
+      outsideSupport: portfolio - eligible,
+      azure: azureIds === null ? null : {
+        total: azureIds.length,
+        missingFromLocal: azureIds.length - synchronizedFromAzure,
+      },
     };
   }
 
@@ -383,24 +410,12 @@ export class AzureWorkItemService {
 
     const correctionWhere:
       Prisma.AzureWorkItemWhereInput = {
-      AND: [
-        baseWhere,
-        {
-          workItemType:
-            CORRECTION_TYPE,
-        },
-      ],
+      AND: [baseWhere, workItemOfType(CORRECTION_TYPE)],
     };
 
     const evolutionWhere:
       Prisma.AzureWorkItemWhereInput = {
-      AND: [
-        baseWhere,
-        {
-          workItemType:
-            EVOLUTION_TYPE,
-        },
-      ],
+      AND: [baseWhere, workItemOfType(EVOLUTION_TYPE)],
     };
 
     const [
@@ -1882,14 +1897,7 @@ export class AzureWorkItemService {
       {
         AND: [
           azureOperationalScope(),
-          ...(normalizedType
-            ? [
-                {
-                  workItemType:
-                    normalizedType,
-                },
-              ]
-            : []),
+          ...(normalizedType ? [workItemOfType(normalizedType)] : []),
         ],
       };
 
@@ -2161,14 +2169,7 @@ export class AzureWorkItemService {
       );
 
     if (type) {
-      and.push({
-        workItemType: {
-          equals:
-            type,
-          mode:
-            "insensitive",
-        },
-      });
+      and.push(workItemOfType(type));
     }
 
     if (state) {
