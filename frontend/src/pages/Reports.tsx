@@ -18,11 +18,11 @@ import { coordinationPresetRange, coordinationRangeDays, formatCoordinationRange
 import { downloadReport, reportErrorMessage } from "../utils/reportDownload";
 
 type ReportScope = "client-sector" | "executive" | "analysts" | "sla" | "clients" | "development" | "versions" | "operational-causes" | "operational-errors";
-type ReportFormat = "xlsx" | "internal" | "client";
+type ReportFormat = "xlsx" | "pdf";
 type FilterKey = "client" | "analyst" | "category" | "ticketStatus" | "workItemType" | "azureState" | "version";
 type Filters = Partial<Record<FilterKey | "sector", string>>;
 type Params = Filters & { from: string; to: string };
-type FilterOptions = Record<"clients" | "analysts" | "categories" | "ticketStatuses" | "workItemTypes" | "azureStates" | "versions", string[]>;
+type FilterOptions = Record<"clients" | "analysts" | "categories" | "problemCategories" | "ticketStatuses" | "workItemTypes" | "azureStates" | "versions", string[]>;
 type ReportDefinition = {
   scope: ReportScope;
   title: string;
@@ -62,7 +62,7 @@ function reportPeriod(preset: Exclude<ReportPreset, "custom">, reference: Date):
   };
 }
 
-const EMPTY_OPTIONS: FilterOptions = { clients: [], analysts: [], categories: [], ticketStatuses: [], workItemTypes: [], azureStates: [], versions: [] };
+const EMPTY_OPTIONS: FilterOptions = { clients: [], analysts: [], categories: [], problemCategories: [], ticketStatuses: [], workItemTypes: [], azureStates: [], versions: [] };
 const filterDefinitions: Record<FilterKey, [string, keyof FilterOptions]> = {
   client: ["Cliente", "clients"], analyst: ["Analista", "analysts"], category: ["Categoria", "categories"],
   ticketStatus: ["Status do atendimento", "ticketStatuses"], workItemType: ["Tipo de tarefa", "workItemTypes"],
@@ -92,8 +92,7 @@ const REPORTS: ReportDefinition[] = [
 const REPORT_ROWS = REPORTS.filter((_, index) => index % 2 === 0).map((_, index) => REPORTS.slice(index * 2, index * 2 + 2));
 const EXPORTS: Array<{ format: ReportFormat; label: string }> = [
   { format: "xlsx", label: "Excel interno detalhado" },
-  { format: "internal", label: "PDF Diretoria e Coordenação" },
-  { format: "client", label: "PDF para o cliente" },
+  { format: "pdf", label: "PDF Diretoria e Coordenação" },
 ];
 
 const generateId = (scope: ReportScope) => "generate-report-" + scope;
@@ -122,7 +121,7 @@ export function Reports() {
       .then(response => {
         if (controller.signal.aborted) return;
         if (!Array.isArray(response.data?.clients)) throw new Error("Resposta de filtros inválida.");
-        setOptions(response.data);
+        setOptions({ ...EMPTY_OPTIONS, ...response.data });
         setOptionsError("");
       })
       .catch(async cause => {
@@ -174,13 +173,11 @@ export function Reports() {
     if (preview?.state !== "ready" || exporting) return;
     const { definition, params } = preview;
     const generation = request.current;
-    const extension = format === "xlsx" ? "xlsx" : "pdf";
     setExporting(format);
     setExportError("");
     try {
-      await downloadReport("/reports/" + definition.scope + "." + extension,
-        { ...params, audience: format === "xlsx" ? undefined : format },
-        "techlead-hub-" + definition.scope + "-" + params.from + "-" + params.to + "." + extension);
+      await downloadReport("/reports/" + definition.scope + "." + format, params,
+        "techlead-hub-" + definition.scope + "-" + params.from + "-" + params.to + "." + format);
     } catch (cause) {
       const error = await reportErrorMessage(cause);
       if (request.current === generation && !generation?.signal.aborted) setExportError(error);
@@ -339,12 +336,14 @@ function ReportCard({ definition, options, calendar, expanded, loading, onGenera
             onClient={client => changeFilters({ client, sector: undefined })} onSector={value => changeFilters({ sector: value })} />
             : definition.fields?.map(field => {
               const [label, list] = filterDefinitions[field];
+              const values = definition.scope === "operational-causes" && field === "category"
+                ? options.problemCategories : options[list];
               return <TextField key={field} select fullWidth size="small" label={label} value={filters[field] ?? ""}
                 onChange={event => changeFilters({ [field]: event.target.value })}
                 slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, renderValue: value => value ? String(value) : "Todos" } }}
                 sx={{ minWidth: 0, "& .MuiSelect-select": { textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" } }}>
                 <MenuItem value="">Todos</MenuItem>
-                {options[list].map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                {values.map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
               </TextField>;
             })}
         </Box>

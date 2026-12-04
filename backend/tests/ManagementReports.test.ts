@@ -32,18 +32,41 @@ const tasks: ManagementTask[] = [
   },
 ];
 
-test("os oito relatórios geram Excel e os dois PDFs a partir dos mesmos indicadores", async () => {
+test("os oito relatórios geram Excel consolidado e PDF de diretoria a partir dos mesmos indicadores", async () => {
   for (const scope of Object.keys(managementReportTitles) as ReportScope[]) {
     const report = buildManagementReport({ scope, from, to, filters: {} }, tickets, tasks);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(await exportManagementWorkbook(report));
     assert.equal(workbook.getWorksheet("Resumo Executivo")?.getCell("B4").value, report.metrics[0]?.value, scope);
-    assert.equal(new Set(workbook.worksheets.map(sheet => sheet.name)).size, workbook.worksheets.length, scope);
-    assert.ok(exportManagementPdf(report, false).subarray(0, 5).equals(Buffer.from("%PDF-")), scope);
-    const publicPdf = exportManagementPdf(report, true).toString("latin1");
-    assert.ok(publicPdf.startsWith("%PDF-"), scope);
-    assert.doesNotMatch(publicPdf, /Assunto interno de atendimento|Pessoa de teste|Cliente de teste/, scope);
+    assert.deepEqual(workbook.worksheets.map(sheet => sheet.name), ["Resumo Executivo", "Histórico mensal", "Análise",
+      ...report.details.filter(table => table.rows.length).map(table => table.sheet),
+      ...(report.insights.length ? ["Encaminhamentos"] : [])], scope);
+    const analysis = workbook.getWorksheet("Análise")!;
+    const rows = analysis.getRows(1, analysis.rowCount)!;
+    for (const table of report.tables.filter(table => table.rows.length)) {
+      const title = rows.find(row => row.getCell(1).value === table.title);
+      assert.ok(title, table.title);
+      assert.equal(analysis.getRow(title.number + 1).getCell(1).value, table.columns[0]);
+      if (table.percentColumn !== undefined) {
+        const percent = analysis.getRow(title.number + 2).getCell(table.percentColumn + 1);
+        assert.equal(percent.value, table.rows[0]?.[table.percentColumn]);
+        assert.equal(percent.numFmt, "0.0%");
+      }
+    }
+    for (const table of report.details.filter(table => table.rows.length)) {
+      assert.equal(workbook.getWorksheet(table.sheet)?.rowCount, table.rows.length + 3);
+    }
+    const pdf = exportManagementPdf(report).toString("latin1");
+    assert.match(pdf, /^%PDF-/, scope);
+    assert.match(pdf, /Diretoria e Coordenação/, scope);
   }
+});
+
+test("o Excel omite abas de análise e detalhe sem registros", async () => {
+  const report = buildManagementReport({ scope: "versions", from, to, filters: {} }, [], []);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await exportManagementWorkbook(report));
+  assert.deepEqual(workbook.worksheets.map(sheet => sheet.name), ["Resumo Executivo", "Histórico mensal"]);
 });
 
 test("causas e erros usam o subconjunto de Problemas e agrupam aberturas no horário de Brasília", () => {
@@ -64,12 +87,16 @@ test("versões compostas são exibidas separadamente e os itens não são duplic
 });
 
 test("relatórios gerenciais agrupam rótulos de ajuste nas categorias e nas tarefas", () => {
-  const adjustmentTickets = ["Melhoria", "Solicitação de adequação", "Evolução"].map((category, index) => ({
+  const adjustmentTickets = ["Melhorias", "4 - Solicitação de adequação", "Evolução"].map((category, index) => ({
     ...tickets[0]!, movideskId: 130 + index, category,
   }));
-  const executive = buildManagementReport({ scope: "executive", from, to, filters: {} }, adjustmentTickets, []);
-  assert.deepEqual(executive.tables.find(table => table.sheet === "Categorias")?.rows, [["Ajuste", 3, 1]]);
-  assert(executive.details[0]?.rows.every(row => row[6] === "Ajuste"));
+  for (const scope of ["executive", "analysts", "sla", "clients"] as const) {
+    const report = buildManagementReport({ scope, from, to, filters: {} }, adjustmentTickets, []);
+    assert.deepEqual(report.tables.find(table => table.sheet === "Categorias")?.rows, [["Ajuste", 3, 1]], scope);
+    assert(report.details[0]?.rows.every(row => row[6] === "Ajuste"), scope);
+    const monthly = report.tables.find(table => table.sheet === "Evolução Categorias");
+    assert.deepEqual(monthly?.rows.map(row => row.slice(1)), [["Ajuste", 3]], scope);
+  }
   const versions = buildManagementReport({ scope: "versions", from, to, filters: {} }, [], [
     { ...tasks[0]!, workItemType: "Evolução" },
   ]);

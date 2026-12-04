@@ -115,11 +115,6 @@ export class ClientSectorPdfLayout {
     });
   }
 
-  monthly(points: Array<{ label: string; openings: number; deliveries: number }>, note: string) {
-    this.trend("Evolução de aberturas e entregas", ["Aberturas no Movidesk", "Correções e evoluções com versão"],
-      points.map(point => ({ label: point.label, values: [point.openings, point.deliveries] })), note);
-  }
-
   trend(title: string, series: string[], points: Array<{ label: string; values: number[] }>, note: string) {
     if (!points.length) return;
     const recent = points.slice(-12);

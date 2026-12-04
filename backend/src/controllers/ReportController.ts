@@ -2,8 +2,9 @@ import type { Response } from "express";
 import { prisma } from "../database/prisma";
 import { deliveryVersions } from "../domain/AzureDeliveryVersion";
 import { coordinationDateBoundary } from "../domain/CoordinationPeriod";
-import { managementFilterLabels, managementReportTitles, type ReportFilters, type ReportScope } from "../domain/ManagementReport";
+import { isReportProblemCategory, managementFilterLabels, managementReportTitles, type ReportFilters, type ReportScope } from "../domain/ManagementReport";
 import { OPERATIONAL_SCOPE_START, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS } from "../domain/OperationalScope";
+import { REPORT_ADJUSTMENT_LABEL, reportAdjustmentType } from "../domain/ReportAdjustment";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { exportManagementWorkbook } from "../services/ExecutiveReportService";
 import { exportManagementPdf } from "../services/ManagementPdfService";
@@ -11,6 +12,11 @@ import { managementReport } from "../services/ManagementReportService";
 
 const dateLimit = 3660 * 86_400_000;
 const filterKeys = Object.keys(managementFilterLabels) as Array<keyof ReportFilters>;
+
+function groupedTypeOptions(values: string[]) {
+  return [...new Set(values.map(value => reportAdjustmentType(value) ? REPORT_ADJUSTMENT_LABEL : value))]
+    .sort((a, b) => a.localeCompare(b, "pt-BR"));
+}
 
 export class ReportController {
   public filters = async (_request: AuthenticatedRequest, response: Response) => {
@@ -22,11 +28,13 @@ export class ReportController {
         prisma.azureWorkItem.findMany({ where: scopedAzureWhere(), select: { state: true }, distinct: ["state"], orderBy: { state: "asc" } }),
         prisma.azureWorkItem.findMany({ where: scopedAzureWhere({ deliveredVersion: { not: null } }), select: { deliveredVersion: true }, distinct: ["deliveredVersion"] }),
       ]);
+      const categoryValues = categories.flatMap(item => item.category ? [item.category] : []);
       return response.json({
         clients: SIMER_CLIENTS, analysts: SUPPORT_ANALYSTS,
-        categories: categories.flatMap(item => item.category ? [item.category] : []),
+        categories: groupedTypeOptions(categoryValues),
+        problemCategories: categoryValues.filter(isReportProblemCategory),
         ticketStatuses: statuses.map(item => item.status),
-        workItemTypes: workItems.map(item => item.workItemType),
+        workItemTypes: groupedTypeOptions(workItems.map(item => item.workItemType)),
         azureStates: states.map(item => item.state),
         versions: [...new Set(versions.flatMap(item => deliveryVersions(item.deliveredVersion)))]
           .sort((a, b) => b.localeCompare(a, "pt-BR", { numeric: true })),
@@ -57,9 +65,8 @@ export class ReportController {
     if (!from || !to || from < OPERATIONAL_SCOPE_START || from > to || to.getTime() - from.getTime() > dateLimit) {
       return response.status(400).json({ message: "Informe um período válido desde 01/01/2026, com até 10 anos." });
     }
-    const audience = read("audience") || "internal";
-    if (format === "pdf" && audience !== "internal" && audience !== "client") {
-      return response.status(400).json({ message: "Selecione a edição para Diretoria e Coordenação ou para o cliente." });
+    if (format === "pdf" && request.query.audience !== undefined && request.query.audience !== "internal") {
+      return response.status(400).json({ message: "O PDF está disponível para Diretoria e Coordenação." });
     }
     const filters = Object.fromEntries(filterKeys.flatMap(key => {
       const value = read(key);
@@ -75,9 +82,8 @@ export class ReportController {
         details: report.details.map(table => ({ ...table, count: table.rows.length, rows: table.rows.slice(0, 40) })),
       });
 
-      const file = format === "xlsx" ? await exportManagementWorkbook(report) : exportManagementPdf(report, audience === "client");
-      const profile = format === "pdf" && audience === "client" ? "-cliente" : "";
-      const fileName = "techlead-hub-" + scope + profile + "-" + report.from + "-" + report.to + "." + format;
+      const file = format === "xlsx" ? await exportManagementWorkbook(report) : exportManagementPdf(report);
+      const fileName = "techlead-hub-" + scope + "-" + report.from + "-" + report.to + "." + format;
       response.setHeader("Content-Type", format === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/pdf");
       response.setHeader("Content-Disposition", 'attachment; filename="' + fileName + '"');
       return response.send(file);

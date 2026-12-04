@@ -1,7 +1,7 @@
 import { coordinationDayKey, coordinationMonthKey } from "./CoordinationPeriod";
 import { hasQualityField, qualityTaskCompleted, qualityTicketFinalized, qualityTicketOpen } from "./OperationalQualityEvidence";
 import { classifyLeadershipSla } from "./TechnicalLeadershipRules";
-import { reportAdjustmentType } from "./ReportAdjustment";
+import { REPORT_ADJUSTMENT_LABEL, reportAdjustmentType } from "./ReportAdjustment";
 import { normalizeDomainText } from "./TicketClassificationRules";
 import type { ManagementInsight } from "../services/ManagementInsightService";
 
@@ -37,7 +37,6 @@ export type ReportTable = {
   columns: string[];
   rows: ReportCell[][];
   percentColumn?: number;
-  sensitive?: "analyst" | "client";
   count?: number;
 };
 export type ReportTimeline = {
@@ -101,7 +100,7 @@ export type ManagementTask = {
 export type ReportSelection = { scope: ReportScope; from: Date; to: Date; filters: ReportFilters };
 const fallback = "Não informado";
 const label = (value?: string | null) => value?.trim() || fallback;
-const reportTypeLabel = (value?: string | null) => reportAdjustmentType(value) ? "Ajuste" : label(value);
+const reportTypeLabel = (value?: string | null) => reportAdjustmentType(value) ? REPORT_ADJUSTMENT_LABEL : label(value);
 const normalize = normalizeDomainText;
 const share = (value: number, total: number) => total ? value / total : 0;
 const ratioFormatter = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
@@ -160,7 +159,7 @@ function sla(ticket: ManagementTicket): number {
 function groupedTickets(name: "Analistas" | "Clientes", tickets: ManagementTicket[]): ReportTable {
   const analysts = name === "Analistas";
   return {
-    sheet: name, title: name, sensitive: analysts ? "analyst" : "client",
+    sheet: name, title: name,
     columns: [analysts ? "Responsável" : "Cliente", "Aberturas", "Em aberto", "Resolvidos", "Fechados", "Outros estados", "Participação"],
     percentColumn: 6,
     rows: ranked(tickets, ticket => label(analysts ? ticket.owner : ticket.client)).map(group => [
@@ -191,7 +190,7 @@ function dateRange<T>(selection: ReportSelection, title: string, series: string[
   return { title, series, months: [...timeline].map(([month, values]) => ({ month, values })) };
 }
 
-const isProblem = (ticket: ManagementTicket) => /^problema\b/.test(normalize(ticket.category));
+export const isReportProblemCategory = (category?: string | null) => /^problema\b/.test(normalize(category));
 const causeLabel = (ticket: ManagementTicket) => hasQualityField(ticket.cause, "cause") ? label(ticket.cause) : "Sem causa registrada";
 const areaLabel = (ticket: ManagementTicket) => label(
   [ticket.businessArea, ticket.department, ticket.serviceThirdLevel, ticket.serviceSecondLevel].find(value => value?.trim()),
@@ -202,7 +201,7 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
   const { scope, from, to, filters } = selection;
   const operational = scope === "operational-causes" || scope === "operational-errors";
   const azureOnly = scope === "development" || scope === "versions";
-  const problemTickets = operational ? sourceTickets.filter(isProblem) : sourceTickets;
+  const problemTickets = operational ? sourceTickets.filter(ticket => isReportProblemCategory(ticket.category)) : sourceTickets;
   const tickets = scope === "operational-errors"
     ? problemTickets.filter(ticket => normalize(ticket.cause) === "erro operacional")
     : problemTickets;
@@ -340,7 +339,7 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
     sheet: "Atendimentos", title: "Atendimentos do recorte",
     columns: ["Chamado", "Assunto", "Cliente", "Responsável", "Abertura", "Status atual", "Categoria", "Área", "Causa", "SLA", "Tarefa"],
     rows: tickets.map(ticket => [ticket.movideskId, ticket.subject, ticket.client, ticket.owner, coordinationDayKey(ticket.createdDate),
-      ticket.status, reportAdjustmentType(ticket.category) ? "Ajuste" : ticket.category,
+      ticket.status, reportAdjustmentType(ticket.category) ? REPORT_ADJUSTMENT_LABEL : ticket.category,
       areaLabel(ticket), causeLabel(ticket), displayedTicketSla(ticket), ticket.taskNumber]),
   });
   if (azureOnly || scope === "executive") details.push({

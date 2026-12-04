@@ -5,7 +5,8 @@ import { buildClientSectorReport, identifyTicketSector, sectorOptions, type Sect
 import { SIMER_CLIENTS } from "../src/domain/OperationalScope";
 import { buildClientSectorBrief } from "../src/domain/ClientSectorReportBrief";
 import { ClientSectorPdfLayout } from "../src/services/ClientSectorPdfLayout";
-import { exportSectorPdf, exportSectorWorkbook } from "../src/services/ClientSectorReportExport";
+import { exportClientSectorExecutivePdf } from "../src/services/ClientSectorExecutivePdf";
+import { exportSectorWorkbook } from "../src/services/ClientSectorReportExport";
 
 const client = SIMER_CLIENTS[0];
 const scope = { client, sector: "financeiro", from: "2026-09-01", to: "2026-11-30" };
@@ -215,12 +216,9 @@ test("apura adequações e melhorias por evidência e distingue chamados de tare
   assert.equal(report.summary.evolutionsConcluded, 7);
   assert.equal(report.summary.evolutions, 6);
   assert.equal(report.summary.adjustments, 8);
-  const internal = exportSectorPdf(report, false).toString("latin1");
-  const customer = exportSectorPdf(report, true).toString("latin1");
-  for (const pdf of [internal, customer]) {
-    assert.match(pdf, /Ajustes no período/);
-    assert.doesNotMatch(pdf, /Natureza da evolução|Adequações 4|Melhorias 1/);
-  }
+  const internal = exportClientSectorExecutivePdf(report).toString("latin1");
+  assert.match(internal, /Ajustes no período/);
+  assert.doesNotMatch(internal, /Natureza da evolução|Adequações 4|Melhorias 1/);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(await exportSectorWorkbook(report));
   const worksheet = workbook.getWorksheet("Atendimentos")!;
@@ -291,13 +289,12 @@ test("sinaliza relatos e coincidências temporais, excluindo outra rotina, melho
   assert.deepEqual(byId.get(6)?.taskIds, [103]);
 });
 
-test("exporta seis páginas para diretoria e coordenação e amplia a análise no PDF do cliente e no Excel", async () => {
+test("exporta seis páginas para diretoria e coordenação e detalha a análise no Excel", async () => {
   const tickets = Array.from({ length: 17 }, (_, index) => ticket(840000 + index, {
     subject: "TEXTO INTERNO SENSIVEL DO ATENDIMENTO", taskNumber: 101,
   }));
   const r = { ...buildClientSectorReport(scope, tickets, [task(101)], now), sectorLabel: "Financeiro" };
-  const internal = exportSectorPdf(r, false).toString("latin1");
-  const customer = exportSectorPdf(r, true).toString("latin1");
+  const internal = exportClientSectorExecutivePdf(r).toString("latin1");
   assert.match(internal, /^%PDF/);
   assert.equal(internal.match(/\/Type \/Page\b/g)?.length, 6);
   assert.match(internal, /Resumo executivo/);
@@ -311,15 +308,7 @@ test("exporta seis páginas para diretoria e coordenação e amplia a análise n
   assert.match(internal, /#840000/);
   assert.doesNotMatch(internal, /#840016/);
   assert.match(internal, /TITULO INTERNO DA TAREFA/);
-  assert.doesNotMatch(customer, /INTERNO SENSIVEL|ANALISTA INTERNO TESTE|TITULO INTERNO DA TAREFA/);
-  assert.match(customer, /840016/);
   assert.match(internal, /Diretoria e Coordenação/);
-  assert.match(customer, /Apresentação ao cliente/);
-  assert.match(customer, /Plano de trabalho conjunto/);
-  assert.match(customer, /Indicadores de acompanhamento/);
-  for (const row of tickets) {
-    assert.ok(customer.includes(`#${row.movideskId}`));
-  }
 
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await exportSectorWorkbook(r));

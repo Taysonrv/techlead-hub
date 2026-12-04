@@ -1,8 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { deliveryVersions } from "../domain/AzureDeliveryVersion";
+import { AZURE_PRODUCTIVITY_TYPES } from "../domain/AzureProductivityRules";
 import { buildManagementReport, type ReportSelection } from "../domain/ManagementReport";
 import { resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames } from "../domain/OperationalScope";
+import { REPORT_ADJUSTMENT_LABEL, reportAdjustmentType } from "../domain/ReportAdjustment";
 
 const ticketSelect = {
   movideskId: true, subject: true, client: true, owner: true, category: true, status: true, baseStatus: true, cause: true,
@@ -18,6 +20,27 @@ const taskSelect = {
 } satisfies Prisma.AzureWorkItemSelect;
 
 const equals = (value: string) => ({ equals: value, mode: "insensitive" as const });
+const isAdjustmentFilter = (value?: string) => value?.toLowerCase() === REPORT_ADJUSTMENT_LABEL.toLowerCase();
+
+async function reportTickets(where: Prisma.TicketWhereInput, category?: string) {
+  let categoryFilter: Prisma.TicketWhereInput["category"] = category ? equals(category) : undefined;
+  if (isAdjustmentFilter(category)) {
+    const categories = await prisma.ticket.findMany({
+      where: scopedTicketWhere({ ...where, category: { not: null } }),
+      select: { category: true },
+      distinct: ["category"],
+    });
+    categoryFilter = {
+      in: categories.flatMap(item => item.category && reportAdjustmentType(item.category) ? [item.category] : []),
+      mode: "insensitive",
+    };
+  }
+  return prisma.ticket.findMany({
+    where: scopedTicketWhere({ ...where, category: categoryFilter }),
+    select: ticketSelect,
+    orderBy: [{ createdDate: "desc" }, { movideskId: "desc" }],
+  });
+}
 
 export async function managementReport(selection: ReportSelection) {
   const { scope, from, to, filters } = selection;
@@ -28,24 +51,20 @@ export async function managementReport(selection: ReportSelection) {
     ? client ? SIMER_CLIENT_SCOPE_NAMES.filter(name => resolveSimerClient(name) === client) : [filters.client]
     : [];
   const creatorNames = filters.analyst ? supportCreatorNames(filters.analyst) : [];
+  const workItemType = isAdjustmentFilter(filters.workItemType) ? AZURE_PRODUCTIVITY_TYPES.evolution : filters.workItemType;
   const [tickets, azure] = await Promise.all([
-    azureOnly ? [] : prisma.ticket.findMany({
-      where: scopedTicketWhere({
-        createdDate: date,
-        client: filters.client ? equals(client ?? filters.client) : undefined,
-        owner: filters.analyst ? equals(filters.analyst) : undefined,
-        category: filters.category ? equals(filters.category) : undefined,
-        status: filters.ticketStatus ? equals(filters.ticketStatus) : undefined,
-      }),
-      select: ticketSelect,
-      orderBy: [{ createdDate: "desc" }, { movideskId: "desc" }],
-    }),
+    azureOnly ? [] : reportTickets({
+      createdDate: date,
+      client: filters.client ? equals(client ?? filters.client) : undefined,
+      owner: filters.analyst ? equals(filters.analyst) : undefined,
+      status: filters.ticketStatus ? equals(filters.ticketStatus) : undefined,
+    }, filters.category),
     azureOnly || scope === "executive" ? prisma.azureWorkItem.findMany({
       where: scopedAzureWhere({
         AND: [
           { OR: [{ azureCreatedAt: date }, { azureCreatedAt: null, syncedAt: date }] },
-          ...(scope === "versions" ? [{ deliveredVersion: { not: null } }] : [{ workItemType: equals("Correção Clientes") }]),
-          ...(filters.workItemType ? [{ workItemType: equals(filters.workItemType) }] : []),
+          ...(scope === "versions" ? [{ deliveredVersion: { not: null } }] : [{ workItemType: equals(AZURE_PRODUCTIVITY_TYPES.correction) }]),
+          ...(workItemType ? [{ workItemType: equals(workItemType) }] : []),
           ...(filters.azureState ? [{ state: equals(filters.azureState) }] : []),
           ...(clientNames.length ? [{ OR: [
             { client: { in: clientNames, mode: "insensitive" as const } },
