@@ -30,7 +30,7 @@ export class ClientSectorReportController {
     const start = coordinationDateBoundary(from);
     const end = coordinationDateBoundary(to, true);
     if (!client || !sector || sector.length > 180) {
-      return response.status(400).json({ message: "Selecione um cliente da carteira SIMER e um setor." });
+      return response.status(400).json({ message: "Selecione um cliente da carteira SIMER e um setor ou serviço." });
     }
     if (!start || !end || start < OPERATIONAL_SCOPE_START || start > end || end.getTime() - start.getTime() > dateLimit) {
       return response.status(400).json({ message: "Informe um período válido desde 01/01/2026, com até 10 anos." });
@@ -39,7 +39,7 @@ export class ClientSectorReportController {
       return response.status(400).json({ message: "O PDF está disponível para Diretoria e Coordenação." });
     }
     const report = await this.service.report({ client, sector, from, to });
-    if (!report) return response.status(400).json({ message: "O setor informado não foi identificado para esse cliente. Atualize os filtros." });
+    if (!report) return response.status(400).json({ message: "O setor ou serviço informado não foi identificado para esse cliente. Atualize os filtros." });
     if (format === "json") return response.json(report);
 
     const file = format === "pdf" ? exportClientSectorExecutivePdf(report) : await exportSectorWorkbook(report);

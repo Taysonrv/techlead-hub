@@ -30,7 +30,7 @@ function workbookTicketRows(report: SectorReportDocument, brief: ReturnType<type
     const evidence = [
       ticket.impact,
       ticket.classificationEvidence ?? ticket.classificationReview?.evidence,
-      ticket.routineSource === "subject" && "Rotina identificada pelo assunto",
+      ticket.sectorSource === "subject" ? "Incluído no recorte pelo assunto" : ticket.routineSource === "subject" && "Rotina identificada pelo assunto",
       release && [sectorEvidenceLabels[release.evidence] + " após atualização", ...release.versions].join(" · "),
       claim && [`Vínculo a conferir com a Tarefa #${claim.taskId}`, claim.status, ...claim.versions].filter(Boolean).join(" · "),
     ].filter(Boolean).join(" | ");
@@ -118,6 +118,7 @@ export async function exportSectorWorkbook(report: SectorReportDocument) {
 
 function coverageRows(report: SectorReportDocument): Array<[string, number]> {
   return [
+    ["Atendimentos incluídos no recorte pelo assunto", report.coverage.sectorBySubject],
     ["Rotinas identificadas pelo assunto", report.coverage.routineBySubject],
     ["Atendimentos com rotina a identificar", report.coverage.unknownRoutine],
     ["Conclusões do período sem versão de entrega", report.coverage.withoutVersion],

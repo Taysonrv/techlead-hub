@@ -29,7 +29,7 @@ test("cruza cliente, setor, vínculos e datas oficiais de abertura e entrega em 
     ticket(1, { createdDate: new Date("2026-08-03T14:00:00Z"), urgency: "Crítico" }),
     ticket(2, { subject: "Falha ao transmitir remessa CNAB 123", taskNumber: 101 }),
     ticket(3, { subject: "Falha ao transmitir remessa CNAB 456" }),
-    ticket(4, { businessArea: "Compras", taskNumber: 104 }),
+    ticket(4, { businessArea: "Compras", service: "SIMER » COMPRAS » PEDIDO DE COMPRA", taskNumber: 104 }),
     ticket(5, { client: SIMER_CLIENTS[1] }),
     ticket(6, { businessArea: null, service: "SIAGRI SIMER" }),
     ticket(7, { businessArea: null, category: "Melhoria", service: "SIAGRI SIMER » FINANCEIRO » REMESSA CNAB" }),
@@ -69,6 +69,61 @@ test("cruza cliente, setor, vínculos e datas oficiais de abertura e entrega em 
   assert.ok(!r.tasks.some(item => item.id === 109));
   assert.ok(r.recurrences[0]?.ticketIds.includes(2));
   assert.ok(r.recurrences[0]?.ticketIds.includes(3));
+});
+
+test("o recorte por setor ou serviço aproveita a hierarquia e assuntos de entrada claros sem duplicar chamados", async () => {
+  const generic = { businessArea: null, department: null, service: "SIMER" };
+  const rows = [
+    ticket(601, {
+      ...generic, department: "Faturamento - Entrada", service: "ATENDIMENTO AO CLIENTE » SIMER » FATURAMENTO DE ENTRADA",
+      subject: "Faturamento de entrada com rejeição de ICMS",
+    }),
+    ticket(602, {
+      ...generic, businessArea: "Fiscal", service: "ATENDIMENTO AO CLIENTE » SIMER » FISCAL » REJEIÇÕES",
+      serviceFirstLevel: "ATENDIMENTO AO CLIENTE", serviceSecondLevel: "SIMER", serviceThirdLevel: "FATURAMENTO DE ENTRADA",
+    }),
+    ticket(603, {
+      ...generic, department: "Compras", service: "FATURAMENTO DE ENTRADA",
+      subject: "Rejeição ao salvar documento",
+    }),
+    ticket(604, { ...generic, subject: "Faturamento Entrada por Transferência", taskNumber: 701 }),
+    ticket(605, { ...generic, service: "SIMER » FISCAL", subject: "Nota fiscal de entrada com CFOP incorreto" }),
+    ticket(606, { ...generic, subject: "Erro no XML da nota fiscal" }),
+    ticket(607, { ...generic, subject: "Importação NF-e Terceiro com rejeição" }),
+    ticket(608, {
+      ...generic, service: "SIMER » FATURAMENTO DE SAÍDA", subject: "Faturamento de saída difere do faturamento de entrada",
+    }),
+    ticket(609, { ...generic, client: SIMER_CLIENTS[1], subject: "Faturamento de entrada" }),
+    ticket(610, { ...generic, createdDate: new Date("2026-08-31T12:00:00Z"), subject: "Nota de entrada sem baixa" }),
+    ticket(611, { ...generic, department: "Faturamento de saída", subject: "Faturamento de entrada comparado com saída" }),
+  ];
+  const tasks = [
+    task(701, { module: "Fiscal", process: "Importação NF-e de terceiros", movideskTicket: 604 }),
+    task(702, { module: "Faturamento", process: "Entrada de notas fiscais", movideskTicket: null }),
+    task(703, { module: "Fiscal", process: "Faturamento Entrada", movideskTicket: 608 }),
+    task(704, { client: SIMER_CLIENTS[1], module: "Faturamento de Entrada", movideskTicket: null }),
+  ];
+  const sectors = sectorOptions(client, rows, tasks);
+  assert.equal(sectors.filter(item => item.key === "faturamento de entrada").length, 1);
+  assert.ok(sectors.some(item => item.key === "importacao nf-e de terceiros"));
+  const report = { ...buildClientSectorReport({ ...scope, sector: "Faturamento de Entrada" }, rows, tasks, now),
+    sectorLabel: "Faturamento de entrada" };
+  assert.deepEqual(report.tickets.map(item => [item.id, item.sectorSource]), [
+    [601, "area"], [602, "service"], [603, "service"], [604, "subject"], [605, "subject"],
+  ]);
+  assert.equal(report.summary.opened, 5);
+  assert.equal(report.summary.earlierOpen, 1);
+  assert.equal(report.coverage.sectorBySubject, 2);
+  assert.deepEqual(report.deliveries.map(item => [item.id, item.scopeEvidence]), [[701, "ticket"], [702, "process"]]);
+  assert.equal(report.monthly[0]?.total, report.summary.opened);
+  assert.deepEqual(buildClientSectorReport({ ...scope, sector: "Importação NFe de Terceiros" }, rows, tasks, now)
+    .tickets.map(item => item.id), [607]);
+
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await exportSectorWorkbook(report));
+  assert.equal(workbook.getWorksheet("Resumo executivo")?.getCell("B4").value, 5);
+  assert.match(String(workbook.getWorksheet("Atendimentos")?.getCell("O7").value), /Incluído no recorte pelo assunto/);
+  assert.match(exportClientSectorExecutivePdf(report).toString("latin1"), /pelo assunto/);
 });
 
 test("infere a rotina financeira pelo assunto quando falta o serviço específico", () => {
