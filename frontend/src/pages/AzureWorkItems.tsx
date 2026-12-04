@@ -90,8 +90,10 @@ import {
 import { subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { PageHeader } from "../components/PageHeader";
 import { CorrectionMonthlyPanel } from "../components/CorrectionMonthlyPanel";
+import { EvolutionCoverageButton } from "../components/EvolutionCoverageButton";
 import { ExecutiveSection } from "../components/ExecutiveSection";
 import { useTheme } from "@mui/material/styles";
+import { useAuth } from "../context/AuthContext";
 
 /*
  * Compatibilidade com a versão do MUI usada pelo projeto:
@@ -1238,6 +1240,7 @@ export function AzureWorkItems({
   type,
 }: Props) {
   const navigate = useNavigate();
+  const { isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [
@@ -1507,7 +1510,7 @@ export function AzureWorkItems({
       ? "Visão confiável e rastreável das Correções Clientes, com acompanhamento operacional e apuração do report mensal."
       : isSupport
         ? "Visão operacional e gerencial dos APOIOs vinculados aos atendimentos do Movidesk."
-        : "Visão operacional e gerencial das evoluções do SIMER sincronizadas com o Azure DevOps.";
+        : "Evoluções sincronizadas do Azure DevOps com cliente principal da carteira SIMER, de qualquer criador.";
 
   /* =======================================================
      CARREGAMENTO
@@ -2669,10 +2672,15 @@ export function AzureWorkItems({
           description={subtitle}
           meta={isCorrection
             ? "Report de Correções Clientes · apuração por snapshots e histórico do Azure DevOps"
-            : <>{formatNumber(summary?.total)} Work Item(s) sincronizado(s) • Dados locais sincronizados com Azure DevOps</>}
-          action={isCorrection
-            ? undefined
-            : <Button variant="outlined" disabled={refreshing} startIcon={refreshing ? <CircularProgress size={15} /> : <RefreshOutlined />} onClick={() => void loadAll()}>{refreshing ? "Atualizando" : "Recarregar"}</Button>}
+            : isEvolution
+              ? summary && `${formatNumber(summary.total)} evoluções no recorte atual`
+              : <>{formatNumber(summary?.total)} Work Item(s) sincronizado(s) • Dados locais sincronizados com Azure DevOps</>}
+          action={!isCorrection && (
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+              {isEvolution && isAdmin && <EvolutionCoverageButton />}
+              <Button variant="outlined" disabled={refreshing} startIcon={refreshing ? <CircularProgress size={15} /> : <RefreshOutlined />} onClick={() => void loadAll()}>{refreshing ? "Atualizando" : "Recarregar"}</Button>
+            </Stack>
+          )}
         />
 
         {error && (
