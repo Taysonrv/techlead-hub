@@ -71,6 +71,11 @@ let databaseRecoveryAttempts = 0;
 
 function startSchedulers() {
   if (schedulersStarted) return;
+  if (process.env.APP_INTEGRATIONS_CONFIG_STATUS === "ready") {
+    void systemConfigurationService.shareWeatherApiKeyFromEnvironment()
+      .then(shared => { if (shared) console.log("[weather] Chave do ambiente salva na configuração compartilhada."); })
+      .catch(() => console.warn("[weather] Não foi possível compartilhar a chave do ambiente. Confira a chave de configuração do Hub e o acesso à WeatherAPI."));
+  }
   azureSyncScheduler = new AzureDevOpsSyncScheduler();
   movideskSyncScheduler = new MovideskSyncScheduler();
   movideskReferenceSyncScheduler = new MovideskReferenceSyncScheduler();
