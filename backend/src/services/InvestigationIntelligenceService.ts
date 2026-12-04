@@ -1,62 +1,192 @@
-import { scopedTicketWhere } from "../domain/OperationalScope";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
-import { ticketOperationalScope } from "../domain/OperationalScope";
+import { deliveryVersions } from "../domain/AzureDeliveryVersion";
+import { coordinationDateBoundary, coordinationMonthKey } from "../domain/CoordinationPeriod";
+import {
+  investigationLabel, investigationSearchTerms, investigationService, rankInvestigationCases,
+} from "../domain/TicketInvestigation";
+import { OPERATIONAL_SCOPE_START, resolveSimerClient, scopedAzureWhere, scopedTicketWhere } from "../domain/OperationalScope";
+import { filterKnownProblemsToScope } from "./KnownProblemScopeService";
 
-const norm=(v?:string|null)=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
-const serviceOf=(t:any)=>t.serviceThirdLevel||t.serviceSecondLevel||t.serviceFirstLevel||t.service||null;
-const month=(d:Date)=>d.toISOString().slice(0,7);
+const caseFields = {
+  movideskId: true, subject: true, client: true, category: true, cause: true, status: true,
+  service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
+  taskNumber: true, registeredVersion: true, deliveredVersion: true, createdDate: true,
+} satisfies Prisma.TicketSelect;
+
+const workItemFields = {
+  id: true, title: true, workItemType: true, state: true, client: true, module: true, process: true,
+  movideskTicket: true, participantMovideskTickets: true,
+  registeredVersion: true, deliveredVersion: true, azureCreatedAt: true, activatedAt: true,
+  stateChangedAt: true, azureChangedAt: true, azureClosedAt: true,
+} satisfies Prisma.AzureWorkItemSelect;
+
+type Case = Prisma.TicketGetPayload<{ select: typeof caseFields }>;
+type SimilarCase = ReturnType<typeof rankInvestigationCases<Case>>[number];
+type WorkItem = Prisma.AzureWorkItemGetPayload<{ select: typeof workItemFields }>;
+type TicketLink = Pick<Case, "movideskId" | "taskNumber">;
+type KnownProblem = {
+  id: number; title: string; status: string; symptom: string; workaround: string | null; version: string | null;
+  client: string | null; movideskTicket: string | null; azureWorkItem: string | null;
+};
+
+function totals(values: Array<string | null>) {
+  const counts = new Map<string, { name: string; total: number }>();
+  for (const value of values) {
+    if (!value?.trim()) continue;
+    const key = investigationLabel(value);
+    const current = counts.get(key);
+    if (current) current.total++;
+    else counts.set(key, { name: value, total: 1 });
+  }
+  return [...counts.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, "pt-BR"));
+}
+
+function shiftMonth(key: string, offset: number) {
+  const [year, month] = key.split("-").map(Number);
+  return new Date(Date.UTC(year!, month! - 1 + offset, 1)).toISOString().slice(0, 7);
+}
+
+function linkedIds(item: WorkItem, tickets: TicketLink[]) {
+  const participants = new Set((item.participantMovideskTickets ?? "").split(",").map(Number));
+  return tickets.filter(ticket => item.id === ticket.taskNumber
+    || item.movideskTicket === ticket.movideskId || participants.has(ticket.movideskId))
+    .map(ticket => ticket.movideskId);
+}
+
+function workItemLinks(tickets: TicketLink[]): Prisma.AzureWorkItemWhereInput {
+  return {
+    OR: [
+      { id: { in: [...new Set(tickets.flatMap(ticket => ticket.taskNumber ? [ticket.taskNumber] : []))] } },
+      { movideskTicket: { in: tickets.map(ticket => ticket.movideskId) } },
+      ...tickets.map(ticket => ({ participantMovideskTickets: { contains: `,${ticket.movideskId},` } })),
+    ],
+  };
+}
 
 export class InvestigationIntelligenceService {
-  async analyze(ticket:any,similar:any[]){
-    const client=ticket.client?.trim()||null;
-    const service=serviceOf(ticket);
-    const since=new Date(ticket.createdDate);since.setMonth(since.getMonth()-12);
-    const until=new Date(ticket.createdDate);until.setMonth(until.getMonth()+1);
-    const clientTickets=client?await prisma.ticket.findMany({
-      where:scopedTicketWhere({AND:[ticketOperationalScope(),{isDeleted:false,client:{equals:client,mode:"insensitive"},createdDate:{gte:since,lte:until}}]}),
-      select:{movideskId:true,subject:true,category:true,cause:true,status:true,urgency:true,service:true,serviceFirstLevel:true,serviceSecondLevel:true,serviceThirdLevel:true,createdDate:true,taskNumber:true,registeredVersion:true,deliveredVersion:true}
-    }):[];
+  async findSimilar(ticket: Case) {
+    const terms = investigationSearchTerms(ticket.subject);
+    const service = investigationService(ticket);
+    const client = resolveSimerClient(ticket.client);
+    const searches: Prisma.TicketWhereInput[] = [];
+    if (ticket.taskNumber) searches.push({ taskNumber: ticket.taskNumber });
+    if (terms.length) {
+      searches.push({ OR: terms.map(term => ({ subject: { contains: term, mode: "insensitive" } })) });
+      if (client) searches.push({ client: { equals: client, mode: "insensitive" } });
+      if (service) searches.push({ OR: [
+        { serviceThirdLevel: { equals: service, mode: "insensitive" } },
+        { serviceSecondLevel: { equals: service, mode: "insensitive" } },
+        { serviceFirstLevel: { equals: service, mode: "insensitive" } },
+        { service: { contains: service, mode: "insensitive" } },
+      ] });
+    }
 
-    const count=(values:(string|null|undefined)[])=>{const m=new Map<string,number>();values.filter(Boolean).forEach(v=>m.set(String(v),(m.get(String(v))??0)+1));return [...m.entries()].sort((a,b)=>b[1]-a[1]);};
-    const topServices=count(clientTickets.map(serviceOf)).slice(0,5).map(([name,total])=>({name,total}));
-    const topCategories=count(clientTickets.map(x=>x.category)).slice(0,5).map(([name,total])=>({name,total}));
-    const taskRate=clientTickets.length?Math.round(clientTickets.filter(x=>x.taskNumber).length/clientTickets.length*1000)/10:0;
-    const serviceCases=service?clientTickets.filter(x=>norm(serviceOf(x))===norm(service)):[];
+    const samples = await Promise.all(searches.map(match => prisma.ticket.findMany({
+      where: scopedTicketWhere({ AND: [{ movideskId: { not: ticket.movideskId } }, match] }),
+      select: caseFields,
+      orderBy: [{ createdDate: "desc" }, { movideskId: "desc" }],
+      take: 60,
+    })));
+    const unique = [...new Map(samples.flat().map(item => [item.movideskId, item])).values()];
+    return rankInvestigationCases(ticket, unique).slice(0, 12);
+  }
 
-    const monthly=[...clientTickets.reduce((m,x)=>{const key=month(x.createdDate);m.set(key,(m.get(key)??0)+1);return m},new Map<string,number>()).entries()].map(([key,total])=>({month:key,total})).sort((a,b)=>a.month.localeCompare(b.month));
-    const baseline=monthly.slice(0,-1).map(x=>x.total);
-    const current=monthly.at(-1)?.total??0;
-    const avg=baseline.length?baseline.reduce((a,b)=>a+b,0)/baseline.length:0;
-    const anomalyRatio=avg?current/avg:null;
+  async findWorkItems(ticket: TicketLink, similar: TicketLink[]) {
+    const find = (related: TicketLink[], take: number) => prisma.azureWorkItem.findMany({
+      where: scopedAzureWhere(workItemLinks(related)),
+      select: workItemFields,
+      orderBy: [{ azureChangedAt: { sort: "desc", nulls: "last" } }, { id: "desc" }],
+      take,
+    });
+    const [direct, comparison] = await Promise.all([
+      find([ticket], 40),
+      similar.length ? find(similar, 30) : [],
+    ]);
+    const unique = [...new Map([...direct, ...comparison].map(item => [item.id, item])).values()];
+    return unique.flatMap(item => {
+      const linkedTicketIds = linkedIds(item, [ticket, ...similar]);
+      if (!linkedTicketIds.length) return [];
+      return [{ ...item, linkedTicketIds, direct: linkedTicketIds.includes(ticket.movideskId) }];
+    });
+  }
 
-    const versions=count(similar.map(x=>x.deliveredVersion).filter(Boolean));
-    const versionDistribution=versions.slice(0,8).map(([version,total])=>({version,total}));
-    const versionSignal=versions[0]&&versions[0][1]>=3?{version:versions[0][0],cases:versions[0][1],text:`${versions[0][1]} casos correlacionados compartilham a versão ${versions[0][0]}.`}:null;
+  async findKnownProblems(ticketId: number, directTaskIds: number[]) {
+    const linkedTask = directTaskIds.length
+      ? Prisma.sql`OR BTRIM("azureWorkItem") IN (${Prisma.join(directTaskIds.map(String))})`
+      : Prisma.empty;
+    const rows = await prisma.$queryRaw<KnownProblem[]>`
+      SELECT "id", "title", "status", "symptom", "workaround", "version", "client", "movideskTicket", "azureWorkItem"
+      FROM "KnownProblem"
+      WHERE "archived" = FALSE AND (BTRIM("movideskTicket") = ${String(ticketId)} ${linkedTask})
+      ORDER BY "updatedAt" DESC, "id" DESC
+      LIMIT 10
+    `;
+    return filterKnownProblemsToScope(rows);
+  }
 
-    const strong=similar.filter(x=>x.score>=45);
-    const crossClients=new Set(strong.map(x=>norm(x.client)).filter(Boolean)).size;
-    const recurrence={
-      strongCases:strong.length,
-      crossClient:crossClients>=2,
-      clients:crossClients,
-      concentration:strong.length?Math.round(strong.filter(x=>norm(x.client)===norm(client)).length/strong.length*1000)/10:0,
-    };
+  async analyze(ticket: Case, similar: SimilarCase[], now = new Date()) {
+    const client = resolveSimerClient(ticket.client);
+    const service = investigationService(ticket);
+    const currentMonth = coordinationMonthKey(ticket.createdDate);
+    const firstScopeMonth = coordinationMonthKey(OPERATIONAL_SCOPE_START);
+    const firstMonth = [firstScopeMonth, shiftMonth(currentMonth, -11)].sort().at(-1)!;
+    const firstMonthStart = coordinationDateBoundary(`${firstMonth}-01`)!;
+    const since = new Date(Math.max(firstMonthStart.getTime(), OPERATIONAL_SCOPE_START.getTime()));
+    const nextMonthStart = coordinationDateBoundary(`${shiftMonth(currentMonth, 1)}-01`)!;
+    const until = new Date(Math.min(nextMonthStart.getTime(), now.getTime()));
+    const validHistory = Boolean(client && since < until && ticket.createdDate <= now);
+    const clientTickets = validHistory ? await prisma.ticket.findMany({
+      where: scopedTicketWhere({ client: { equals: client, mode: "insensitive" }, createdDate: { gte: since, lt: until } }),
+      select: {
+        service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true, createdDate: true,
+      },
+    }) : [];
 
-    const clusterMap=new Map<string,{service:string;category:string;version:string;cases:number;clients:Set<string>;tickets:number[]}>();
-    similar.forEach((x:any)=>{const svc=String(x.serviceThirdLevel||x.service||"Sem serviço");const cat=String(x.category||"Sem categoria");const ver=String(x.deliveredVersion||"Sem versão");const key=[norm(svc),norm(cat),norm(ver)].join("|");const c=clusterMap.get(key)??{service:svc,category:cat,version:ver,cases:0,clients:new Set<string>(),tickets:[]};c.cases++;if(x.client)c.clients.add(x.client);c.tickets.push(x.movideskId);clusterMap.set(key,c)});
-    const clusters=[...clusterMap.values()].map(c=>({service:c.service,category:c.category,version:c.version,cases:c.cases,clients:c.clients.size,tickets:c.tickets,scope:c.clients.size>=2?"transversal":"cliente"})).filter(c=>c.cases>=2).sort((a,b)=>b.cases-a.cases||b.clients-a.clients).slice(0,8);
-    const signals:Array<{severity:"info"|"warning"|"success";title:string;detail:string}>=[];
-    if(strong.length>=3)signals.push({severity:"warning",title:"Recorrência forte",detail:`${strong.length} casos atingem score de correlação ≥45.`});
-    if(crossClients>=2)signals.push({severity:"warning",title:"Recorrência transversal",detail:`O padrão forte aparece em ${crossClients} clientes distintos; investigar regra/versão antes de tratar como cenário isolado.`});
-    if(versionSignal)signals.push({severity:"info",title:"Concentração por versão",detail:versionSignal.text});
-    if(anomalyRatio!==null&&anomalyRatio>=1.5&&current>=3)signals.push({severity:"warning",title:"Aumento recente no cliente",detail:`O último mês do recorte tem ${current} tickets, ${Math.round((anomalyRatio-1)*100)}% acima da média dos meses anteriores.`});
-    if(serviceCases.length>=5)signals.push({severity:"info",title:"Serviço recorrente no cliente",detail:`${serviceCases.length} tickets do cliente no recorte pertencem a ${service}.`});
+    const monthlyCounts = new Map<string, number>();
+    for (const row of clientTickets) {
+      const month = coordinationMonthKey(row.createdDate);
+      monthlyCounts.set(month, (monthlyCounts.get(month) ?? 0) + 1);
+    }
+    const monthly = validHistory
+      ? Array.from({ length: 12 }, (_, index) => shiftMonth(firstMonth, index))
+        .filter(month => month <= currentMonth)
+        .map(month => ({ month, total: monthlyCounts.get(month) ?? 0,
+          partial: (month === firstMonth && firstMonthStart < since) || (month === currentMonth && until < nextMonthStart),
+        }))
+      : [];
+    const serviceCases = service ? clientTickets.filter(row => investigationLabel(investigationService(row)) === investigationLabel(service)).length : 0;
+    const strong = similar.filter(item => item.strong);
+    const clients = new Set([client, ...strong.map(item => resolveSimerClient(item.client))].filter(Boolean));
+    const version = totals(strong.flatMap(item => deliveryVersions(item.deliveredVersion)))[0];
+
+    const signals: Array<{ severity: "info" | "warning"; title: string; detail: string }> = [];
+    if (clients.size >= 2) signals.push({
+      severity: "warning", title: "Casos em mais de um cliente",
+      detail: `Este atendimento e os casos próximos envolvem ${clients.size} clientes. Compare a reprodução e o ambiente de cada um.`,
+    });
+    if (version && version.total >= 3) signals.push({
+      severity: "info", title: "Versão de entrega em comum",
+      detail: `${version.total} casos próximos têm a versão de entrega ${version.name} registrada. Confira a versão em uso no cliente.`,
+    });
+
+    const baseline = monthly.slice(0, -1).filter(month => !month.partial);
+    const average = baseline.length ? baseline.reduce((sum, row) => sum + row.total, 0) / baseline.length : 0;
+    const anchorMonth = monthly.at(-1);
+    if (anchorMonth && !anchorMonth.partial && baseline.length >= 3 && average > 0 && anchorMonth.total >= 3 && anchorMonth.total / average >= 1.5) {
+      signals.push({ severity: "info", title: "Volume acima da média do cliente",
+        detail: `No mês de abertura foram registrados ${anchorMonth.total} chamados, frente à média de ${average.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} nos meses completos anteriores.` });
+    }
 
     return {
-      clientDna:{client,totalTickets:clientTickets.length,taskRate,topServices,topCategories,serviceCases:serviceCases.length,periodStart:since,periodEnd:until,monthly},
-      recurrence,versionSignal,versionDistribution,clusters,signals,
-      confidence:{score:Math.min(100,Math.round((ticket.client?20:0)+(service?25:0)+(ticket.category?15:0)+(ticket.taskNumber?15:0)+(similar.length?25:0))),basis:["cliente","serviço","categoria","vínculo Azure","casos correlacionados"].filter((_,i)=>[ticket.client,service,ticket.category,ticket.taskNumber,similar.length][i])}
+      clientHistory: validHistory ? {
+        totalTickets: clientTickets.length, serviceCases,
+        periodStart: since, periodEnd: new Date(until.getTime() - 1), monthly,
+      } : null,
+      recurrence: { strongCases: strong.length, clients: clients.size },
+      signals,
     };
   }
 }
-export const investigationIntelligenceService=new InvestigationIntelligenceService();
+
+export const investigationIntelligenceService = new InvestigationIntelligenceService();

@@ -17,6 +17,7 @@ function matches(row: Record<string, unknown>, where: any): boolean {
     if ("equals" in condition && text(value) !== text(condition.equals)) return false;
     if ("not" in condition && value === condition.not) return false;
     if ("gte" in condition && (!(value instanceof Date) || value < condition.gte)) return false;
+    if ("lt" in condition && (!(value instanceof Date) || value >= condition.lt)) return false;
     return true;
   });
 }
@@ -161,6 +162,77 @@ test("direct ticket investigation returns 404 outside the operational portfolio"
   } finally {
     prisma.ticket.findFirst = original;
   }
+});
+
+test("ticket investigation keeps the timeline scoped to direct Movidesk and Azure links", async (t) => {
+  const { prisma } = await import("../src/database/prisma");
+  const { GlobalController } = await import("../src/controllers/GlobalController");
+  const { SimerMapService } = await import("../src/services/SimerMapService");
+  const { SystemRuleService } = await import("../src/services/SystemRuleService");
+
+  const target = {
+    ...ticket, movideskId: 8100, subject: "Títulos do borderô sem baixa", category: "Problema",
+    serviceThirdLevel: "Financeiro", status: "Fechado", cause: "Não identificada", taskNumber: 999,
+    createdDate: new Date("2026-09-01T10:00Z"), firstResponseDate: new Date("2026-09-01T11:00Z"),
+    closedDate: new Date("2026-09-10T10:00Z"), lastUpdate: new Date("2026-09-10T10:00Z"),
+  };
+  const tickets = [
+    target,
+    { ...target, movideskId: 8101, subject: "Baixa do título em borderô", taskNumber: 51 },
+    { ...target, movideskId: 8102, subject: "Atualizar cadastro de pagamentos", taskNumber: null },
+    { ...target, movideskId: 8103, owner: "OUTRO ANALISTA" },
+  ];
+  const workItems = [
+    { ...task, id: 41, movideskTicket: 8100, title: "Corrigir a baixa no Financeiro", state: "Fechado", azureCreatedAt: new Date("2026-09-02T10:00Z"), azureClosedAt: new Date("2026-09-07T13:00Z"), deliveredVersion: "7.18.42-rc" },
+    { ...task, id: 42, participantMovideskTickets: ",7000,8100,8101,", title: "Apoiar investigação no Financeiro", azureCreatedAt: new Date("2026-09-03T10:00Z") },
+    { ...task, id: 43, participantMovideskTickets: ",18100,", title: "Atendimento com número parecido" },
+    { ...task, id: 51, movideskTicket: 8101, title: "Tarefa do segundo caso", azureCreatedAt: new Date("2026-09-04T10:00Z"), azureClosedAt: new Date("2026-09-08T13:00Z") },
+    { ...task, id: 999, client: "FORA DA CARTEIRA", movideskTicket: 8100, title: "Tarefa fora do escopo" },
+  ];
+  const knowledge = { id: 17, title: "Divergência na baixa", client: target.client, movideskTicket: "8100", azureWorkItem: "41" };
+  const originalTicket = prisma.ticket.findFirst;
+  const originalTickets = prisma.ticket.findMany;
+  const originalWorkItems = prisma.azureWorkItem.findMany;
+  const originalKnowledge = prisma.$queryRaw;
+  t.after(() => {
+    prisma.ticket.findFirst = originalTicket;
+    prisma.ticket.findMany = originalTickets;
+    prisma.azureWorkItem.findMany = originalWorkItems;
+    prisma.$queryRaw = originalKnowledge;
+  });
+  prisma.ticket.findFirst = (async ({ where }: { where: unknown }) => tickets.find(item => matches(item, where)) ?? null) as typeof originalTicket;
+  prisma.ticket.findMany = (async ({ where }: { where: unknown }) => tickets.filter(item => matches(item, where))) as typeof originalTickets;
+  prisma.azureWorkItem.findMany = (async ({ where }: { where: unknown }) => workItems.filter(item => matches(item, where))) as typeof originalWorkItems;
+  prisma.$queryRaw = (async () => [knowledge]) as typeof originalKnowledge;
+  t.mock.method(SimerMapService.prototype, "context", async (text: string) => {
+    assert.match(text, /Corrigir a baixa no Financeiro/);
+    assert.doesNotMatch(text, /Tarefa do segundo caso/);
+    return [];
+  });
+  t.mock.method(SystemRuleService.prototype, "search", async () => { throw new Error("Regras indisponíveis"); });
+
+  const controller = new GlobalController();
+  let result: any;
+  const response = { status() { return this; }, json(payload: unknown) { result = payload; return this; } };
+  await controller.investigate({ query: { q: "#8100" }, auth: { role: "ADMIN" } } as any, response as any);
+
+  assert.deepEqual(result.similar.map((item: { movideskId: number }) => item.movideskId), [8101]);
+  assert.deepEqual(result.workItems.map((item: { id: number; direct: boolean }) => [item.id, item.direct]), [[41, true], [42, true], [51, false]]);
+  assert.deepEqual(result.workItems[1].linkedTicketIds, [8100, 8101]);
+  assert.deepEqual(result.knownProblems, [knowledge]);
+  assert.deepEqual(result.referencesUnavailable, ["Regras do Sistema"]);
+  assert.equal(result.summary.missingTask, true);
+  assert.equal(result.diagnosticPlan[0].key, "knowledge");
+  assert.deepEqual(result.timeline.map((entry: { kind: string }) => entry.kind), [
+    "ticket-opened", "ticket-first-response", "azure-created", "azure-created", "azure-closed", "ticket-closed",
+  ]);
+  assert.equal(result.timeline[2].status, undefined);
+  assert.equal(result.timeline[4].version, "7.18.42-rc");
+  assert.ok(result.timeline.every((entry: { path: string }) => !entry.path.endsWith("task=51")));
+
+  await controller.investigate({ query: { q: "8100" }, auth: { role: "ANALISTA", permissions: ["tickets"] } } as any, response as any);
+  assert.deepEqual(result.knownProblems, []);
+  assert.equal(result.knownProblemCandidate.eligible, false);
 });
 
 test("Azure client names from the September export preserve the strict portfolio", () => {
