@@ -25,12 +25,14 @@ type Ticket = {
   category: string | null; routine: string; service: string | null; owner: string | null; cause: string | null;
   priority: string | null; impact: string | null; declaredTaskId: number | null; taskIds: number[];
   routineSource: "service" | "subject" | "unknown"; classificationReview: { label: string; evidence: string } | null;
+  classificationEvidence?: string | null;
   movideskTaskType: string | null; movideskTaskStatus: string | null; movideskTaskVersions: string[];
 };
 type Task = {
   id: number; title: string; kind: "Correção" | "Evolução"; state: string; process: string | null;
   closedAt: string | null; versions: string[]; ticketIds: number[]; scopeEvidence: keyof typeof taskScopeLabels;
   conclusionSource: "closed" | "state" | null; versionSource: "azure" | "movidesk" | null; conflictingVersion: boolean;
+  nature?: { kind: "adaptation" | "improvement"; evidence: string } | null;
 };
 type ReleaseCase = {
   ticketId: number; routine: string; openedAt: string; evidence: keyof typeof evidenceLabels;
@@ -144,6 +146,12 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
   const taskIds = (kind: Task["kind"]) => r.deliveries.filter(task => task.kind === kind).map(task => task.id);
   const ticketIds = (tickets: Ticket[]) => tickets.map(ticket => ticket.id);
   const evolutions = (r.concludedInPeriod ?? r.deliveries).filter(task => task.kind === "Evolução");
+  const adaptationsByEvidence = r.tickets.filter(ticket => ticket.kind === "adaptation" && ticket.classificationEvidence).length;
+  const evolutionGroups = [
+    { label: "Adequações", tasks: evolutions.filter(task => task.nature?.kind === "adaptation") },
+    { label: "Melhorias", tasks: evolutions.filter(task => task.nature?.kind === "improvement") },
+    { label: "A classificar", tasks: evolutions.filter(task => !task.nature) },
+  ];
   const toReview = r.tickets.filter(ticket => ticket.classificationReview);
   const cards = [
     { title: "Atendimentos abertos", value: r.summary.opened, subtitle: "Aberturas no período", ticketIds: ticketIds(r.tickets), accent: blue },
@@ -186,7 +194,7 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
     </ReportSection>
 
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "repeat(2, minmax(0, 1fr))" }, gap: 1.35 }}>
-      <ReportSection title="Perfil dos atendimentos" subtitle="Categoria atual no Movidesk.">
+      <ReportSection title="Perfil dos atendimentos" subtitle="Tipo apurado pelo relatório e categoria registrada no Movidesk.">
         <Stack direction="row" spacing={.6} useFlexGap sx={{ flexWrap: "wrap", mb: .7 }}>
           {kinds.map(kind => {
             const rows = r.tickets.filter(ticket => ticket.kind === kind);
@@ -194,6 +202,9 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
               onClick={() => open({ title: kindLabels[kind], ticketIds: ticketIds(rows) })} />;
           })}
         </Stack>
+        {adaptationsByEvidence > 0 && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: .7 }}>
+          Adequações identificadas pelo cruzamento com tarefas ({number.format(adaptationsByEvidence)}).
+        </Typography>}
         <Box sx={{ maxHeight: 245, overflowY: "auto" }}>
           {r.categories.map(group => <ReportRow key={group.label} label={group.label} value={number.format(group.ticketIds.length)}
             onClick={() => open({ title: group.label, ticketIds: group.ticketIds })} />)}
@@ -228,8 +239,16 @@ function SectorReportResults({ report: r, open }: { report: ClientSectorReport; 
             detail={`${row.corrections} correções · ${row.evolutions} evoluções · ${formatDateTime(row.latest)}`}
             onClick={() => open({ title: `Entregas da versão ${row.version}`, taskIds: row.taskIds })} />)}
         </BoundedList>
-        {evolutions.length > 0 && <Button color="info" size="small"
-          onClick={() => open({ title: "Evoluções concluídas", taskIds: evolutions.map(task => task.id) })}>Ver evoluções concluídas</Button>}
+        {evolutions.length > 0 && <Stack spacing={.65} sx={{ mt: .9 }}>
+          <Typography variant="caption" color="text.secondary">Evoluções concluídas por natureza</Typography>
+          <Stack direction="row" spacing={.6} useFlexGap sx={{ flexWrap: "wrap" }}>
+            {evolutionGroups.map(({ label, tasks }) => <Chip key={label} size="small" variant="outlined"
+              label={`${label} · ${number.format(tasks.length)}`}
+              onClick={tasks.length ? () => open({ title: label, taskIds: tasks.map(task => task.id) }) : undefined} />)}
+          </Stack>
+          <Button color="info" size="small" sx={{ alignSelf: "flex-start" }}
+            onClick={() => open({ title: "Evoluções concluídas", taskIds: evolutions.map(task => task.id) })}>Ver evoluções concluídas</Button>
+        </Stack>}
       </ReportSection>
       <ReportSection title="Casos após atualização ou melhoria" subtitle={`Relatos no Movidesk e indícios de até ${r.releaseReviewDays} dias na mesma rotina.`}>
         <BoundedList empty={!r.releaseCases.length}>
@@ -319,6 +338,9 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSecto
               <TableCell sx={{ verticalAlign: "top" }}>
                 <Typography variant="body2">{ticket.category ?? "Sem categoria"} · {ticket.status}</Typography>
                 <Typography color="text.secondary" variant="caption">{[ticket.priority, ticket.impact, ticket.cause].filter(Boolean).join(" · ")}</Typography>
+                {ticket.classificationEvidence && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .45 }}>
+                  <strong>{kindLabels[ticket.kind]}</strong> · {ticket.classificationEvidence}
+                </Typography>}
                 {ticket.classificationReview && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .45 }}>
                   <strong>{ticket.classificationReview.label}</strong> · {ticket.classificationReview.evidence}
                 </Typography>}
@@ -341,9 +363,12 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSecto
             sx={{ borderBottom: "1px solid", borderColor: "divider", py: .8 }}>
             <Typography variant="body2" sx={{ fontWeight: 750 }}>{task.title}</Typography>
             <Typography color="text.secondary" variant="caption">
-              {[task.kind, task.state, task.closedAt && formatDateTime(task.closedAt),
+              {[task.kind, task.nature && kindLabels[task.nature.kind], task.state, task.closedAt && formatDateTime(task.closedAt),
                 task.versions.length ? task.versions.join(", ") : task.closedAt && "Versão a confirmar", taskScopeLabels[task.scopeEvidence]].filter(Boolean).join(" · ")}
             </Typography>
+            {task.nature && <Typography color="text.secondary" variant="caption" sx={{ display: "block" }}>
+              {task.nature.evidence}
+            </Typography>}
             {(task.conclusionSource === "state" || task.versionSource === "movidesk") && <Typography color="text.secondary" variant="caption" sx={{ display: "block" }}>
               {[task.conclusionSource === "state" && "Conclusão pela mudança de estado no Azure",
                 task.versionSource === "movidesk" && "Versão Entregue Task do Movidesk"].filter(Boolean).join(" · ")}

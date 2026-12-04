@@ -1,4 +1,4 @@
-import { sectorEvidenceLabels, type SectorGapKey } from "../domain/ClientSectorReport";
+import { sectorEvidenceLabels, sectorTaskKindLabel, type SectorGapKey } from "../domain/ClientSectorReport";
 import { buildClientSectorBrief, sectorMonthLabel, sectorNumber } from "../domain/ClientSectorReportBrief";
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
 import { normalizeDomainText } from "../domain/TicketClassificationRules";
@@ -225,6 +225,10 @@ function summaryPage(commands: Commands, report: SectorReportDocument, brief: Br
     text(commands, label, x, 66, 10, false, muted);
     right(commands, sectorNumber(total), x + width / profile.length - 17, 65, 13, true, navy);
   });
+  if (brief.adaptationsByEvidence) {
+    text(commands, "Chamados de adequação identificados pelo cruzamento com tarefas (" + sectorNumber(brief.adaptationsByEvidence) + ")",
+      margin, 49, 8.8, false, muted);
+  }
 }
 
 function prioritiesPage(commands: Commands, report: SectorReportDocument, brief: Brief) {
@@ -278,21 +282,23 @@ function prioritiesPage(commands: Commands, report: SectorReportDocument, brief:
   });
 }
 
-function deliveriesPage(commands: Commands, report: SectorReportDocument) {
+function deliveriesPage(commands: Commands, report: SectorReportDocument, brief: Brief) {
   const s = report.summary;
   const deliveries = report.deliveries.slice(0, 6);
   heading(commands, "Entregas mais recentes", margin, 464);
   if (deliveries.length) text(commands, deliveries.length + " de " + sectorNumber(report.deliveries.length) + " entregas com versão registrada", margin, 448, 9.6, false, muted);
   table(commands, margin, 434, [
-    { label: "Task e tipo", width: 71 }, { label: "Entrega", width: 198 }, { label: "Versões", width: 114 }, { label: "Conclusão", width: 76 },
+    { label: "Task e tipo", width: 88 }, { label: "Entrega", width: 190 }, { label: "Versões", width: 105 }, { label: "Conclusão", width: 76 },
   ], deliveries.map(task => [
-    "#" + task.id + "\n" + task.kind, task.title, task.versions.join(", "),
+    "#" + task.id + "\n" + sectorTaskKindLabel(task), task.title, task.versions.join(", "),
     task.closedAt ? day(coordinationDayKey(new Date(task.closedAt))) : "",
   ]), 42, "Sem entregas com versão registrada no recorte.");
   const withoutVersion = s.evolutionsConcluded - s.evolutions;
-  if (withoutVersion > 0) {
-    block(commands, sectorNumber(s.evolutionsConcluded) + " evoluções concluídas | " + sectorNumber(withoutVersion) + " com versão a confirmar",
+  if (s.evolutionsConcluded) {
+    const versionNote = withoutVersion ? " | " + sectorNumber(withoutVersion) + " com versão a confirmar" : "";
+    block(commands, sectorNumber(s.evolutionsConcluded) + " evoluções concluídas" + versionNote,
       margin, 135, 459, 10, 2, true, navy);
+    text(commands, brief.evolutionNatureSummary, margin, 114, 9.8, false, muted);
   }
 
   const x = 521;
@@ -402,7 +408,7 @@ export function exportClientSectorExecutivePdf(report: SectorReportDocument) {
     ["Resumo executivo", commands => summaryPage(commands, report, brief)],
     ["Evolução do setor", commands => evolutionPage(commands, report, brief)],
     ["Prioridades da coordenação", commands => prioritiesPage(commands, report, brief)],
-    ["Entregas e conferência", commands => deliveriesPage(commands, report)],
+    ["Entregas e conferência", commands => deliveriesPage(commands, report, brief)],
     ["Recorrência e evidências", commands => recurrencePage(commands, report)],
     ["Plano de acompanhamento", commands => followUpPage(commands, report, brief)],
   ];

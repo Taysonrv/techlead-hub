@@ -10,7 +10,7 @@ const ticketFields = {
 } satisfies Prisma.TicketSelect;
 
 const workItemFields = {
-  id: true, title: true, workItemType: true, state: true, client: true, participantClients: true,
+  id: true, title: true, workItemType: true, state: true, client: true, participantClients: true, tags: true,
   module: true, process: true, movideskTicket: true, participantMovideskTickets: true,
   azureClosedAt: true, stateChangedAt: true, deliveredVersion: true, criticality: true, blockedProcess: true,
 } satisfies Prisma.AzureWorkItemSelect;
