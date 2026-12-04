@@ -1,12 +1,17 @@
+import { DetailDrawer } from "../../components/DetailDrawer";
 import { useEffect, useState } from "react";
-import { Alert, Box, Button, Card, Chip, Drawer, Pagination, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, Chip, Pagination, Stack, Typography } from "@mui/material";
 import { ArrowBackRounded, DownloadOutlined, LaunchRounded } from "@mui/icons-material";
 import { Link } from "react-router-dom";
 import { ContentState } from "../../components/ContentState";
-import { DetailFieldGrid, DetailPanelHeader } from "../../components/DetailPanel";
+import { DetailFieldGrid } from "../../components/DetailPanel";
 import { api, getApiErrorMessage } from "../../services/api";
 import {
-  qualityDateTime, qualityDrawerPaper, qualityIssueDefinitions, qualityIssueLabels, qualityNumber, qualityWorkItemRoute,
+  qualityDateTime,
+  qualityIssueDefinitions,
+  qualityIssueLabels,
+  qualityNumber,
+  qualityWorkItemRoute,
 } from "./qualityMetrics";
 import type { QualityData, QualityRecord, QualityScope } from "./qualityTypes";
 
@@ -55,11 +60,14 @@ export function QualityRecordsDrawer({ title, selection, scope, onClose }: {
 
   const rule = qualityIssueDefinitions.find(metric => metric.key === selection)?.rule;
   const recordTotal = data?.samplesTotal ?? 0;
-  return <Drawer anchor="right" open onClose={onClose} slotProps={{ paper: { sx: qualityDrawerPaper } }}>
-    <Box sx={{ p: { xs: 1.4, sm: 2.25 } }}>
-      <DetailPanelHeader appearance="neutral" eyebrow={details ? (details.source === "AZURE" ? "Tarefa Azure" : "Atendimento Movidesk") : "Qualidade operacional"}
-        title={details?.title ?? title} onClose={onClose}
-        identifier={details ? recordReference(details) : data && !loading ? `${qualityNumber.format(recordTotal)} ${recordTotal === 1 ? "registro" : "registros"}` : undefined} />
+  return <DetailDrawer
+    open
+    onClose={onClose}
+    eyebrow={details ? (details.source === "AZURE" ? "Tarefa Azure" : "Atendimento Movidesk") : "Qualidade operacional"}
+    title={details?.title ?? title}
+    subtitle={details ? recordReference(details) : data && !loading ? `${qualityNumber.format(recordTotal)} ${recordTotal === 1 ? "registro" : "registros"}` : undefined}
+  >
+    <Box sx={{ minWidth: 0 }}>
       {details ? <>
         <Button color="info" startIcon={<ArrowBackRounded />} onClick={() => setDetails(null)} sx={{ mb: 1.25 }}>Voltar à lista</Button>
         <RecordDetails record={details} />
@@ -97,7 +105,7 @@ export function QualityRecordsDrawer({ title, selection, scope, onClose }: {
             </> : <ContentState kind="empty" title="Nenhum registro encontrado" description="Este recorte não tem registros para a seleção." minHeight={140} />}
       </Stack>}
     </Box>
-  </Drawer>;
+  </DetailDrawer>;
 }
 
 function recordReference(record: QualityRecord) {

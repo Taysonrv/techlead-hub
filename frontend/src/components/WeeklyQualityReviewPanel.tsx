@@ -1,12 +1,12 @@
+import { DetailDrawer } from "./DetailDrawer";
 import { useEffect, useState, type FormEvent } from "react";
-import { Alert, Box, Button, Chip, Drawer, LinearProgress, MenuItem, Pagination, Stack, Switch, TextField, Typography, FormControlLabel, useTheme } from "@mui/material";
+import { Alert, Box, Button, Chip, LinearProgress, MenuItem, Pagination, Stack, Switch, TextField, Typography, FormControlLabel, useTheme } from "@mui/material";
 import { EventRepeatOutlined, RefreshOutlined } from "@mui/icons-material";
 import { isAxiosError } from "axios";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api, getApiErrorMessage } from "../services/api";
-import { qualityDate, qualityDrawerPaper } from "../features/operational-quality/qualityMetrics";
-import { DetailPanelHeader } from "./DetailPanel";
+import { qualityDate } from "../features/operational-quality/qualityMetrics";
 import { ExecutiveSection } from "./ExecutiveSection";
 import { KpiCard } from "./KpiCard";
 import { KpiGrid } from "./KpiGrid";
@@ -176,11 +176,14 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
       </Alert>}
     </ExecutiveSection>
 
-    <Drawer anchor="right" open={open} onClose={() => showReview(false)} slotProps={{ paper: { sx: qualityDrawerPaper } }}>
-      <DetailPanelHeader appearance="neutral" eyebrow="Qualidade operacional" title="Minhas pendências"
-        identifier={review ? `${review.pendingItems} registro(s) · ${review.issues} pendência(s)` : undefined}
-        onClose={() => showReview(false)} />
-      <Stack spacing={1.5} sx={{ px: { xs: 1.5, sm: 2.25 }, pb: 2 }}>
+    <DetailDrawer
+      open={open}
+      onClose={() => showReview(false)}
+      eyebrow="Qualidade operacional"
+      title="Minhas pendências"
+      subtitle={review ? `${review.pendingItems} registro(s) · ${review.issues} pendência(s)` : undefined}
+    >
+      <Stack spacing={1.5}>
         <Stack direction={{ xs: "column", sm: "row" }} useFlexGap spacing={.75}>
           <TextField select fullWidth label="Tipo da pendência" size="small" value={issue}
             onChange={event => { setIssue(event.target.value); setPage(1); }}>
@@ -214,12 +217,16 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
           A fila reflete os dados sincronizados do Movidesk e do Azure. Abra o registro para revisar cada sinalização.
         </Typography>
       </Stack>
-    </Drawer>
+    </DetailDrawer>
 
-    <Drawer anchor="right" open={Boolean(draft)} onClose={() => { if (!saving) setDraft(null); }}
-      slotProps={{ paper: { sx: { ...qualityDrawerPaper, width: { xs: "100%", sm: 480 } } } }}>
-      <DetailPanelHeader appearance="neutral" eyebrow="Qualidade operacional" title="Programar notificação" onClose={() => { if (!saving) setDraft(null); }} />
-      {draft && <Stack component="form" onSubmit={save} spacing={2} sx={{ px: { xs: 1.5, sm: 2.25 }, pb: 2 }}>
+    <DetailDrawer
+      open={Boolean(draft)}
+      onClose={() => { if (!saving) setDraft(null); }}
+      eyebrow="Qualidade operacional"
+      title="Programar notificação"
+      compact
+    >
+      {draft && <Stack component="form" onSubmit={save} spacing={2}>
         <FormControlLabel label="Enviar lembretes no Hub"
           control={<Switch color="info" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />} />
         <TextField select label="Frequência" value={draft.frequency}
@@ -257,6 +264,6 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
           {saving ? "Salvando…" : "Salvar programação"}
         </Button>
       </Stack>}
-    </Drawer>
+    </DetailDrawer>
   </>;
 }

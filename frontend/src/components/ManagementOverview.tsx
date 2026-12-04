@@ -1,8 +1,10 @@
+import { DetailDrawer } from "./DetailDrawer";
+import { TicketDrilldownExplorer } from "./TicketDrilldownExplorer";
 import { KpiGrid } from "./KpiGrid";
 import { KpiCard as ExecutiveKpiCard } from "./KpiCard";
 import { ExportTicketsButton } from "./ExportTicketsButton";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Box, Button, Drawer, LinearProgress, Stack, Typography } from "@mui/material";
+import { Alert, Box, LinearProgress, Stack, Typography } from "@mui/material";
 import { useFilters } from "../context/FiltersContext";
 import { PeriodFilter } from "./PeriodFilter";
 import { buildOperationalCohorts } from "../utils/operationalMetrics";
@@ -53,11 +55,13 @@ export function ManagementOverview() {
     {!loaded ? !error && <LinearProgress /> : <KpiGrid>
       {metrics.map((metric) => <ExecutiveKpiCard key={metric.title} title={metric.title} value={metric.value} subtitle={metric.description} info={metric.description} onClick={() => setDetail({ title: metric.title, rows: metric.rows })} />)}
     </KpiGrid>}
-    <Drawer anchor="right" open={Boolean(detail)} onClose={() => setDetail(null)} slotProps={{ paper: { sx: { width: { xs: "100%", sm: 520 }, p: 2 } } }}>
-      <Stack direction="row" sx={{ justifyContent: "space-between", mb: 2 }}><Typography variant="h6">{detail?.title}</Typography><Button onClick={() => setDetail(null)}>Fechar</Button></Stack>
-      {detail && <ExportTicketsButton tickets={detail.rows} title={detail.title} />}
-      {!detail?.rows.length && <Alert severity="info">Nenhum ticket no recorte.</Alert>}
-      {detail?.rows.map((row) => <Box key={row.id} sx={{ py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}><Button href={`/operacao/tickets?movidesk=${row.movideskId}`} sx={{ textAlign: "left", justifyContent: "flex-start", textTransform: "none" }}>#{row.movideskId} · {row.subject}</Button><Typography variant="caption" color="text.secondary">{row.client}</Typography></Box>)}
-    </Drawer>
+    <DetailDrawer
+      open={Boolean(detail)}
+      onClose={() => setDetail(null)}
+      title={detail?.title ?? "Atendimentos"}
+      actions={detail && <Box><ExportTicketsButton tickets={detail.rows} title={detail.title} /></Box>}
+    >
+      {detail && <TicketDrilldownExplorer key={detail.title} tickets={detail.rows} emptyLabel="Nenhum ticket no recorte." />}
+    </DetailDrawer>
   </Box>;
 }

@@ -1,8 +1,8 @@
+import { DetailDrawer } from "./DetailDrawer";
 import { useState } from "react";
-import { Alert, Button, Drawer, Stack, Typography } from "@mui/material";
+import { Alert, Button, Stack, Typography } from "@mui/material";
 import { Link } from "react-router-dom";
-import { DetailPanelHeader, DetailSection } from "./DetailPanel";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
+import { DetailSection } from "./DetailPanel";
 import { formatSlaCompliance, slaComplianceRate } from "../utils/coordinationSlaHealth";
 
 const reasonLabels = {
@@ -79,9 +79,14 @@ export function CoordinationSlaCoverage({ data }: { data: CoordinationSlaDataQua
         </Button>}
       </Stack>
     </Alert>
-    <Drawer anchor="right" open={open} onClose={() => setOpen(false)} slotProps={{ paper: { sx: detailDrawerPaperSx } }}>
-      <DetailPanelHeader eyebrow="SLA × OLA" title="Bugs sem medição" identifier={`${cases.length} de ${data.bugsInPeriod} Bugs`} onClose={() => setOpen(false)} />
-      <Stack sx={{ px: 1 }}>
+    <DetailDrawer
+      open={open}
+      onClose={() => setOpen(false)}
+      eyebrow="SLA × OLA"
+      title="Bugs sem medição"
+      subtitle={`${cases.length} de ${data.bugsInPeriod} Bugs`}
+    >
+      <Stack spacing={1}>
         {[...byReason].map(([reason, items]) => <DetailSection key={reason} title={`${reasonLabels[reason]} · ${items.length}`}>
           <Stack spacing={.75}>
             {items.map(item => <Button key={item.movideskId} component={Link} to={`/tickets?movidesk=${item.movideskId}`}
@@ -96,6 +101,6 @@ export function CoordinationSlaCoverage({ data }: { data: CoordinationSlaDataQua
           </Stack>
         </DetailSection>)}
       </Stack>
-    </Drawer>
+    </DetailDrawer>
   </>;
 }

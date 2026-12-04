@@ -1,10 +1,25 @@
+import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { LeadershipOkrPanel } from "../components/LeadershipOkrPanel";
 import { LeadershipResolutionPanel } from "../components/LeadershipResolutionPanel";
 import { ContentState } from "../components/ContentState";
 import {
-  Alert, Box, Button, Card, CardContent, Chip, Drawer,
-  FormControl, IconButton, InputLabel, MenuItem, Select, Stack, Tab, Tabs, Tooltip, Typography,
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  FormControl,
+  IconButton,
+  InputLabel,
+  MenuItem,
+  Select,
+  Stack,
+  Tab,
+  Tabs,
+  Tooltip,
+  Typography,
 } from "@mui/material";
 import {
   AssignmentTurnedInOutlined, AutoGraphOutlined, BoltOutlined,
@@ -20,8 +35,7 @@ import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { KpiCard } from "../components/KpiCard";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
 import type { TicketExportRow } from "../components/ExportTicketsButton";
-import { DetailFieldGrid, DetailPanelHeader, DetailSection } from "../components/DetailPanel";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
+import { DetailFieldGrid, DetailSection } from "../components/DetailPanel";
 import { aliareColors } from "../theme/theme";
 import { useColorMode } from "../context/ColorModeContext";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
@@ -622,8 +636,12 @@ export function TechnicalLeadership() {
       </Box>
     </Box>}
 
-    <Drawer anchor="right" open={Boolean(drawer)} onClose={() => setDrawer(null)} slotProps={{ paper: { sx: detailDrawerPaperSx } }}>
-      {drawer && <DetailPanelHeader eyebrow="Liderança técnica" title={drawer.title} onClose={() => setDrawer(null)} />}
+    <DetailDrawer
+      open={Boolean(drawer)}
+      onClose={() => setDrawer(null)}
+      eyebrow="Liderança técnica"
+      title={drawer?.title ?? "Liderança técnica"}
+    >
       {drawer && <Box sx={{ px: 2, pt: 1.5 }}>
         <ExportTicketsButton tickets={drawerExportRows} title={drawer.title} subtitle="Central de Liderança Técnica" />
       </Box>}
@@ -638,6 +656,6 @@ export function TechnicalLeadership() {
       {drawer?.kind === "recurrence" && <><DetailSection title="Leitura do padrão"><Alert severity={drawer.recurrence.trend === "GROWING" || drawer.recurrence.trend === "EMERGING" ? "warning" : drawer.recurrence.trend === "DECLINING" ? "success" : "info"} sx={{ mb: 1.5 }}>{drawer.recurrence.reading === "EMERGING_TRANSVERSAL" ? "Tema emergente e transversal entre clientes." : drawer.recurrence.reading === "GROWING_TRANSVERSAL" ? "Recorrência em crescimento entre clientes." : drawer.recurrence.reading === "CLIENT_CONCENTRATED" ? "Recorrência concentrada no cliente predominante." : drawer.recurrence.reading === "DECLINING" ? "Recorrência em redução no período." : "Padrão recorrente sem mudança temporal relevante."}</Alert><DetailFieldGrid fields={[["Ocorrências", drawer.recurrence.count], ["Período anterior", drawer.recurrence.previous], ["Variação", drawer.recurrence.changePct === null ? "Novo no período" : `${drawer.recurrence.changePct > 0 ? "+" : ""}${drawer.recurrence.changePct}%`], ["Tendência", drawer.recurrence.trend === "EMERGING" ? "Tema emergente" : drawer.recurrence.trend === "GROWING" ? "Em crescimento" : drawer.recurrence.trend === "DECLINING" ? "Em redução" : "Estável"], ["Padrão", drawer.recurrence.concentration?.pattern === "TRANSVERSAL" ? "Transversal entre clientes" : drawer.recurrence.concentration?.pattern === "CONCENTRATED" ? "Concentrado em cliente" : "Distribuído"], ["Confiança", drawer.recurrence.confidence ?? "—"], ["Evidências Azure", drawer.recurrence.linkedExamples ?? 0], ["Cliente predominante", drawer.recurrence.concentration?.topClient ?? "—"], ["Concentração no cliente", drawer.recurrence.concentration?.topClient ? `${drawer.recurrence.concentration.clientSharePct}%` : "—"], ["Módulo Azure predominante", drawer.recurrence.concentration?.topModule ?? "—"]]} /></DetailSection><DetailSection title="Abrangência"><DetailFieldGrid fields={[["Clientes", drawer.recurrence.clients.join(", ") || "—"], ["Analistas", drawer.recurrence.analysts.join(", ") || "—"]]} /></DetailSection><DetailSection title="Ação sugerida"><Alert severity="info">{drawer.recurrence.action}</Alert><Button variant="contained" startIcon={<SearchOutlined />} sx={{ mt: 1.2 }} onClick={() => { const p = new URLSearchParams({ q: drawer.recurrence.topic, source: "leadership", origin: "recurrence" }); if (drawer.recurrence.concentration?.topClient) p.set("client", drawer.recurrence.concentration.topClient); if (drawer.recurrence.trend) p.set("trend", drawer.recurrence.trend); if (drawer.recurrence.concentration?.pattern) p.set("pattern", drawer.recurrence.concentration.pattern); if (drawer.recurrence.confidence) p.set("confidence", drawer.recurrence.confidence); navigate(`/investigacao?${p.toString()}`); }}>Investigar este padrão</Button></DetailSection><DetailSection title="Evidências">{drawer.recurrence.count > drawer.recurrence.examples.length && <Alert severity="info" sx={{ mb: 1.2 }}>Exibindo {drawer.recurrence.examples.length} de {drawer.recurrence.count} ocorrências. O resumo e as métricas consideram o conjunto completo.</Alert>}<Stack spacing={1}>{drawer.recurrence.examples.map((ticket) => <Button key={ticket.id} variant="outlined" onClick={() => openItem(ticket)} endIcon={<OpenInNewOutlined />} sx={{ justifyContent: "space-between", textAlign: "left", textTransform: "none" }}>#{ticket.movideskId} · {ticket.subject}</Button>)}</Stack></DetailSection></>}
       {drawer?.kind === "gap" && <><DetailSection title="Diagnóstico do ponto de atenção"><Alert severity={drawer.gap.confidence === "Alta" ? "success" : "info"} sx={{ mb: 1.5 }}>O nível de confiança representa a quantidade de evidências independentes encontradas. A decisão final continua dependendo de validação da liderança.</Alert><DetailFieldGrid fields={[["Identificador", drawer.gap.id], ["Origem do sinal", drawer.gap.type], ["Impacto", drawer.gap.impact], ["Status da análise", drawer.gap.status], ["Confiança", drawer.gap.confidence ?? "—"], ["Tickets relacionados", drawer.gap.ticketCount ?? 0], ["Vínculos Azure", drawer.gap.azureLinked ?? 0], ["Tasks bloqueadas", drawer.gap.blockedLinked ?? 0]]} /></DetailSection><DetailSection title="Evidências cruzadas"><Typography variant="body2">{drawer.gap.evidence}</Typography>{Boolean(drawer.gap.examples?.length) && <>{(drawer.gap.ticketCount ?? 0) > (drawer.gap.examples?.length ?? 0) && <Alert severity="info" sx={{ mt: 1.2 }}>Exibindo {drawer.gap.examples?.length ?? 0} de {drawer.gap.ticketCount} tickets relacionados.</Alert>}<Stack spacing={.8} sx={{ mt: 1.2 }}>{drawer.gap.examples!.map((ticket) => <Button key={ticket.id} variant="outlined" endIcon={<OpenInNewOutlined />} onClick={() => openItem(ticket)} sx={{ justifyContent: "space-between", textAlign: "left", textTransform: "none" }}>#{ticket.movideskId} · {ticket.subject}</Button>)}</Stack></>}</DetailSection>{Boolean(drawer.gap.tasks?.length) && <DetailSection title="Tasks Azure relacionadas"><Stack spacing={.8}>{drawer.gap.tasks!.map((task) => <Button key={task.id} variant="outlined" onClick={() => openItem(task)} sx={{ justifyContent: "space-between", textTransform: "none" }}>Task #{task.id} · {task.title}<Chip size="small" label={task.state} /></Button>)}</Stack></DetailSection>}<DetailSection title="Próxima ação sugerida"><Alert severity="info">{drawer.gap.action}</Alert></DetailSection></>}
       {drawer?.kind === "development" && <><DetailSection title="Visão técnica"><DetailFieldGrid fields={[["Analista", drawer.development.analyst], ["Tickets no período", drawer.development.tickets], ["Sem ação 72h", drawer.development.stale], ["Tasks vinculadas", drawer.development.linkedTasks ?? 0], ["Tasks concluídas", drawer.development.finishedTasks ?? 0], ["Tasks bloqueadas", drawer.development.blockedTasks ?? 0]]} /></DetailSection><DetailSection title="Temas mais frequentes"><Stack spacing={.8}>{drawer.development.themes.map((theme) => <Box key={theme.topic} sx={{ p: 1, borderRadius: 1.5, bgcolor: "background.default" }}><Typography variant="body2"><b>{theme.topic}</b> · {theme.count}</Typography></Box>)}</Stack></DetailSection>{Boolean(drawer.development.examples?.length) && <DetailSection title="Atendimentos do período">{drawer.development.tickets > (drawer.development.examples?.length ?? 0) && <Alert severity="info" sx={{ mb: 1.2 }}>Exibindo {drawer.development.examples?.length ?? 0} de {drawer.development.tickets} tickets do período.</Alert>}<Stack spacing={.8}>{drawer.development.examples!.map((ticket) => <Button key={ticket.id} variant="outlined" endIcon={<OpenInNewOutlined />} onClick={() => openItem(ticket)} sx={{ justifyContent: "space-between", textTransform: "none" }}>#{ticket.movideskId} · {ticket.subject}</Button>)}</Stack></DetailSection>}</>}
-    </Drawer>
+    </DetailDrawer>
   </Box>;
 }

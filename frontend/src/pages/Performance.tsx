@@ -1,3 +1,4 @@
+import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
 import { FavoriteAction } from "../components/FavoriteAction";
@@ -10,7 +11,6 @@ import {
   CardContent,
   Chip,
   Divider,
-  Drawer,
   IconButton,
   Popover,
   Stack,
@@ -57,7 +57,6 @@ import { PeriodFilter } from "../components/PeriodFilter";
 import { PageHeader } from "../components/PageHeader";
 import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
 import { analyticalPanelSx } from "../theme/layoutTokens";
 import { useTheme } from "@mui/material/styles";
 import { ExecutiveSection } from "../components/ExecutiveSection";
@@ -1376,71 +1375,20 @@ export function Performance() {
               />
       </Card>
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={Boolean(drilldown)}
         onClose={() => setDrilldown(null)}
-        slotProps={{
-          paper: {
-            sx: {
-              ...detailDrawerPaperSx,
-              p: 0,
-              overflow: "hidden",
-            },
-          },
-        }}
+        title={drilldown?.title ?? "Atendimentos"}
+        subtitle={drilldown?.subtitle ?? "Atendimentos que compõem este indicador"}
+        actions={drilldown && <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise de desempenho"} /></Box>}
       >
-        <Box sx={{ width: "100%", maxWidth: "100%", height: "100%", overflowY: "auto", overflowX: "hidden", p: { xs: 1.75, sm: 2.5 }, boxSizing: "border-box" }}>
-          {drilldown && (
-            <>
-              <Stack
-                direction="row"
-                sx={{
-                  justifyContent: "space-between",
-                  alignItems: "flex-start",
-                  gap: 2,
-                }}
-              >
-                <Box>
-                  <Typography
-                    sx={{
-                      fontSize: "1.2rem",
-                      fontWeight: 800,
-                      letterSpacing: "-0.02em",
-                    }}
-                  >
-                    {drilldown.title}
-                  </Typography>
-
-                  <Typography variant="caption" color="text.secondary">
-                    {drilldown.subtitle ?? "Atendimentos que compõem este indicador"}
-                  </Typography>
-                </Box>
-
-                <Chip
-                  size="small"
-                  label={`${drilldown.tickets.length} ticket(s)`}
-                  sx={{
-                    color: aliareColors.greenDark,
-                    backgroundColor: "rgba(24,199,122,0.06)",
-                  }}
-                />
-              </Stack>
-
-              <Box sx={{ mt: 1.5 }}><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise de desempenho"} /></Box>
-
-              <Divider sx={{ my: 2 }} />
-
-              <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
-                extra={(ticket) => <Stack direction="row" spacing={1} sx={{alignItems:"center",justifyContent:"space-between",mt:1}}>
-                  <Typography variant="caption" color="text.secondary">Solução: {formatRemainingTime(ticket)}</Typography>
-                  <DeadlineMiniChip bucket={getDeadlineBucketFromTicket(ticket)}/>
-                </Stack>}
-              />
-            </>
-          )}
-        </Box>
-      </Drawer>
+        {drilldown && <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
+        extra={(ticket) => <Stack direction="row" spacing={1} sx={{alignItems:"center",justifyContent:"space-between",mt:1}}>
+          <Typography variant="caption" color="text.secondary">Solução: {formatRemainingTime(ticket)}</Typography>
+          <DeadlineMiniChip bucket={getDeadlineBucketFromTicket(ticket)}/>
+        </Stack>}
+      />}
+      </DetailDrawer>
     </Box>
   );
 }

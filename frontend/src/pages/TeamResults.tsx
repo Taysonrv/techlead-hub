@@ -1,3 +1,4 @@
+import { DetailDrawer } from "../components/DetailDrawer";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
 import { buildTeamResults, type TeamTimelineBucket } from "../utils/teamResultsAnalytics";
 import { SelectableDonut, SelectableHorizontalBars, SelectableLines } from "../components/ExecutiveChartControls";
@@ -6,12 +7,11 @@ import { KpiGrid } from "../components/KpiGrid";
 import { semanticChartColors } from "../theme/chartPalette";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, Chip, FormControl, MenuItem, Select, Stack, TextField, Typography, Alert, CircularProgress, Drawer, IconButton } from "@mui/material";
+import { Box, Button, Chip, FormControl, MenuItem, Select, Stack, TextField, Typography, Alert, CircularProgress } from "@mui/material";
 import { getTicketSnapshot, getTicketSnapshotState, subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { isTicketCancelled } from "../utils/operationalMetrics";
 import { FavoriteAction } from "../components/FavoriteAction";
 import { SectionInfo } from "../components/SectionInfo";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
 import { PageHeader } from "../components/PageHeader";
 import { KpiCard } from "../components/KpiCard";
 import { ExecutiveSection } from "../components/ExecutiveSection";
@@ -377,15 +377,14 @@ export default function TeamResults() {
         </Stack>
       </Section>
     </>}
-    <Drawer anchor="right" open={Boolean(detail)} onClose={() => setDetail(null)} slotProps={{ paper: { sx: detailDrawerPaperSx } }}>
-      <Box sx={{ p:{xs:2,sm:3},minWidth:0 }}>
-        <Stack direction="row" sx={{alignItems:"flex-start",justifyContent:"space-between",gap:1,mb:2}}>
-          <Box><Typography variant="h6" sx={{fontWeight:850}}>{detail?.title}</Typography><Typography variant="body2" color="text.secondary">Explore os atendimentos que compõem este indicador.</Typography></Box>
-          <IconButton aria-label="Fechar detalhes" onClick={()=>setDetail(null)}>×</IconButton>
-        </Stack>
-        {detail&&<Box sx={{mb:2}}><ExportTicketsButton title={detail.title} tickets={detail.tickets.map(t=>({...t,id:t.azureWorkItem?.id??null,taskNumber:t.azureWorkItem?.id??null,taskStatus:t.azureWorkItem?.state??null,deliveredVersion:t.azureWorkItem?.deliveredVersion??null}))}/></Box>}
-        {detail && <TicketDrilldownExplorer key={detail.title} tickets={detail.tickets} initialVisible={50}/>}
-      </Box>
-    </Drawer>
+    <DetailDrawer
+      open={Boolean(detail)}
+      onClose={() => setDetail(null)}
+      title={detail?.title ?? "Atendimentos"}
+      subtitle="Atendimentos que compõem este indicador"
+      actions={detail && <Box><ExportTicketsButton title={detail.title} tickets={detail.tickets.map(t=>({...t,id:t.azureWorkItem?.id??null,taskNumber:t.azureWorkItem?.id??null,taskStatus:t.azureWorkItem?.state??null,deliveredVersion:t.azureWorkItem?.deliveredVersion??null}))}/></Box>}
+    >
+      {detail && <TicketDrilldownExplorer key={detail.title} tickets={detail.tickets} initialVisible={50}/>}
+    </DetailDrawer>
   </Box>;
 }

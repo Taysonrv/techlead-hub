@@ -2,18 +2,14 @@
  * Keeps each screen's own data, filters, actions and permission checks intact.
  */
 export const detailDrawerPaperSx = {
-  width: { xs: "100vw", sm: "min(92vw, 640px)", lg: "min(52vw, 720px)" },
+  width: { xs: "100%", sm: "min(92vw, 640px)", lg: "min(52vw, 720px)" },
   maxWidth: "100vw",
   boxSizing: "border-box",
   p: 0,
-  overflowX: "hidden",
-  overscrollBehavior: "contain",
-  scrollbarGutter: "stable",
+  overflow: "hidden",
   bgcolor: "background.paper",
   color: "text.primary",
-  backgroundImage: (theme: any) => theme.palette.mode === "dark"
-    ? "linear-gradient(180deg, rgba(24,199,122,.075), rgba(7,20,32,.98) 240px)"
-    : "linear-gradient(180deg, rgba(24,199,122,.055), rgba(255,255,255,.99) 240px)",
+  backgroundImage: "none",
   boxShadow: "-18px 0 48px rgba(0,0,0,.14)",
   borderLeft: "1px solid",
   borderColor: "divider",
@@ -34,6 +30,7 @@ export const detailDrawerPaperSx = {
   },
   "& .MuiButton-root": {
     textTransform: "none",
+    whiteSpace: "normal",
   },
 } as const;
 

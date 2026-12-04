@@ -1,4 +1,3 @@
-import { detailDrawerPaperSx } from "../../theme/layoutTokens";
 
 export const qualityGroups = {
   prazo: { label: "Prazos e retorno", light: "#9a550f", dark: "#f0b66a" },
@@ -40,10 +39,6 @@ export const historicalQualityMetric = {
 
 export const qualityIssueDefinitions = [...qualityMetrics, historicalQualityMetric];
 export const qualityIssueLabels = Object.fromEntries(qualityIssueDefinitions.map(({ key, label }) => [key, label]));
-export const qualityDrawerPaper = {
-  ...detailDrawerPaperSx, backgroundImage: "none", bgcolor: "background.paper",
-  "& > .MuiStack-root": { minWidth: 0 },
-} as const;
 export const qualityNumber = new Intl.NumberFormat("pt-BR");
 export const qualityDate = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
 export const qualityDateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
