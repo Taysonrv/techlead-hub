@@ -208,11 +208,12 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
   const backlogDelta = previousBacklogPoint ? currentBacklog - previousBacklogPoint.total : null;
   const agentTotals = visibleAgents.reduce((totals, agent) => ({ resolved: totals.resolved + agent.resolved, closed: totals.closed + agent.closed, evaluated: totals.evaluated + agent.evaluated }), { resolved: 0, closed: 0, evaluated: 0 });
   const leadingAgent = hiddenAgentMetrics.has("resolved") ? undefined : [...visibleAgents].sort((a, b) => b.resolved - a.resolved)[0];
-  const agentMetricOptions: Array<{ key: AgentMetric; label: string; color: string }> = [
-    { key: "resolved", label: "Resolvidos", color: isDark ? "#67D8EF" : "#087E9E" },
-    { key: "closed", label: "Fechados", color: isDark ? "#46D6A0" : "#07875D" },
-    { key: "evaluated", label: "Avaliados", color: isDark ? "#C6ED53" : "#789900" },
+  const agentMetricOptions: Array<{ key: AgentMetric; label: string; color: string; gradient: [string, string] }> = [
+    { key: "resolved", label: "Resolvidos", color: isDark ? "#67D8EF" : "#087E9E", gradient: isDark ? ["#67D8EF", "#1684B4"] : ["#25B8CE", "#087E9E"] },
+    { key: "closed", label: "Fechados", color: isDark ? "#46D6A0" : "#07875D", gradient: ["#46D6A0", "#07966C"] },
+    { key: "evaluated", label: "Avaliados", color: isDark ? "#C6ED53" : "#789900", gradient: isDark ? ["#C6ED53", "#7EA51A"] : ["#B1D94A", "#789900"] },
   ];
+  const visibleAgentMetrics = agentMetricOptions.filter(({ key }) => !hiddenAgentMetrics.has(key));
   const toggleAgentMetric = (key: AgentMetric) => setHiddenAgentMetrics((current) => {
     const next = new Set(current);
     if (next.has(key)) next.delete(key);
@@ -281,7 +282,7 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
         </Stack>
       </Stack>
       <Stack direction="row" useFlexGap spacing={1} sx={{ mb: 1.25, flexWrap: "wrap" }}>
-        {agentMetricOptions.filter((option) => !hiddenAgentMetrics.has(option.key)).map((option) => <Box key={option.key} sx={{ ...metricSx, flex: "1 1 130px", py: .95 }}><Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 750 }}>{option.label.toLocaleUpperCase("pt-BR")}</Typography><Typography sx={{ mt: .15, color: option.color, fontSize: "1.35rem", lineHeight: 1.15, fontWeight: 900 }}>{agentTotals[option.key]}</Typography></Box>)}
+        {visibleAgentMetrics.map((option) => <Box key={option.key} sx={{ ...metricSx, flex: "1 1 130px", py: .95 }}><Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 750 }}>{option.label.toLocaleUpperCase("pt-BR")}</Typography><Typography sx={{ mt: .15, color: option.color, fontSize: "1.35rem", lineHeight: 1.15, fontWeight: 900 }}>{agentTotals[option.key]}</Typography></Box>)}
         {leadingAgent && <Box sx={{ ...metricSx, flex: "1 1 190px", py: .95 }}><Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 750 }}>MAIOR VOLUME DE RESOLUÇÕES</Typography><Typography variant="body2" noWrap sx={{ mt: .35, fontWeight: 850 }}>{leadingAgent.owner} · {leadingAgent.resolved}</Typography></Box>}
       </Stack>
       <Stack direction="row" useFlexGap spacing={.75} sx={{ alignItems: "center", flexWrap: "wrap", mb: .5 }} aria-label="Séries exibidas no gráfico">
@@ -291,8 +292,63 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
           return <Chip key={option.key} clickable role="checkbox" aria-checked={active} label={option.label} size="small" variant={active ? "filled" : "outlined"} onClick={() => toggleAgentMetric(option.key)} icon={<Box component="span" sx={{ width: 9, height: 9, borderRadius: "50%", bgcolor: active ? option.color : "text.disabled", display: "inline-block" }} />} sx={{ fontWeight: 800, color: active ? (isDark ? "#EAF4FF" : "#173246") : "text.secondary", opacity: active ? 1 : .66, textDecoration: active ? "none" : "line-through", borderColor: active ? `${option.color}66` : "divider", bgcolor: active ? (isDark ? `${option.color}20` : `${option.color}14`) : "transparent", "&:hover": { bgcolor: active ? `${option.color}28` : "action.hover" }, "& .MuiChip-icon": { ml: 1 } }} />;
         })}
       </Stack>
-      <Box sx={{ height: { xs: Math.max(300, visibleAgents.length * 54 + 68), md: Math.max(340, visibleAgents.length * 56 + 72) }, minWidth: 0, flex: "0 0 auto", mt: .25 }}>{visibleAgents.length && hiddenAgentMetrics.size < agentMetricOptions.length ? <ResponsiveContainer width="100%" height="100%"><BarChart data={visibleAgents} layout="vertical" barCategoryGap="22%" margin={{ top: 8, right: 24, left: 4, bottom: 8 }}><defs><linearGradient id="agentResolvedGradient" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stopColor={isDark ? "#1684B4" : "#087E9E"} /><stop offset="100%" stopColor={isDark ? "#67D8EF" : "#25B8CE"} /></linearGradient><linearGradient id="agentClosedGradient" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stopColor="#07966C" /><stop offset="100%" stopColor="#46D6A0" /></linearGradient><linearGradient id="agentEvaluatedGradient" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stopColor={isDark ? "#7EA51A" : "#789900"} /><stop offset="100%" stopColor={isDark ? "#C6ED53" : "#B1D94A"} /></linearGradient></defs><CartesianGrid stroke={chartGrid} strokeDasharray="2 6" horizontal={false} /><XAxis type="number" allowDecimals={false} fontSize={11} tick={{ fill: chartText }} tickLine={false} axisLine={{ stroke: chartGrid }} /><YAxis type="category" dataKey="owner" width={132} tick={{ fill: chartText, fontSize: 11, fontWeight: 700 }} tickLine={false} axisLine={false} tickFormatter={(name: string) => name.split(" ").slice(0, 2).join(" ")} /><Tooltip cursor={{ fill: isDark ? "rgba(56,189,248,.08)" : "rgba(22,140,189,.06)" }} contentStyle={tooltipStyle} labelStyle={{ color: chartText, fontWeight: 800 }} formatter={(value, name) => [`${value} tickets`, name]} />{!hiddenAgentMetrics.has("resolved") && <Bar dataKey="resolved" name="Resolvidos" fill="url(#agentResolvedGradient)" radius={[0, 6, 6, 0]} maxBarSize={17} cursor="pointer" onClick={(data) => { const owner = data?.payload?.owner; if (owner) openAgent(String(owner), "resolved"); }} />}{!hiddenAgentMetrics.has("closed") && <Bar dataKey="closed" name="Fechados" fill="url(#agentClosedGradient)" radius={[0, 6, 6, 0]} maxBarSize={17} cursor="pointer" onClick={(data) => { const owner = data?.payload?.owner; if (owner) openAgent(String(owner), "closed"); }} />}{!hiddenAgentMetrics.has("evaluated") && <Bar dataKey="evaluated" name="Avaliados" fill="url(#agentEvaluatedGradient)" radius={[0, 6, 6, 0]} maxBarSize={17} cursor="pointer" onClick={(data) => { const owner = data?.payload?.owner; if (owner) openAgent(String(owner), "evaluated"); }} />}</BarChart></ResponsiveContainer> : <Box sx={{ height: "100%", display: "grid", placeItems: "center", color: "text.secondary", textAlign: "center", px: 2 }}><Typography variant="body2">{visibleAgents.length ? "Todas as séries estão ocultas. Marque uma opção acima para voltar a exibir os dados." : "Sem resoluções, fechamentos ou avaliações neste período e filtro."}</Typography></Box>}</Box>
-      <Box sx={{ mt: 1.1, px: 1.35, py: 1, borderRadius: 1.75, border: `1px solid ${isDark ? "rgba(139,186,211,.11)" : "rgba(30,96,130,.09)"}`, bgcolor: isDark ? "rgba(5,17,30,.34)" : "rgba(238,246,249,.68)" }}><Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.55 }}>Use as opções acima para incluir ou retirar cada série; elas podem ser combinadas livremente. Clique em uma barra para consultar os tickets correspondentes. Avaliações incluem registros com ou sem comentário; a atribuição usa o responsável atual do ticket.</Typography></Box>
+      <Box sx={{ minWidth: 0, overflowX: "auto", flex: "0 0 auto", mt: .25 }}>
+        {visibleAgents.length > 0 && visibleAgentMetrics.length > 0 ? (
+          <Box sx={{ height: { xs: 280, md: 320 }, minWidth: visibleAgents.length * 118 + 52 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={visibleAgents} barGap={4} margin={{ top: 12, right: 10, left: 0, bottom: 4 }}>
+                <defs>
+                  {visibleAgentMetrics.map(({ key, gradient }) => (
+                    <linearGradient key={key} id={`agent-${key}-gradient`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={gradient[0]} />
+                      <stop offset="100%" stopColor={gradient[1]} />
+                    </linearGradient>
+                  ))}
+                </defs>
+                <CartesianGrid stroke={chartGrid} strokeDasharray="2 6" vertical={false} />
+                <XAxis
+                  dataKey="owner"
+                  tick={{ fill: chartText, fontSize: 11, fontWeight: 700 }}
+                  tickLine={false}
+                  axisLine={{ stroke: chartGrid }}
+                  tickMargin={9}
+                  interval={0}
+                  tickFormatter={(name: string) => name.split(" ").slice(0, 2).join(" ")}
+                />
+                <YAxis allowDecimals={false} width={42} fontSize={11} tick={{ fill: chartText }} tickLine={false} axisLine={false} />
+                <Tooltip
+                  cursor={{ fill: isDark ? "rgba(56,189,248,.08)" : "rgba(22,140,189,.06)" }}
+                  contentStyle={tooltipStyle}
+                  labelStyle={{ color: chartText, fontWeight: 800 }}
+                  formatter={(value, name) => [`${value} tickets`, name]}
+                />
+                {visibleAgentMetrics.map(({ key, label }) => (
+                  <Bar
+                    key={key}
+                    dataKey={key}
+                    name={label}
+                    fill={`url(#agent-${key}-gradient)`}
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={26}
+                    cursor="pointer"
+                    onClick={(data) => {
+                      const owner = data?.payload?.owner;
+                      if (owner) openAgent(String(owner), key);
+                    }}
+                  />
+                ))}
+              </BarChart>
+            </ResponsiveContainer>
+          </Box>
+        ) : (
+          <Box sx={{ height: { xs: 280, md: 320 }, display: "grid", placeItems: "center", color: "text.secondary", textAlign: "center", px: 2 }}>
+            <Typography variant="body2">
+              {visibleAgents.length ? "Todas as séries estão ocultas. Marque uma opção acima para voltar a exibir os dados." : "Sem resoluções, fechamentos ou avaliações neste período e filtro."}
+            </Typography>
+          </Box>
+        )}
+      </Box>
+      <Box sx={{ mt: 1.1, px: 1.35, py: 1, borderRadius: 1.75, border: `1px solid ${isDark ? "rgba(139,186,211,.11)" : "rgba(30,96,130,.09)"}`, bgcolor: isDark ? "rgba(5,17,30,.34)" : "rgba(238,246,249,.68)" }}><Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.55 }}>Selecione as séries acima e clique em uma coluna para consultar os atendimentos. Avaliações incluem registros com ou sem comentário. A atribuição usa o responsável atual do ticket.</Typography></Box>
     </CardContent></Card>
   </Box>;
 }
