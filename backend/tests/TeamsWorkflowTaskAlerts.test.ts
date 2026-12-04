@@ -51,19 +51,25 @@ function setting(key: string, value: string) {
   return { key, value: ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"), data.toString("base64")].join(":") };
 }
 
-test("ciclo Azure sem usuário envia ao Teams tarefas da equipe conforme a configuração compartilhada", async t => {
+test("ciclo Azure sem usuário enfileira APOIOs e correções dos quatro analistas e envia com o fluxo ativo", async t => {
   setEnv(t, config);
-  const creators = ["Alan Neto", "Renan Sousa", "Tayson Araujo", ...SUPPORT_ANALYSTS, "Alan Kardek", "Renan Breno"];
-  const items = [...creators, "Pessoa de outra equipe", "Renan Sousa"].map((name, index) => ({
+  const creators = ["Alan Neto", "Renan Sousa", "Tayson Araujo", "Luiz Antonio"];
+  const eligible = creators.flatMap(name => ["APOIO", "Correção Clientes"].map(type => ({ name, type, ticketId: 98_001 })));
+  const ineligible = [
+    ...[SUPPORT_ANALYSTS[1], SUPPORT_ANALYSTS[2], SUPPORT_ANALYSTS[6], "Pessoa de outra equipe"].map(name => ({ name, type: "APOIO", ticketId: 98_001 })),
+    { name: "Luiz Antônio", type: "Evolução", ticketId: 98_001 },
+    { name: "Luiz Antônio", type: "Correção Clientes", ticketId: null },
+  ];
+  const items = [...eligible, ...ineligible].map(({ name, type, ticketId }, index) => ({
     id: index + 1,
     rev: 1,
     fields: {
-      "System.WorkItemType": "Correção Clientes",
-      "System.Title": "Correção simulada",
+      "System.WorkItemType": type,
+      "System.Title": "Tarefa simulada",
       "System.State": "Registro",
       "System.CreatedBy": { displayName: name },
       "System.CreatedDate": "2026-12-04T12:02:00Z",
-      [AZURE_WORK_ITEM_FIELDS.movideskTicket]: index === creators.length + 1 ? null : 98_001,
+      [AZURE_WORK_ITEM_FIELDS.movideskTicket]: ticketId,
     },
   }));
 
@@ -100,19 +106,19 @@ test("ciclo Azure sem usuário envia ao Teams tarefas da equipe conforme a confi
     assert.equal(url.href, workflowUrl);
     const card = JSON.parse(String(body));
     assert.equal(card.body[0].text, "Nova task do Suporte SIMER");
-    assert.match(JSON.stringify(card.body), /Alan Neto/);
+    assert.match(JSON.stringify(card.body), /Luiz Antonio/);
     return new Response(null, { status: 202 });
   });
 
   const azure = new AzureDevOpsSyncScheduler();
   await (azure as unknown as { execute(): Promise<void> }).execute();
   assert.equal(sync.mock.callCount(), 1);
-  assert.deepEqual(queued.map(row => row.payload.creator), creators);
+  assert.deepEqual(queued.map(row => row.payload.creator), eligible.map(({ name }) => name));
   assert.equal(request.mock.callCount(), 0);
 
-  const first = queued[0]!;
+  const luiz = queued.find(row => row.payload.creator === "Luiz Antonio")!;
   const candidate: TeamsWorkflowOutboxRow = {
-    ...first, id: "queued-sample", status: "PENDING", attempts: 0, lockedUntil: null,
+    ...luiz, id: "queued-sample", status: "PENDING", attempts: 0, lockedUntil: null,
     createdAt: new Date(), nextAttemptAt: new Date(),
   };
   let deliveryStatus: unknown;
@@ -138,7 +144,7 @@ test("ciclo Azure sem usuário envia ao Teams tarefas da equipe conforme a confi
   assert.equal(settings.mock.callCount(), 3);
 });
 
-test("retorno a Registro reconhece a identidade Azure da equipe do fluxo", async t => {
+test("retorno a Registro aceita os quatro autores com vínculo Movidesk", async t => {
   setEnv(t, { TEAMS_AZURE_TASK_REGISTRO_ENABLED: "true" });
   const keys: string[] = [];
   const tx = {
@@ -148,7 +154,10 @@ test("retorno a Registro reconhece a identidade Azure da equipe do fluxo", async
   const task = { id: 881, title: "Ajuste simulado", workItemType: "APOIO", state: "Registro", revision: 3, movideskTicket: 98_001 };
   await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, createdByName: "Renan Sousa <fixture@example.invalid>" });
   await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, id: 882, createdByName: "Alan Neto" });
-  await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, id: 883, createdByName: SUPPORT_ANALYSTS[1] });
-  await enqueueSupportTaskReturnedToRegistro(tx, "Registro", { ...task, id: 884, createdByName: "Alan Neto" });
-  assert.deepEqual(keys, ["azure-task-registro:881:r3", "azure-task-registro:882:r3"]);
+  await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, id: 883, workItemType: "Correção Clientes", createdByName: "Luiz Antônio" });
+  await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, id: 884, createdByName: "Tayson Araujo" });
+  await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, id: 885, createdByName: SUPPORT_ANALYSTS[1] });
+  await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, id: 886, workItemType: "Evolução", createdByName: "Luiz Antônio" });
+  await enqueueSupportTaskReturnedToRegistro(tx, "Registro", { ...task, id: 887, createdByName: "Alan Neto" });
+  assert.deepEqual(keys, ["azure-task-registro:881:r3", "azure-task-registro:882:r3", "azure-task-registro:883:r3", "azure-task-registro:884:r3"]);
 });

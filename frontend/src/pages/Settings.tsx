@@ -1024,13 +1024,13 @@ export function Settings() {
 
               <FormControlLabel
                 control={<Switch disabled={!isAdmin} checked={teamsWorkflowForm.taskCreatedEnabled} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskCreatedEnabled: event.target.checked }))} />}
-                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Task Azure criada pelo suporte SIMER</Typography><Typography variant="caption" color="text.secondary">Tasks dos analistas da carteira com atendimento Movidesk vinculado</Typography></Box>}
+                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Apoio ou correção criada no Azure</Typography><Typography variant="caption" color="text.secondary">Tayson, Renan, Alan e Luiz Antônio · com vínculo Movidesk</Typography></Box>}
               />
               <TextField disabled={!isAdmin} type="password" autoComplete="new-password" label="URL do Workflow de tasks criadas" value={teamsWorkflowForm.taskCreatedWebhookUrl} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskCreatedWebhookUrl: event.target.value }))} placeholder={configuration?.teamsWorkflows?.taskCreatedWebhookConfigured ? "Configurada · valor oculto" : "Não configurada"} helperText={configuration?.teamsWorkflows?.taskCreatedWebhookConfigured ? "URL já configurada; valor oculto." : "URL HTTPS fornecida pelo Workflow do Teams."} />
 
               <FormControlLabel
                 control={<Switch disabled={!isAdmin} checked={teamsWorkflowForm.taskRegistroEnabled} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskRegistroEnabled: event.target.checked }))} />}
-                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Task retornou para Registro</Typography><Typography variant="caption" color="text.secondary">Cada retorno observado avisa o grupo N3</Typography></Box>}
+                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Apoio ou correção retornou para Registro</Typography><Typography variant="caption" color="text.secondary">Retornos dos quatro analistas no grupo N3</Typography></Box>}
               />
               <TextField disabled={!isAdmin} type="password" autoComplete="new-password" label="URL do Workflow do N3 · Registro" value={teamsWorkflowForm.taskRegistroWebhookUrl} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskRegistroWebhookUrl: event.target.value }))} placeholder={configuration?.teamsWorkflows?.taskRegistroWebhookConfigured ? "Configurada · valor oculto" : "Não configurada"} helperText={configuration?.teamsWorkflows?.taskRegistroWebhookConfigured ? "URL já configurada; valor oculto." : "URL HTTPS fornecida pelo Workflow específico do N3."} />
             </Box>

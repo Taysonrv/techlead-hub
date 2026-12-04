@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { isMovideskNewTicketStatus } from "./MovideskAlertMatcher";
-import { resolveSupportCreator, SUPPORT_TEAMS, ticketOperationalScope } from "../domain/OperationalScope";
+import { isSupportTaskNotificationEligible, ticketOperationalScope } from "../domain/OperationalScope";
+import { normalizeDomainText } from "../domain/TicketClassificationRules";
 import { teamsWorkflowOutboxDelegate } from "./TeamsWorkflowOutboxClient";
 
 export const TEAMS_WORKFLOW_EVENT = {
@@ -12,30 +13,13 @@ export const TEAMS_WORKFLOW_EVENT = {
 type WorkflowTransaction = Prisma.TransactionClient;
 type JsonObject = Prisma.InputJsonObject;
 
-const REGISTRO_CREATORS = new Set<string>([...SUPPORT_TEAMS["Suporte N3"], ...SUPPORT_TEAMS["Legislação N1"]]);
-const LEGACY_CREATOR_NAMES = new Map([
-  ["RENAN BRENO", "RENAN BRENO CARVALHO"],
-  ["ALAN KARDEK", "ALAN KARDEK DA SILVA BARROS NETO"],
-]);
-
-function normalizedIdentity(value: unknown): string {
-  return typeof value === "string"
-    ? value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/gi, " ").trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR")
-    : "";
-}
-
-function workflowCreator(value: string | null | undefined): string | null {
-  const name = value?.replace(/\s*<[^<>]*>\s*$/, "").trim();
-  return resolveSupportCreator(name) ?? LEGACY_CREATOR_NAMES.get(normalizedIdentity(name)) ?? null;
-}
-
 function workItemTicketId(workItem: Prisma.AzureWorkItemUncheckedCreateInput): number | null {
   const value = workItem.movideskTicket;
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-function isRegistro(value: unknown): boolean {
-  return normalizedIdentity(value) === "REGISTRO";
+function isRegistro(value: string): boolean {
+  return normalizeDomainText(value).replace(/[^a-z0-9]+/g, " ").trim() === "registro";
 }
 
 function workItemPayload(workItem: Prisma.AzureWorkItemUncheckedCreateInput, linkedTicketClient: string | null): JsonObject {
@@ -112,7 +96,7 @@ export async function enqueueCreatedSupportTask(
 ) {
   if (process.env.TEAMS_AZURE_TASK_CREATED_ENABLED?.trim().toLowerCase() !== "true") return;
   const ticketId = workItemTicketId(workItem);
-  if (!ticketId || !workflowCreator(workItem.createdByName)) return;
+  if (!ticketId || !isSupportTaskNotificationEligible(workItem.workItemType, workItem.createdByName)) return;
   const ticketClient = await linkedTicketClient(tx, ticketId);
   await teamsWorkflowOutboxDelegate(tx).createMany({
     data: [{
@@ -134,8 +118,8 @@ export async function enqueueSupportTaskReturnedToRegistro(
 ) {
   if (process.env.TEAMS_AZURE_TASK_REGISTRO_ENABLED?.trim().toLowerCase() !== "true") return;
   const ticketId = workItemTicketId(workItem);
-  const creator = workflowCreator(workItem.createdByName);
-  if (!ticketId || !creator || !REGISTRO_CREATORS.has(creator) || !isRegistro(workItem.state) || isRegistro(previousState)) return;
+  if (!ticketId || !isSupportTaskNotificationEligible(workItem.workItemType, workItem.createdByName)
+    || !isRegistro(workItem.state) || isRegistro(previousState)) return;
   const ticketClient = await linkedTicketClient(tx, ticketId);
   const revision = typeof workItem.revision === "number"
     ? `r${workItem.revision}`

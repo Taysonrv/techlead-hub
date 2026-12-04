@@ -45,6 +45,52 @@ test("Azure recognizes explicit team aliases and keeps developer assignment sepa
   for (const name of ["Alan Neto", "Renan Sousa", "Tayson Araujo", ...SUPPORT_ANALYSTS]) assert.equal(matches({ ...task, createdByName: name }, azureOperationalScope()), true);
   assert.equal(matches({ ...task, client: "BOM JESUS" }, azureOperationalScope()), true);
 });
+test("o sino associa os quatro nomes do Hub aos respectivos APOIOs e correções do Azure", async t => {
+  const { prisma } = await import("../src/database/prisma");
+  const { NotificationService } = await import("../src/services/NotificationService");
+  const users = [SUPPORT_ANALYSTS[0], SUPPORT_ANALYSTS[4], SUPPORT_ANALYSTS[5], "Luiz Antônio"];
+  const creators = ["Alan Neto", "Renan Sousa", "Tayson Araujo", SUPPORT_ANALYSTS[3]];
+  const now = new Date();
+  const items = creators.flatMap((createdByName, index) => {
+    const fields = { ...task, createdByName, azureChangedAt: now, updatedAt: now, deliveredVersion: null };
+    return [
+      { ...fields, id: index + 1, workItemType: "APOIO", title: "Apoio de teste", state: "Registro" },
+      { ...fields, id: index + 11, workItemType: "Correção Clientes", title: "Correção de teste", state: "Concluído" },
+    ];
+  });
+  const workItems = [
+    ...items,
+    { ...items[0]!, id: 21, createdByName: SUPPORT_ANALYSTS[1], assignedToName: "Luiz Antonio" },
+    { ...items[2]!, id: 22, client: "OUTRO CLIENTE" },
+  ];
+
+  function stub<Args extends unknown[], Result>(target: object, key: string, implementation: (...args: Args) => Result) {
+    const delegate = target as Record<string, unknown>;
+    const original = delegate[key];
+    delegate[key] = implementation;
+    t.after(() => { delegate[key] = original; });
+  }
+
+  stub(prisma.user, "findUnique", async ({ where }: { where: { id: number } }) => ({
+    name: users[where.id - 1], username: `teste-${where.id}`, email: null, role: "ANALISTA", permissions: [],
+  }));
+  stub(prisma.ticket, "findMany", async () => []);
+  stub(prisma.azureWorkItem, "findMany", async ({ where }: { where: unknown }) => workItems.filter(row => matches(row, where)));
+  stub(prisma.chatMessage, "findMany", async () => []);
+  stub(prisma, "$queryRaw", async () => []);
+  const service = new NotificationService();
+  t.mock.method(service, "meetingNotificationsForUser", async () => []);
+  t.mock.method(service, "teamActionNotificationsForUser", async () => []);
+
+  for (const [index] of users.entries()) {
+    const { notifications } = await service.listForUser(index + 1);
+    assert.deepEqual(notifications.map(({ workItemId, kind, path }) => [workItemId, kind, path]), [
+      [index + 1, "AZURE_UPDATED", `/apoios?task=${index + 1}`],
+      [index + 11, "AZURE_COMPLETED", `/correcoes?task=${index + 11}`],
+    ]);
+  }
+});
+
 test("optional OR filters and direct IDs cannot override the required portfolio", () => {
   const filter = { OR: [{ id: 123 }, { client: "OUTRO CLIENTE" }] };
   assert.equal(matches({ ...ticket, id: 123, owner: "OUTRO ANALISTA" }, scopedTicketWhere(filter)), false);
