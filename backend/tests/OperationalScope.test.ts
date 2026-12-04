@@ -29,12 +29,17 @@ test("tickets require the portfolio and support owner even inside a SIMER team",
     assert.equal(matches({ ...ticket, ...bad }, ticketOperationalScope()), false, JSON.stringify(bad));
   }
 });
-test("Azure requires client AND creator; a Movidesk link cannot widen the portfolio", () => {
-  assert.equal(matches(task, azureOperationalScope()), true);
-  assert.equal(matches({ ...task, client: "OUTRO CLIENTE" }, azureOperationalScope()), false);
-  assert.equal(matches({ ...task, createdByName: "Joel Kunrath" }, azureOperationalScope()), false);
-  assert.equal(matches({ ...task, createdByName: "Renan Stein" }, azureOperationalScope()), false);
-  assert.equal(matches({ ...task, createdByName: null }, azureOperationalScope()), false);
+test("corrections and support require a portfolio client and a support creator", () => {
+  const scope = azureOperationalScope();
+  for (const workItemType of ["Correção Clientes", "APOIO"]) {
+    const row = { ...task, workItemType };
+    assert.equal(matches(row, scope), true);
+    assert.equal(matches({ ...row, client: "OUTRO CLIENTE" }, scope), false);
+    assert.equal(matches({ ...row, createdByName: "Joel Kunrath" }, scope), false);
+    assert.equal(matches({ ...row, createdByName: "Renan Stein" }, scope), false);
+    assert.equal(matches({ ...row, createdByName: null }, scope), false);
+  }
+  assert.equal(matches({ ...task, workItemType: "Feature" }, scope), false);
 });
 test("Azure recognizes explicit team aliases and keeps developer assignment separate", () => {
   for (const name of ["Alan Neto", "Renan Sousa", "Tayson Araujo", ...SUPPORT_ANALYSTS]) assert.equal(matches({ ...task, createdByName: name }, azureOperationalScope()), true);
@@ -64,20 +69,36 @@ test("known problems exclude external clients and out-of-scope links", () => {
   assert.equal(knownProblemBelongsToScope({}, tickets, tasks), true);
 });
 
-test("direct Azure detail does not return an external client or creator", async () => {
+test("direct Azure detail applies the portfolio and creator rules for each type", async (t) => {
   const { prisma } = await import("../src/database/prisma");
   const { AzureWorkItemService } = await import("../src/services/AzureWorkItemService");
-  const original = prisma.azureWorkItem.findFirst;
+  const originalFindFirst = prisma.azureWorkItem.findFirst;
+  const originalFindChildren = prisma.azureWorkItem.findMany;
+  const originalFindTickets = prisma.ticket.findMany;
+  const originalQueryHistory = prisma.$queryRaw;
+  t.after(() => {
+    prisma.azureWorkItem.findFirst = originalFindFirst;
+    prisma.azureWorkItem.findMany = originalFindChildren;
+    prisma.ticket.findMany = originalFindTickets;
+    prisma.$queryRaw = originalQueryHistory;
+  });
+
   let record: Record<string, unknown> = { ...task, id: 123, client: "OUTRO CLIENTE" };
-  prisma.azureWorkItem.findFirst = (async (args: any) => matches(record, args.where) ? record : null) as typeof original;
-  try {
-    const service = new AzureWorkItemService();
-    assert.equal(await service.getById(123), null);
-    record = { ...task, id: 123, createdByName: "OUTRO ANALISTA" };
-    assert.equal(await service.getById(123), null);
-  } finally {
-    prisma.azureWorkItem.findFirst = original;
-  }
+  prisma.azureWorkItem.findFirst = (async ({ where }: { where: unknown }) => matches(record, where) ? record : null) as typeof originalFindFirst;
+  prisma.azureWorkItem.findMany = (async () => []) as typeof originalFindChildren;
+  prisma.ticket.findMany = (async () => []) as typeof originalFindTickets;
+  prisma.$queryRaw = (async () => []) as typeof originalQueryHistory;
+
+  const service = new AzureWorkItemService();
+  assert.equal(await service.getById(123), null);
+  record = { ...task, id: 123, createdByName: "PRODUTO" };
+  assert.equal(await service.getById(123), null);
+  record = { ...record, workItemType: "Evolução" };
+  const detail = await service.getById(123);
+  assert.equal(detail?.id, 123);
+  assert.equal(detail?.createdByName, "PRODUTO");
+  record = { ...record, client: "OUTRO CLIENTE" };
+  assert.equal(await service.getById(123), null);
 });
 
 test("direct ticket investigation returns 404 outside the operational portfolio", async () => {
@@ -122,7 +143,7 @@ test("Azure client filters match registered primary aliases and complete partici
     { ...evolution, id: 3, client: SIMER_CLIENTS[2], participantClients: "CAMP; COOPERATIVA BOM JESUS - LAPA-PR" },
     { ...evolution, id: 4, client: SIMER_CLIENTS[3], participantClients: SIMER_CLIENTS[0] + " OUTRO CLIENTE" },
     { ...evolution, id: 5, client: "OUTRO CLIENTE", participantClients: "BOM JESUS" },
-    { ...evolution, id: 6, createdByName: "OUTRO ANALISTA" },
+    { ...evolution, id: 6, createdByName: "PRODUTO" },
   ];
   const matchingRows = ({ where }: { where: unknown }) => rows.filter(row => matches(row, where));
   prisma.azureWorkItem.findMany = (async (args: Parameters<typeof matchingRows>[0]) => matchingRows(args)) as typeof originalFindMany;
@@ -132,8 +153,8 @@ test("Azure client filters match registered primary aliases and complete partici
     const service = new AzureWorkItemService();
     for (const client of [SIMER_CLIENTS[0], "BOM JESUS"]) {
       const result = await service.list({ type: "Evolução", client });
-      assert.equal(result.total, 3);
-      assert.deepEqual(result.items.map(item => item.id), [1, 2, 3]);
+      assert.equal(result.total, 4);
+      assert.deepEqual(result.items.map(item => item.id), [1, 2, 3, 6]);
     }
   } finally {
     prisma.azureWorkItem.findMany = originalFindMany;
@@ -162,14 +183,15 @@ test("Evolution coverage reconciles the unfiltered list, the local scope and Azu
   const originalCount = prisma.azureWorkItem.count;
   const originalTransaction = prisma.$transaction;
   const evolution = { ...task, workItemType: "Evolução" };
-  const eligible = Array.from({ length: 16 }, (_, index) => ({ ...evolution, id: index + 1 }));
-  eligible[0]!.workItemType = "EVOLUÇÃO";
+  const supportEvolutions = Array.from({ length: 16 }, (_, index) => ({ ...evolution, id: index + 1 }));
+  supportEvolutions[0]!.workItemType = "EVOLUÇÃO";
   const rows = [
-    ...eligible,
-    { ...evolution, id: 17, client: "OUTRO CLIENTE" },
+    ...supportEvolutions,
+    { ...evolution, id: 17, createdByName: "PRODUTO", client: "OUTRO CLIENTE" },
     { ...evolution, id: 18, createdByName: "PRODUTO" },
     { ...evolution, id: 19, client: null, participantClients: "BOM JESUS" },
     { ...task, id: 20 },
+    { ...evolution, id: 21, createdByName: null },
   ];
   const matchingRows = (where: unknown) => rows.filter((row) => matches(row, where));
   prisma.azureWorkItem.findMany = (async ({ where, skip = 0, take }: { where: unknown; skip?: number; take?: number }) =>
@@ -179,13 +201,13 @@ test("Evolution coverage reconciles the unfiltered list, the local scope and Azu
   try {
     const service = new AzureWorkItemService();
     const list = await service.list({ type: "Evolução", pageSize: 10, page: 2 });
-    assert.equal(list.total, 16);
-    assert.equal(list.items.length, 6);
-    const local = { synchronized: 19, eligible: 16, outsidePortfolio: 2, outsideSupport: 1 };
-    const azureIds = [...eligible.map(({ id }) => id), 17, 18, 20, 99];
+    assert.equal(list.total, 18);
+    assert.deepEqual(list.items.map(item => item.id), [11, 12, 13, 14, 15, 16, 18, 21]);
+    const local = { synchronized: 20, eligible: 18, outsidePortfolio: 2 };
+    const azureIds = [...supportEvolutions.map(({ id }) => id), 17, 18, 20, 21, 99];
     assert.deepEqual(await service.evolutionCoverage(azureIds), {
       ...local,
-      azure: { total: 20, missingFromLocal: 2 },
+      azure: { total: 21, missingFromLocal: 2 },
     });
     assert.deepEqual(await service.evolutionCoverage(null), { ...local, azure: null });
     assert.deepEqual(await service.evolutionCoverage([]), { ...local, azure: { total: 0, missingFromLocal: 0 } });

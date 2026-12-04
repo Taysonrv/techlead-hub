@@ -1,6 +1,7 @@
 import type {
   Prisma,
 } from "@prisma/client";
+import { AZURE_PRODUCTIVITY_TYPES } from "./AzureProductivityRules";
 
 /**
  * Fonte única de verdade do escopo operacional do TechLead Hub.
@@ -222,11 +223,7 @@ export function coordinationTicketScope(): Prisma.TicketWhereInput {
   return ticketOperationalScope();
 }
 
-/**
- * No Azure, Cliente Principal pode representar o cliente final da
- * ocorrência, e Assigned To normalmente é um desenvolvedor.
- * O campo confiável para delimitar a origem da demanda é Created By.
- */
+/** Identidades Azure usadas para atribuir Correções Clientes e APOIOs ao suporte. */
 export const AZURE_SUPPORT_CREATORS = [
   ...SUPPORT_ANALYSTS,
   ...SUPPORT_ANALYSTS.map((name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")),
@@ -251,16 +248,16 @@ export function supportCreatorNames(value: string): string[] {
   return canonical ? [...new Set(AZURE_SUPPORT_CREATORS.filter(name => resolveSupportCreator(name) === canonical))] : [];
 }
 
-export function simerAzureClientScope(): Prisma.AzureWorkItemWhereInput {
-  return { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } };
-}
-
 export function azureOperationalScope(): Prisma.AzureWorkItemWhereInput {
+  const { correction, evolution, support } = AZURE_PRODUCTIVITY_TYPES;
   return {
-    AND: [
-      simerAzureClientScope(),
-      { createdByName: { in: [...AZURE_SUPPORT_CREATORS], mode: "insensitive" } },
-      { workItemType: { in: ["Correção Clientes", "Evolução", "APOIO"], mode: "insensitive" } },
+    client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" },
+    OR: [
+      { workItemType: { equals: evolution, mode: "insensitive" } },
+      {
+        workItemType: { in: [correction, support], mode: "insensitive" },
+        createdByName: { in: [...AZURE_SUPPORT_CREATORS], mode: "insensitive" },
+      },
     ],
   };
 }

@@ -1510,7 +1510,7 @@ export function AzureWorkItems({
       ? "Visão confiável e rastreável das Correções Clientes, com acompanhamento operacional e apuração do report mensal."
       : isSupport
         ? "Visão operacional e gerencial dos APOIOs vinculados aos atendimentos do Movidesk."
-        : "Evoluções sincronizadas do Azure DevOps com cliente principal da carteira SIMER e criador da equipe de suporte.";
+        : "Evoluções sincronizadas do Azure DevOps com cliente principal da carteira SIMER, de qualquer criador.";
 
   /* =======================================================
      CARREGAMENTO

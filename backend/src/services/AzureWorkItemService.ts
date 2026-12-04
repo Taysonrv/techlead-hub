@@ -1,6 +1,6 @@
 import {
   azureOperationalScope, resolveSimerClient, resolveSupportCreator, scopedAzureWhere, scopedTicketWhere,
-  simerAzureClientScope, SIMER_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames,
+  SIMER_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames,
 } from "../domain/OperationalScope";
 import { azureDevOpsConfiguration } from "./AzureDevOpsClient";
 import {
@@ -169,11 +169,8 @@ export class AzureWorkItemService {
 
   public async evolutionCoverage(azureIds: number[] | null) {
     const evolution = workItemOfType(EVOLUTION_TYPE);
-    const [synchronized, portfolio, eligible, synchronizedFromAzure] = await prisma.$transaction([
+    const [synchronized, eligible, synchronizedFromAzure] = await prisma.$transaction([
       prisma.azureWorkItem.count({ where: evolution }),
-      prisma.azureWorkItem.count({
-        where: { AND: [evolution, simerAzureClientScope()] },
-      }),
       prisma.azureWorkItem.count({ where: scopedAzureWhere(evolution) }),
       prisma.azureWorkItem.count({ where: { ...evolution, id: { in: azureIds ?? [] } } }),
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
@@ -181,8 +178,7 @@ export class AzureWorkItemService {
     return {
       synchronized,
       eligible,
-      outsidePortfolio: synchronized - portfolio,
-      outsideSupport: portfolio - eligible,
+      outsidePortfolio: synchronized - eligible,
       azure: azureIds === null ? null : {
         total: azureIds.length,
         missingFromLocal: azureIds.length - synchronizedFromAzure,

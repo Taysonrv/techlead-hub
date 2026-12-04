@@ -8,7 +8,6 @@ type EvolutionCoverage = {
   synchronized: number;
   eligible: number;
   outsidePortfolio: number;
-  outsideSupport: number;
   azure: { total: number; missingFromLocal: number } | null;
 };
 
@@ -43,7 +42,6 @@ export function EvolutionCoverageButton() {
     { label: "Evoluções sincronizadas na base local", value: coverage.synchronized },
     { label: "Visíveis em Evoluções antes dos filtros", value: coverage.eligible },
     { label: "Sem cliente principal da carteira SIMER", value: coverage.outsidePortfolio },
-    { label: "Da carteira, sem criador reconhecido no suporte", value: coverage.outsideSupport },
     ...(coverage.azure ? [
       { label: "Evoluções encontradas no projeto Azure DevOps", value: coverage.azure.total },
       { label: "Do Azure, ainda ausentes na base local de evoluções", value: coverage.azure.missingFromLocal },
