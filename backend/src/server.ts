@@ -10,6 +10,7 @@ import { MovideskReferenceSyncScheduler } from "./jobs/MovideskReferenceSyncSche
 import { MovideskEnrichmentScheduler } from "./jobs/MovideskEnrichmentScheduler";
 import { MovideskTeamsAlertScheduler } from "./jobs/MovideskTeamsAlertScheduler";
 import { TeamsWorkflowScheduler } from "./jobs/TeamsWorkflowScheduler";
+import { WeeklyQualityReviewScheduler } from "./jobs/WeeklyQualityReviewScheduler";
 
 import {
   ensureApplicationSchema,
@@ -61,6 +62,7 @@ let movideskReferenceSyncScheduler: MovideskReferenceSyncScheduler | undefined;
 let movideskEnrichmentScheduler: MovideskEnrichmentScheduler | undefined;
 let movideskTeamsAlertScheduler: MovideskTeamsAlertScheduler | undefined;
 let teamsWorkflowScheduler: TeamsWorkflowScheduler | undefined;
+let weeklyQualityReviewScheduler: WeeklyQualityReviewScheduler | undefined;
 
 let server: Server | undefined;
 let databaseRecoveryTimer: NodeJS.Timeout | undefined;
@@ -69,18 +71,25 @@ let databaseRecoveryAttempts = 0;
 
 function startSchedulers() {
   if (schedulersStarted) return;
+  if (process.env.APP_INTEGRATIONS_CONFIG_STATUS === "ready") {
+    void systemConfigurationService.shareWeatherApiKeyFromEnvironment()
+      .then(shared => { if (shared) console.log("[weather] Chave do ambiente salva na configuração compartilhada."); })
+      .catch(() => console.warn("[weather] Não foi possível compartilhar a chave do ambiente. Confira a chave de configuração do Hub e o acesso à WeatherAPI."));
+  }
   azureSyncScheduler = new AzureDevOpsSyncScheduler();
   movideskSyncScheduler = new MovideskSyncScheduler();
   movideskReferenceSyncScheduler = new MovideskReferenceSyncScheduler();
   movideskEnrichmentScheduler = new MovideskEnrichmentScheduler();
   movideskTeamsAlertScheduler = new MovideskTeamsAlertScheduler();
   teamsWorkflowScheduler = new TeamsWorkflowScheduler();
+  weeklyQualityReviewScheduler = new WeeklyQualityReviewScheduler();
   azureSyncScheduler.start();
   movideskSyncScheduler.start();
   movideskReferenceSyncScheduler.start();
   movideskEnrichmentScheduler.start();
   movideskTeamsAlertScheduler.start();
   teamsWorkflowScheduler.start();
+  weeklyQualityReviewScheduler.start();
   schedulersStarted = true;
 }
 
@@ -125,10 +134,12 @@ function assertPrismaClientUpToDate() {
     typeof prisma.calendarMeeting?.findMany !== "function" ||
     typeof prisma.calendarMeetingParticipant?.findMany !== "function" ||
     typeof prisma.teamsAlertOutbox?.findMany !== "function" ||
+    typeof prisma.weeklyQualityReviewRun?.findFirst !== "function" ||
+    typeof prisma.weeklyQualityReviewDigest?.findFirst !== "function" ||
     typeof workflowOutbox?.findMany !== "function"
   ) {
     throw new Error(
-      "[prisma] Prisma Client desatualizado para reuniões ou alertas Teams. " +
+      "[prisma] Prisma Client desatualizado para reuniões, alertas Teams ou revisão semanal. " +
       "Execute 'npm run prisma:generate' na pasta backend, " +
       "confira as migrações com 'npm run prisma:migrate:deploy' " +
       "e reinicie o servidor.",
@@ -224,6 +235,7 @@ async function shutdown(
   movideskEnrichmentScheduler?.stop();
   movideskTeamsAlertScheduler?.stop();
   teamsWorkflowScheduler?.stop();
+  weeklyQualityReviewScheduler?.stop();
 
   try {
     if (server) {

@@ -5,13 +5,14 @@ import {readFileSync} from "node:fs";
 const page=readFileSync(new URL("../src/pages/Clients.tsx",import.meta.url),"utf8");
 const meeting=readFileSync(new URL("../src/components/ClientMeetingInsights.tsx",import.meta.url),"utf8");
 const analytics=readFileSync(new URL("../src/utils/clientMeetingAnalytics.ts",import.meta.url),"utf8");
+const periodFilter=readFileSync(new URL("../src/components/ClientPeriodFilter.tsx",import.meta.url),"utf8");
 const occurs=(source,phrase)=>source.split(phrase).length-1;
 
 test("Clientes integra seções abertas e exportação no cabeçalho, sem apresentação separada",()=>{
  assert.equal(occurs(page,"<ClientMeetingInsights"),1);
  for(const title of ["Detalhamento operacional e histórico","Distribuições complementares da carteira","Demanda e recorrência","Entregas e desenvolvimento","Pendências e encaminhamentos","Conclusão executiva"])assert.ok(page.includes(title),title);
  for(const removed of ["<Accordion","presentationExpanded","requestFullscreen","presentationPage","Apresentar em tela cheia"])assert.ok(!page.includes(removed),removed);
- assert.ok(page.includes('action={<Button className="client-print-hidden"'));
+ assert.ok(page.includes('<Button className="client-print-hidden"'));
  assert.equal(occurs(page,'"Exportar PDF"'),1);
 });
 test("não duplica gráfico de fluxo mensal nem usa os antigos PieCharts com legendas inconsistentes",()=>{
@@ -23,20 +24,19 @@ test("não duplica gráfico de fluxo mensal nem usa os antigos PieCharts com leg
  assert.equal(occurs(page,"function EmptyChart"),0);
 });
 test("PDF exporta a tela integrada sem isolar o antigo painel",()=>{
- assert.ok(page.includes("tickets.filter((ticket) => ticket.isWithSimer === true)"));
+ assert.ok(page.includes("ticket.isWithSimer === true && (!selectedClient"));
  assert.ok(page.includes("overflow: visible !important;"));
  assert.ok(!page.includes("client-presentation-container"));
  assert.ok(!page.includes(":not(#client-export-content)"));
  assert.ok(!page.includes('selectedClient && (\n        <Card id="client-export-content"'));
 });
-test("relatório usa uma única fonte para pendências públicas e mantém marcos de solução",()=>{
- assert.ok(page.includes("meetingAnalytics.pendingNow.length"));
- assert.ok(!page.includes("presentationSummary.pending"));
- assert.ok(analytics.includes("pendingByOwner:group(pendingNow"));
- assert.ok(analytics.includes("pendingByAge:group(pendingNow"));
- assert.ok(analytics.includes("isTicketCancelled"));
- assert.ok(page.includes('if (ticket.isWithSimer !== true || !ticket.resolvedDate) return false;'));
- assert.ok(page.includes("solvedInPeriod.averageMinutes"));
+test("pendências, gráficos e resoluções usam a mesma análise de período",()=>{
+ assert.ok(analytics.includes("const pending = current.pendingInPeriod"));
+ assert.ok(analytics.includes("pendingByOwner: group(pending"));
+ assert.ok(analytics.includes("pendingByAge: group(pending"));
+ assert.ok(analytics.includes('calculateTimestampSla(current.resolved, "solution")'));
+ assert.ok(page.includes('measuredResolutions(analysisFor("average-solution").resolved.currentTickets)'));
+ assert.ok(meeting.includes("clientMovementTimeline(analysisFor"));
 });
 
 test("categoria Bug não é inferida de uma Task Correção nem de rótulo de problema",()=>{
@@ -65,11 +65,11 @@ test("cliente é a seleção primária, filtros avançados recolhíveis, consult
 });
 test("qualidade de atendimento aparece em quatro cards e não em chips de métricas",()=>{
  const metricComponent=readFileSync(new URL("../src/components/ClientMeetingInsights.tsx",import.meta.url),"utf8");
- for(const label of ["SLA de solução","Resolução no primeiro contato","Satisfação do cliente (CSAT)","Tickets reabertos no mês"]){
-  assert.ok(metricComponent.includes('<Kpi label="'+label),label);
+ for(const label of ["SLA de solução","Resolução no primeiro contato","Satisfação do cliente (CSAT)","Tickets reabertos no período"]){
+  assert.ok(metricComponent.includes('title: "'+label),label);
  }
  assert.ok(!metricComponent.includes('<Chip size="small" variant="outlined" label={"Primeiro contato:'));
- assert.ok(metricComponent.includes('a.csat.percentage===null?"N/D"'));
+ assert.ok(metricComponent.includes('percentage(csat.percentage)'));
 });
 
 test("CSAT e primeiro contato possuem trilha completa do Movidesk ao card",()=>{
@@ -80,58 +80,49 @@ test("CSAT e primeiro contato possuem trilha completa do Movidesk ao card",()=>{
  assert.ok(snapshot.includes("resolvedInFirstCall:"));
  assert.ok(snapshot.includes("reopenedDate:"));
  assert.ok(importer.includes('typeof row.resolvedInFirstCall === "boolean"'));
- assert.ok(audit.includes('const firstCallMeasured=resolvedTickets.filter'));
- assert.ok(audit.includes('eventWithin(t,"satisfactionDate",monthStart,monthCutoff)'));
- assert.ok(audit.includes('eventWithin(t,"reopenedDate",monthStart,monthCutoff)'));
+ assert.ok(audit.includes('const firstCallMeasured = current.resolved.filter'));
+ assert.ok(audit.includes('inRange(ticket.satisfactionDate)'));
+ assert.ok(audit.includes('inRange(ticket.reopenedDate)'));
 });
 
-test("filtro de período fica na mesma barra do cliente, fora do cabeçalho",()=>{
- assert.equal(occurs(page,"<PeriodFilter />"),1);
- const headerStart=page.indexOf('<PageHeader');
- const headerEnd=page.indexOf('/>',headerStart);
- assert.ok(headerStart>=0&&headerEnd>headerStart);
- assert.ok(!page.slice(headerStart,headerEnd).includes('action={<PeriodFilter />'));
- const toolbarStart=page.indexOf("Seleção rápida do cliente");
- const toolbarEnd=page.indexOf("Pacote gerencial",toolbarStart);
- assert.ok(toolbarStart>headerEnd);
- assert.ok(page.slice(toolbarStart,toolbarEnd).includes("<Autocomplete"));
- assert.ok(page.slice(toolbarStart,toolbarEnd).includes("<PeriodFilter />"));
- assert.ok(page.slice(toolbarStart,toolbarEnd).includes("Mais filtros"));
- assert.ok(page.slice(toolbarStart,toolbarEnd).includes("Limpar tudo"));
+test("período geral fica no cabeçalho e escolhas locais permitem voltar a ele",()=>{
+ const header=page.slice(page.indexOf("<PageHeader"),page.indexOf("Seleção rápida do cliente"));
+ assert.ok(header.includes("periods.generalControl"));
+ assert.ok(header.includes("formatCoordinationRange(periods.general)"));
+ assert.ok(page.includes('periods.control("client-table"'));
+ assert.ok(periodFilter.includes('<MenuItem value="global">Período geral</MenuItem>'));
+ assert.ok(periodFilter.includes('displayPrint: "block"'));
+ assert.ok(page.includes("Mais filtros"));
+ assert.ok(page.includes("Limpar filtros da carteira"));
 });
-test("cards semanais reutilizam o Dashboard KpiCard com favorito, info e drilldown",()=>{
- assert.ok(meeting.includes('import { KpiCard as ExecutiveKpiCard } from "./KpiCard"'));
- assert.ok(meeting.includes("<ExecutiveKpiCard title={label}"));
- assert.ok(meeting.includes("info={info} accent={accent} onClick={onClick}"));
- assert.ok(meeting.includes("KPI_EXPLANATIONS"));
- assert.ok(meeting.includes('a.csat.percentage===null?"N/D"'));
+test("indicadores da reunião reutilizam KpiCard com detalhe e filtro por card",()=>{
+ assert.ok(meeting.includes('import { KpiCard } from "./KpiCard"'));
+ assert.ok(meeting.includes("footer={periods.control(key, title)}"));
+ assert.ok(meeting.includes("inspect(key, title, tickets)"));
  const shared=readFileSync(new URL("../src/components/KpiCard.tsx",import.meta.url),"utf8");
  assert.ok(shared.includes("InfoOutlined"));
  assert.ok(shared.includes("StarBorderRounded"));
  assert.ok(shared.includes('event.stopPropagation()'));
 });
 
-test("indicadores de SLA aplicam a régua visual do Dashboard e possuem explicação no i",()=>{
- assert.ok(meeting.includes('const slaAccent=(value:number|null)'));
- assert.ok(meeting.includes('value>=90?semanticChartColors.positive'));
- assert.ok(meeting.includes('value>=80?semanticChartColors.attention:semanticChartColors.overdue'));
- assert.ok(meeting.includes('color={slaAccent(a.responseSla.percentage)}'));
- assert.ok(meeting.includes('color={slaAccent(a.solutionSla.percentage)}'));
- assert.ok(meeting.includes('metadata={{source:"Movidesk — snapshot sincronizado no HUB"'));
- assert.ok(meeting.includes("KPI_EXPLANATIONS"));
+test("indicadores de SLA mantêm a régua visual do Dashboard",()=>{
+ assert.ok(meeting.includes("value >= 90 ? semanticChartColors.positive"));
+ assert.ok(meeting.includes("value >= 80 ? semanticChartColors.attention : semanticChartColors.overdue"));
+ assert.ok(meeting.includes("accent: slaAccent(response.percentage)"));
+ assert.ok(meeting.includes("accent: slaAccent(solution.percentage)"));
+ assert.ok(meeting.includes('metadata={{ source: "Movidesk"'));
 });
 test("cliente e período possuem rótulos alinhados e a seleção do cliente não é excessivamente larga",()=>{
- assert.ok(page.includes('htmlFor="clients-client-selector"'));
- assert.ok(page.includes('id="clients-client-selector"'));
+ assert.match(page, /<Autocomplete\s+id="clients-client-selector"[\s\S]*?renderInput=\{params=><TextField \{\.\.\.params\}\s+label="Cliente da carteira SIMER"/);
  assert.ok(page.includes('maxWidth:{xs:"100%",xl:620}'));
  assert.match(page, /gridTemplateColumns:\s*\{\s*xs:\s*"minmax\(0,1fr\)"/);
 });
 
 test("encerramento possui largura legível e contexto sem misturar resolução com fechamento",()=>{
  assert.ok(page.includes('className="clients-closure-summary"'));
- assert.ok(page.includes('md:"minmax(280px,360px) minmax(0,1fr)"'));
+ assert.ok(page.includes('md: "minmax(280px,360px) minmax(0,1fr)"'));
  assert.ok(!page.includes('maxWidth:440'));
- assert.ok(page.includes('Esses volumes não devem ser somados'));
+ assert.ok(page.includes('A resolução e o encerramento podem ocorrer em datas diferentes'));
  assert.ok(meeting.includes('Cobertura das medições'));
- assert.ok(meeting.includes('não representa taxa de resolução da coorte'));
+ assert.ok(meeting.includes('Tickets pela data de resolução'));
 });

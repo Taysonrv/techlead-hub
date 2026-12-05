@@ -5,7 +5,7 @@ As leituras operacionais passam pelos filtros obrigatórios de `OperationalScope
 ## Regras
 
 - Movidesk: cliente oficial da carteira, produto SIMER, responsável em `SUPPORT_ANALYSTS`, criado a partir de 01/01/2026 e não excluído. A equipe SIMER sozinha não admite um responsável externo. A contagem administrativa de excluídos conserva a carteira e permite explicitamente registros excluídos.
-- Azure: Cliente Principal oficial (ou alias explícito), `Created By` do time (incluindo aliases explícitos) e tipo Correção Clientes, Evolução ou APOIO. Ticket vinculado e Assigned To não ampliam a carteira. Assigned To continua representando o desenvolvimento.
+- No Azure, o recorte da carteira usa o Cliente Principal oficial ou um alias cadastrado. Evoluções de qualquer criador entram nesse recorte. Correções Clientes e APOIOs exigem um criador identificado como parte do suporte. Assigned To representa o responsável pelo desenvolvimento.
 - Report mensal de Correções: mantém seu escopo específico de criadores Alan, Renan e Tayson e carteira oficial. A apuração histórica mantém Tasks anteriores ao mês necessárias ao backlog.
 - Coordenação utiliza o mesmo escopo operacional obrigatório.
 - Problemas Conhecidos: cliente e vínculos declarados devem estar no escopo. Publicações gerais, sem cliente ou vínculo, continuam sendo conhecimento compartilhado. A validação é aplicada à listagem, fontes, DNA, investigação, notificações e criação/edição; IDs fora da carteira não permitem edição, leitura ou arquivamento.

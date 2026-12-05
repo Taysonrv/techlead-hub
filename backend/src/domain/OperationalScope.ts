@@ -1,6 +1,7 @@
 import type {
   Prisma,
 } from "@prisma/client";
+import { AZURE_PRODUCTIVITY_TYPES } from "./AzureProductivityRules";
 
 /**
  * Fonte única de verdade do escopo operacional do TechLead Hub.
@@ -148,32 +149,23 @@ export function isConditionalSupportTicket(client: string | null | undefined, ow
 
 export const SIMER_EXCLUDED_PRODUCTS = ["AGB", "CLOVER", "SIAGRI WEB"] as const;
 
+const ticketProductFields = ["service", "serviceFirstLevel", "serviceSecondLevel", "serviceThirdLevel", "ownerTeam"] as const;
+
 export function simerSupportTicketScope(includeDeleted = false): Prisma.TicketWhereInput {
   return {
     AND: [
       simerClientTicketScope(),
       { owner: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" } },
       ...(includeDeleted ? [] : [{ isDeleted: false }]),
-      {
-        NOT: {
-          OR: SIMER_EXCLUDED_PRODUCTS.flatMap((product) => [
-            { service: { contains: product, mode: "insensitive" as const } },
-            { serviceFirstLevel: { contains: product, mode: "insensitive" as const } },
-            { serviceSecondLevel: { contains: product, mode: "insensitive" as const } },
-            { serviceThirdLevel: { contains: product, mode: "insensitive" as const } },
-            { ownerTeam: { contains: product, mode: "insensitive" as const } },
-          ]),
-        },
-      },
-      {
+      // Um nível vazio não é evidência de produto excluído. A comparação SQL
+      // com NULL precisa do ramo explícito para não descartar o atendimento.
+      ...ticketProductFields.map((field): Prisma.TicketWhereInput => ({
         OR: [
-          { service: { contains: "SIMER", mode: "insensitive" } },
-          { serviceFirstLevel: { contains: "SIMER", mode: "insensitive" } },
-          { serviceSecondLevel: { contains: "SIMER", mode: "insensitive" } },
-          { serviceThirdLevel: { contains: "SIMER", mode: "insensitive" } },
-          { ownerTeam: { contains: "SIMER", mode: "insensitive" } },
+          { [field]: null },
+          { NOT: { OR: SIMER_EXCLUDED_PRODUCTS.map(product => ({ [field]: { contains: product, mode: "insensitive" } })) } },
         ],
-      },
+      })),
+      { OR: ticketProductFields.map(field => ({ [field]: { contains: "SIMER", mode: "insensitive" } })) },
     ],
   };
 }
@@ -231,28 +223,37 @@ export function coordinationTicketScope(): Prisma.TicketWhereInput {
   return ticketOperationalScope();
 }
 
-/**
- * No Azure, Cliente Principal pode representar o cliente final da
- * ocorrência, e Assigned To normalmente é um desenvolvedor.
- * O campo confiável para delimitar a origem da demanda é Created By.
- */
-export const AZURE_SUPPORT_CREATORS = [
-  ...SUPPORT_ANALYSTS,
-  ...SUPPORT_ANALYSTS.map((name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")),
-  "Alan Neto", "Renan Sousa", "Tayson Araujo",
+/** Criadores de APOIO e Correção Clientes que entram nos avisos automáticos. */
+const TASK_NOTIFICATION_CREATORS = [
+  { name: "TAYSON ALVES DE ARAUJO", aliases: ["Tayson Araujo"] },
+  { name: "RENAN BRENO CARVALHO", aliases: ["Renan Sousa", "Renan Breno"] },
+  { name: "ALAN KARDEK DA SILVA BARROS NETO", aliases: ["Alan Neto", "Alan Kardek"] },
+  { name: "LUIZ ANTÔNIO COSTA CUNHA", aliases: ["Luiz Antônio"] },
 ] as const;
+
+function azureNameVariants(names: readonly string[]) {
+  return [...new Set(names.flatMap(name => [
+    name,
+    name.normalize("NFD").replace(/[\u0300-\u036f]/g, ""),
+  ]))];
+}
+
+export const AZURE_SUPPORT_CREATORS = azureNameVariants([
+  ...SUPPORT_ANALYSTS,
+  ...TASK_NOTIFICATION_CREATORS.flatMap(({ aliases }) => [...aliases]),
+]);
+
+const azureTaskNotificationCreators = azureNameVariants(TASK_NOTIFICATION_CREATORS.flatMap(({ name, aliases }) => [name, ...aliases]));
+const supportTaskTypes = [AZURE_PRODUCTIVITY_TYPES.correction, AZURE_PRODUCTIVITY_TYPES.support];
 
 /** Identidade do criador, sem confundir pessoas com nomes parecidos. */
 export function resolveSupportCreator(value: string | null | undefined): string | null {
-  const normalized = normalizeClientScopeValue(value ?? "");
+  const normalized = normalizeClientScopeValue(value?.replace(/\s*<[^<>]*>\s*$/, "") ?? "");
   const fullName = SUPPORT_ANALYSTS.find(name => normalizeClientScopeValue(name) === normalized);
   if (fullName) return fullName;
-  const aliases: Record<string, string> = {
-    "ALAN NETO": SUPPORT_ANALYSTS[0],
-    "RENAN SOUSA": SUPPORT_ANALYSTS[4],
-    "TAYSON ARAUJO": SUPPORT_ANALYSTS[5],
-  };
-  return aliases[normalized] ?? null;
+  return TASK_NOTIFICATION_CREATORS.find(({ aliases }) => aliases.some(alias =>
+    normalizeClientScopeValue(alias) === normalized,
+  ))?.name ?? null;
 }
 
 export function supportCreatorNames(value: string): string[] {
@@ -260,14 +261,32 @@ export function supportCreatorNames(value: string): string[] {
   return canonical ? [...new Set(AZURE_SUPPORT_CREATORS.filter(name => resolveSupportCreator(name) === canonical))] : [];
 }
 
-export function azureOperationalScope(): Prisma.AzureWorkItemWhereInput {
+export function isSupportTaskNotificationEligible(workItemType: string, createdByName: string | null | undefined) {
+  const creator = resolveSupportCreator(createdByName);
+  const type = normalizeClientScopeValue(workItemType);
+  return TASK_NOTIFICATION_CREATORS.some(({ name }) => name === creator)
+    && supportTaskTypes.some(supportType => normalizeClientScopeValue(supportType) === type);
+}
+
+function azurePortfolioScope(creatorNames: readonly string[]): Prisma.AzureWorkItemWhereInput {
   return {
-    AND: [
-      { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
-      { createdByName: { in: [...AZURE_SUPPORT_CREATORS], mode: "insensitive" } },
-      { workItemType: { in: ["Correção Clientes", "Evolução", "APOIO"], mode: "insensitive" } },
+    client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" },
+    OR: [
+      { workItemType: { equals: AZURE_PRODUCTIVITY_TYPES.evolution, mode: "insensitive" } },
+      {
+        workItemType: { in: [...supportTaskTypes], mode: "insensitive" },
+        createdByName: { in: [...creatorNames], mode: "insensitive" },
+      },
     ],
   };
+}
+
+export function azureOperationalScope(): Prisma.AzureWorkItemWhereInput {
+  return azurePortfolioScope(AZURE_SUPPORT_CREATORS);
+}
+
+export function scopedAzureNotificationWhere(where: Prisma.AzureWorkItemWhereInput): Prisma.AzureWorkItemWhereInput {
+  return { AND: [azurePortfolioScope(azureTaskNotificationCreators), where] };
 }
 
 export function coordinationAzureScope(): Prisma.AzureWorkItemWhereInput {

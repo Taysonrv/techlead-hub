@@ -8,7 +8,7 @@
 - Conferir versão e runtime em Configurações. Após deploy, validar health, Central de Sincronizações, log da aplicação pelo `X-Request-Id` e os fluxos essenciais.
 - Os schedulers Movidesk usam coordenação em memória. Não habilitar schedulers em múltiplas réplicas que compartilham as mesmas credenciais/banco; manter uma instância ativa até haver lease distribuído para esses jobs.
 - Azure tem advisory lock PostgreSQL entre instâncias. A fila de alertas Teams usa reivindicação atômica e lease; acompanhar logs `[teams-alerts]` para falhas/itens em DEAD e confirmar a entrega no destino. O endpoint de readiness não verifica a fila Teams.
-- A previsão do tempo do calendário usa a chave `WEATHER_API_KEY` no ambiente do backend e a API da WeatherAPI. Configure a chave no `.env` local do backend, nunca no frontend ou no controle de versão. Sem a chave, o calendário continua funcionando e informa que a previsão não está configurada. A cidade padrão fica salva por usuário na tabela `User`.
+- A previsão do calendário usa a chave da WeatherAPI na configuração central do backend. Ao iniciar com `WEATHER_API_KEY` no ambiente e sem chave central, o backend valida a chave existente e a grava criptografada no PostgreSQL. Web e Desktop usam a mesma configuração ao acessar esse banco com a `SYSTEM_CONFIG_KEY` correspondente. A cidade é escolhida no calendário e salva por usuário.
 
 ## Atualização e configuração das instalações Windows
 

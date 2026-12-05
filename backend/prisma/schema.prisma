@@ -97,6 +97,7 @@ model User {
   chatOnlineEvents    ChatOnlineEvent[]
   calendarMeetingsCreated CalendarMeeting[] @relation("CalendarMeetingOrganizer")
   calendarMeetingParticipants CalendarMeetingParticipant[]
+  weeklyQualityDigests WeeklyQualityReviewDigest[]
 
   @@index([name])
   @@index([role])
@@ -971,6 +972,28 @@ model DataQualitySnapshot {
 
   @@unique([scopeKey, snapshotDate])
   @@index([snapshotDate])
+}
+
+model WeeklyQualityReviewRun {
+  scheduledDate   DateTime @id @db.Date
+  publishedAt     DateTime @default(now())
+  pendingItems    Int
+  issues          Int
+  undeliverable   Int
+  notifiedUsers   Int
+  digests         WeeklyQualityReviewDigest[]
+}
+
+model WeeklyQualityReviewDigest {
+  scheduledDate DateTime @db.Date
+  userId        Int
+  pendingItems  Int
+  issues        Int
+  run           WeeklyQualityReviewRun @relation(fields: [scheduledDate], references: [scheduledDate], onDelete: Cascade)
+  user          User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([scheduledDate, userId])
+  @@index([userId, scheduledDate(sort: Desc)])
 }
 
 model AzureWorkItemFollow {

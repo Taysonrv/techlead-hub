@@ -1,880 +1,370 @@
 import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
-  MenuItem,
-  Stack,
-  TextField,
-  Typography,
-  useTheme,
+  Alert, Box, Button, Card, CardContent, Chip, IconButton, MenuItem, Stack, TextField, Typography, useTheme,
 } from "@mui/material";
-
+import { alpha } from "@mui/material/styles";
 import {
-  AssessmentOutlined,
-  BarChartOutlined,
-  BugReportOutlined,
-  BusinessOutlined,
-  DownloadOutlined,
-  GroupsOutlined,
-  PictureAsPdfOutlined,
-  QueryStatsOutlined,
-  SellOutlined,
+  AssessmentOutlined, BugReportOutlined, BusinessOutlined, CloseRounded, DownloadOutlined, FactCheckOutlined,
+  GroupsOutlined, InsertChartOutlined, PictureAsPdfOutlined, QueryStatsOutlined, SellOutlined,
 } from "@mui/icons-material";
-
-import {
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
-
-import axios from "axios";
-
-import {
-  api,
-} from "../services/api";
-
-import {
-  aliareColors,
-} from "../theme/theme";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ClientSectorFilters, ClientSectorReportPreview, type ClientSectorReport } from "../components/ClientSectorReportPanel";
+import { ContentState } from "../components/ContentState";
+import { ExecutiveSection } from "../components/ExecutiveSection";
+import { ManagementReportPreview, type ManagementReportPreviewData } from "../components/ManagementReportPreview";
 import { PageHeader } from "../components/PageHeader";
+import { api } from "../services/api";
+import { aliareColors } from "../theme/theme";
+import { coordinationPresetRange, coordinationRangeDays, formatCoordinationRange, type CoordinationRange } from "../utils/coordinationPeriod";
+import { downloadReport, reportErrorMessage } from "../utils/reportDownload";
 
-type ReportScope =
-  | "executive"
-  | "analysts"
-  | "sla"
-  | "clients"
-  | "development"
-  | "versions"
-  | "operational-causes"
-  | "operational-errors";
-
-type ReportFormat =
-  | "xlsx"
-  | "pdf";
-
-type ReportFilterKey = "client" | "analyst" | "category" | "ticketStatus" | "workItemType" | "azureState" | "version";
-type ReportFilters = Partial<Record<ReportFilterKey, string>>;
-type ReportFilterOptions = Record<"clients" | "analysts" | "categories" | "ticketStatuses" | "workItemTypes" | "azureStates" | "versions", string[]>;
-
-const OPERATIONAL_START = "2026-01-01";
-
-const EMPTY_OPTIONS: ReportFilterOptions = { clients: [], analysts: [], categories: [], ticketStatuses: [], workItemTypes: [], azureStates: [], versions: [] };
-const FILTERS_BY_REPORT: Record<ReportScope, ReportFilterKey[]> = {
-  executive: ["client", "analyst", "category"],
-  analysts: ["analyst", "client", "ticketStatus"],
-  sla: ["client", "analyst", "category", "ticketStatus"],
-  clients: ["client", "category", "ticketStatus"],
-  development: ["client", "analyst", "workItemType", "azureState"],
-  versions: ["version", "client", "workItemType", "azureState"],
-  "operational-causes": ["client", "analyst", "category", "ticketStatus"],
-  "operational-errors": ["client", "analyst", "ticketStatus"],
-};
-
+type ReportScope = "client-sector" | "executive" | "analysts" | "sla" | "clients" | "development" | "versions" | "operational-causes" | "operational-errors";
+type ReportFormat = "xlsx" | "pdf";
+type FilterKey = "client" | "analyst" | "category" | "ticketStatus" | "workItemType" | "azureState" | "version";
+type Filters = Partial<Record<FilterKey | "sector", string>>;
+type Params = Filters & { from: string; to: string };
+type FilterOptions = Record<"clients" | "analysts" | "categories" | "problemCategories" | "ticketStatuses" | "workItemTypes" | "azureStates" | "versions", string[]>;
 type ReportDefinition = {
   scope: ReportScope;
   title: string;
   description: string;
-  contents: string;
-  icon:
-    typeof AssessmentOutlined;
+  topics: string[];
+  icon: typeof AssessmentOutlined;
+  accent: string;
+  fields?: FilterKey[];
+};
+type PreviewData =
+  | { kind: "sector"; report: ClientSectorReport }
+  | { kind: "management"; report: ManagementReportPreviewData };
+type Preview = {
+  definition: ReportDefinition;
+  params: Params;
+} & ({ state: "loading" } | { state: "error"; error: string } | { state: "ready"; data: PreviewData });
+
+const OPERATIONAL_START = "2026-01-01";
+const dateLabel = (value: string) => value.split("-").reverse().join("/");
+const REPORT_PERIODS = [
+  ["month", "Este mês"],
+  ["lastMonth", "Mês passado"],
+  ["90d", "Últimos 90 dias"],
+  ["365d", "Últimos 365 dias"],
+  ["history", "Desde " + dateLabel(OPERATIONAL_START)],
+  ["custom", "Personalizado"],
+] as const;
+type ReportPreset = typeof REPORT_PERIODS[number][0];
+type ReportPeriod = CoordinationRange & { preset: ReportPreset };
+
+function reportPeriod(preset: Exclude<ReportPreset, "custom">, reference: Date): ReportPeriod {
+  const range = coordinationPresetRange(preset === "history" ? "month" : preset, reference);
+  return {
+    preset,
+    startDate: preset === "history" || range.startDate < OPERATIONAL_START ? OPERATIONAL_START : range.startDate,
+    endDate: range.endDate,
+  };
+}
+
+const EMPTY_OPTIONS: FilterOptions = { clients: [], analysts: [], categories: [], problemCategories: [], ticketStatuses: [], workItemTypes: [], azureStates: [], versions: [] };
+const filterDefinitions: Record<FilterKey, [string, keyof FilterOptions]> = {
+  client: ["Cliente", "clients"], analyst: ["Analista", "analysts"], category: ["Categoria", "categories"],
+  ticketStatus: ["Status do atendimento", "ticketStatuses"], workItemType: ["Tipo de tarefa", "workItemTypes"],
+  azureState: ["Estado da tarefa", "azureStates"], version: ["Versão", "versions"],
 };
 
-const REPORT_ACCENTS: Record<ReportScope, string> = {
-  executive: aliareColors.green,
-  analysts: aliareColors.info,
-  sla: aliareColors.purple,
-  clients: aliareColors.cyan,
-  development: aliareColors.warning,
-  versions: "#E85D75",
-  "operational-causes": "#F59E0B",
-  "operational-errors": "#EF4444",
-};
-
-const REPORTS:
-  ReportDefinition[] = [
-  {
-    scope:
-      "executive",
-    title:
-      "Histórico e Saúde do Cliente",
-    description:
-      "Levantamento executivo completo para visitas, reuniões e acompanhamento da saúde operacional.",
-    contents:
-      "Histórico de atendimentos, carteira aberta e concluída, SLA, categorias, analistas, Correções de suporte, estados, priorizações e versões entregues.",
-    icon:
-      AssessmentOutlined,
-  },
-  {
-    scope:
-      "analysts",
-    title:
-      "Analistas e Produtividade",
-    description:
-      "Distribuição do volume de atendimento entre os responsáveis.",
-    contents:
-      "Ranking de analistas, participação no volume e situação dos atendimentos.",
-    icon:
-      GroupsOutlined,
-  },
-  {
-    scope:
-      "sla",
-    title:
-      "SLA e Atendimento",
-    description:
-      "Cumprimento de prazo e composição da carteira de atendimentos.",
-    contents:
-      "Dentro e fora do prazo, não medidos, situação e categorias.",
-    icon:
-      QueryStatsOutlined,
-  },
-  {
-    scope:
-      "clients",
-    title:
-      "Clientes",
-    description:
-      "Concentração, volume e composição dos atendimentos por cliente.",
-    contents:
-      "Ranking de clientes, categorias relacionadas e situação dos tickets.",
-    icon:
-      BusinessOutlined,
-  },
-  {
-    scope:
-      "development",
-    title:
-      "Correções de Suporte",
-    description:
-      "Visão gerencial das correções encaminhadas pelo suporte e sustentação.",
-    contents:
-      "Correções, priorizações, bloqueios, estados e versões.",
-    icon:
-      BugReportOutlined,
-  },
-  {
-    scope:
-      "versions",
-    title:
-      "Versões",
-    description:
-      "Distribuição das entregas e Work Items associados às versões.",
-    contents:
-      "Ranking de versões, estados Azure e composição das demandas.",
-    icon:
-      SellOutlined,
-  },
-  {
-    scope: "operational-causes",
-    title: "Causas e Soluções de Contorno",
-    description: "Acompanhamento gerencial das causas dos Problemas e sua evolução mensal para direcionar ações preventivas.",
-    contents: "Resumo das causas, evolução mensal, concentração por área/tema, Configuração, Erro operacional, SEFAZ/terceiros, Não identificada e Resolvido pelo usuário.",
-    icon: QueryStatsOutlined,
-  },
-  {
-    scope: "operational-errors",
-    title: "Erro Operacional por Área",
-    description: "Análise específica dos atendimentos classificados como Problema – Erro operacional.",
-    contents: "Volume no período, evolução mensal, incidência por área/tema, participação percentual e priorização para treinamento.",
-    icon: AssessmentOutlined,
-  },
+const REPORTS: ReportDefinition[] = [
+  { scope: "client-sector", title: "Diagnóstico executivo por setor", description: "Cruze os atendimentos do setor com correções, ajustes e versões do Azure.",
+    topics: ["Recorrências e criticidade", "Entregas", "Prioridades"], icon: FactCheckOutlined, accent: aliareColors.info },
+  { scope: "executive", title: "Histórico e Saúde do Cliente", description: "Indicadores da carteira para visitas, reuniões e acompanhamento da operação.",
+    topics: ["Atendimentos", "SLA", "Correções"], icon: AssessmentOutlined, accent: aliareColors.green, fields: ["client", "analyst", "category"] },
+  { scope: "analysts", title: "Analistas e Produtividade", description: "Compare o volume e a situação dos atendimentos atribuídos a cada responsável.",
+    topics: ["Ranking", "Participação", "Situação dos chamados"], icon: GroupsOutlined, accent: aliareColors.info, fields: ["analyst", "client", "ticketStatus"] },
+  { scope: "sla", title: "SLA e Atendimento", description: "Acompanhe o cumprimento dos prazos e a cobertura da medição.",
+    topics: ["Dentro e fora do prazo", "Sem medição", "Tendência mensal"], icon: QueryStatsOutlined, accent: aliareColors.purple, fields: ["client", "analyst", "category", "ticketStatus"] },
+  { scope: "clients", title: "Clientes", description: "Identifique a concentração dos chamados e a composição de cada carteira.",
+    topics: ["Ranking de clientes", "Categorias", "Situação"], icon: BusinessOutlined, accent: aliareColors.cyan, fields: ["client", "category", "ticketStatus"] },
+  { scope: "development", title: "Correções de Suporte", description: "Acompanhe as correções de suporte e sustentação registradas no Azure.",
+    topics: ["Priorização", "Bloqueios", "Estados Azure"], icon: BugReportOutlined, accent: aliareColors.warning, fields: ["client", "analyst", "azureState"] },
+  { scope: "versions", title: "Versões", description: "Consulte correções, ajustes e apoios com versão registrada.",
+    topics: ["Versões individuais", "Tipos de tarefa", "Estados Azure"], icon: SellOutlined, accent: "#cf4a65", fields: ["version", "client", "workItemType", "azureState"] },
+  { scope: "operational-causes", title: "Causas e Soluções de Contorno", description: "Acompanhe causas registradas e a concentração de problemas por área.",
+    topics: ["Causas", "Áreas", "Prevenção"], icon: QueryStatsOutlined, accent: "#ba7609", fields: ["client", "analyst", "category", "ticketStatus"] },
+  { scope: "operational-errors", title: "Erro Operacional por Área", description: "Identifique onde os erros operacionais se concentram para orientar treinamentos.",
+    topics: ["Incidência por área", "Evolução mensal", "Chamados"], icon: AssessmentOutlined, accent: "#d24b55", fields: ["client", "analyst", "ticketStatus"] },
+];
+const REPORT_ROWS = REPORTS.filter((_, index) => index % 2 === 0).map((_, index) => REPORTS.slice(index * 2, index * 2 + 2));
+const EXPORTS: Array<{ format: ReportFormat; label: string }> = [
+  { format: "xlsx", label: "Excel interno detalhado" },
+  { format: "pdf", label: "PDF Diretoria e Coordenação" },
 ];
 
+const generateId = (scope: ReportScope) => "generate-report-" + scope;
+const resultId = "report-preview";
+const appliedFilterSx = {
+  maxWidth: "100%",
+  height: "auto",
+  minHeight: 25,
+  "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: .35, lineHeight: 1.35 },
+} as const;
+
 export function Reports() {
-  const today =
-    useMemo(
-      () =>
-        formatInputDate(
-          new Date()
-        ),
-      []
-    );
-
-  const initialFrom =
-    useMemo(
-      () => {
-        const date =
-          new Date();
-        date.setDate(date.getDate() - 364);
-        const candidate = formatInputDate(date);
-        return candidate < OPERATIONAL_START ? OPERATIONAL_START : candidate;
-      },
-      []
-    );
-
-  const [
-    from,
-    setFrom,
-  ] =
-    useState(
-      initialFrom
-    );
-
-  const [
-    to,
-    setTo,
-  ] =
-    useState(
-      today
-    );
-
-  const [
-    downloading,
-    setDownloading,
-  ] =
-    useState<string | null>(
-      null
-    );
-
-  const [filterOptions, setFilterOptions] = useState<ReportFilterOptions>(EMPTY_OPTIONS);
-  const [reportFilters, setReportFilters] = useState<Record<ReportScope, ReportFilters>>({ executive: {}, analysts: {}, sla: {}, clients: {}, development: {}, versions: {}, "operational-causes": {}, "operational-errors": {} });
+  const [calendar] = useState(() => {
+    const reference = new Date();
+    const recent = reportPeriod("365d", reference);
+    const initial = recent.startDate === OPERATIONAL_START ? reportPeriod("history", reference) : recent;
+    return { reference, initial, hasLastMonth: reportPeriod("lastMonth", reference).endDate >= OPERATIONAL_START };
+  });
+  const [options, setOptions] = useState<FilterOptions>(EMPTY_OPTIONS);
+  const [optionsError, setOptionsError] = useState("");
+  const [optionsRetry, setOptionsRetry] = useState(0);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [exporting, setExporting] = useState<ReportFormat | null>(null);
+  const [exportError, setExportError] = useState("");
+  const request = useRef<AbortController | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<ReportScope | null>(null);
+  const previewParams = preview?.params;
 
   useEffect(() => {
     const controller = new AbortController();
-    void api.get<ReportFilterOptions>("/reports/filters", { signal: controller.signal })
-      .then((response) => { if (!controller.signal.aborted) setFilterOptions(response.data); })
-      .catch(() => { if (!controller.signal.aborted) setFilterOptions(EMPTY_OPTIONS); });
+    void api.get<FilterOptions>("/reports/filters", { signal: controller.signal })
+      .then(response => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(response.data?.clients)) throw new Error("Resposta de filtros inválida.");
+        setOptions({ ...EMPTY_OPTIONS, ...response.data });
+        setOptionsError("");
+      })
+      .catch(async cause => {
+        const message = await reportErrorMessage(cause, "Não foi possível carregar os filtros dos relatórios.");
+        if (!controller.signal.aborted) setOptionsError(message);
+      });
     return () => controller.abort();
-  }, []);
+  }, [optionsRetry]);
 
-  const [
-    error,
-    setError,
-  ] =
-    useState<string | null>(
-      null
-    );
+  useEffect(() => () => request.current?.abort(), []);
 
-  async function download(
-    report:
-      ReportDefinition,
-    format:
-      ReportFormat,
-  ) {
-    const key =
-      `${report.scope}-${format}`;
-
-    if (
-      downloading
-    ) {
+  useEffect(() => {
+    if (!previewParams) {
+      const scope = returnFocus.current;
+      returnFocus.current = null;
+      if (scope) document.getElementById(generateId(scope))?.focus();
       return;
     }
+    const element = resultRef.current;
+    element?.focus({ preventScroll: true });
+    const instant = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    element?.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "start" });
+  }, [previewParams]);
 
-    if (
-      !from ||
-      !to ||
-      from >
-        to
-    ) {
-      setError(
-        "Informe um período válido."
-      );
-      return;
-    }
-
-    setDownloading(
-      key
-    );
-    setError(
-      null
-    );
-
+  async function generate(definition: ReportDefinition, params: Params) {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setPreview({ definition, params, state: "loading" });
+    setExportError("");
     try {
-      const response =
-        await api.get<Blob>(
-          `/reports/${report.scope}.${format}`,
-          {
-            params: {
-              from,
-              to,
-              ...reportFilters[report.scope],
-            },
-            timeout: 120_000,
-            responseType:
-              "blob",
-          }
-        );
-
-      const disposition =
-        response.headers[
-          "content-disposition"
-        ] as
-          | string
-          | undefined;
-
-      const fileName =
-        extractFileName(
-          disposition
-        ) ||
-        `techlead-hub-${report.scope}-${from}-${to}.${format}`;
-
-      const url =
-        URL.createObjectURL(
-          response.data
-        );
-
-      const anchor =
-        document.createElement(
-          "a"
-        );
-
-      anchor.href =
-        url;
-      anchor.download =
-        fileName;
-      document.body.appendChild(
-        anchor
-      );
-      anchor.click();
-      anchor.remove();
-
-      URL.revokeObjectURL(
-        url
-      );
-    } catch (
-      downloadError
-    ) {
-      setError(
-        await reportErrorMessage(
-          downloadError
-        )
-      );
-    } finally {
-      setDownloading(
-        null
-      );
-    }
-  }
-
-  return (
-    <Stack
-      spacing={3}
-    >
-      <PageHeader eyebrow="Gestão" title="Relatórios Gerenciais" description="Gere análises executivas em Excel e PDF a partir dos dados sincronizados do Movidesk e Azure DevOps." />
-
-      <Card
-        elevation={0}
-        sx={{
-          border:
-            "1px solid",
-          borderColor:
-            "divider",
-          borderRadius:
-            2.5,
-        }}
-      >
-        <CardContent>
-          <Typography
-            variant="h6"
-            sx={{
-              fontWeight:
-                800,
-            }}
-          >
-            Período dos relatórios
-          </Typography>
-
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{
-              mt: 0.5,
-              mb: 2,
-            }}
-          >
-Tickets usam a data de abertura; Work Items usam a data de criação no Azure. A carteira operacional oficial inicia em 01/01/2026.
-          </Typography>
-
-          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", mb: 1.5 }}>
-            <Button size="small" variant="outlined" onClick={() => { const d=new Date(); d.setDate(1); setFrom(formatInputDate(d)); setTo(today); }}>Este mês</Button>
-            <Button size="small" variant="outlined" onClick={() => { const now=new Date(); const start=new Date(now.getFullYear(),now.getMonth()-1,1); const end=new Date(now.getFullYear(),now.getMonth(),0); setFrom(formatInputDate(start)); setTo(formatInputDate(end)); }}>Mês passado</Button>
-            <Button size="small" variant="outlined" onClick={() => { const d=new Date(); d.setDate(d.getDate()-89); const value=formatInputDate(d); setFrom(value<OPERATIONAL_START?OPERATIONAL_START:value); setTo(today); }}>90 dias</Button>
-            <Button size="small" variant="outlined" onClick={() => { setFrom(OPERATIONAL_START); setTo(today); }}>Desde 01/01/2026</Button>
-          </Stack>
-          <Stack
-            direction={{
-              xs:
-                "column",
-              sm:
-                "row",
-            }}
-            spacing={2}
-          >
-            <TextField
-              label="Data inicial"
-              type="date"
-              value={
-                from
-              }
-              onChange={(event) =>
-                setFrom(
-                  event.target.value
-                )
-              }
-              slotProps={{
-                inputLabel: {
-                  shrink:
-                    true,
-                },
-                htmlInput: {
-                  min: OPERATIONAL_START,
-                  max:
-                    to ||
-                    today,
-                },
-              }}
-            />
-
-            <TextField
-              label="Data final"
-              type="date"
-              value={
-                to
-              }
-              onChange={(event) =>
-                setTo(
-                  event.target.value
-                )
-              }
-              helperText="Base operacional oficial disponível desde 01/01/2026."
-              slotProps={{
-                inputLabel: {
-                  shrink:
-                    true,
-                },
-                htmlInput: {
-                  min:
-                    from,
-                  max:
-                    today,
-                },
-              }}
-            />
-          </Stack>
-        </CardContent>
-      </Card>
-
-      {error && (
-        <Alert
-          severity="error"
-          onClose={() =>
-            setError(
-              null
-            )
-          }
-        >
-          {error}
-        </Alert>
-      )}
-
-      <Box
-        sx={{
-          display:
-            "grid",
-          gridTemplateColumns: {
-            xs:
-              "1fr",
-            lg:
-              "repeat(2, minmax(0, 1fr))",
-          },
-          gap:
-            2.5,
-        }}
-      >
-        {REPORTS.map(
-          (
-            report,
-          ) => (
-            <ReportCard
-              key={
-                report.scope
-              }
-              report={
-                report
-              }
-              downloading={
-                downloading
-              }
-              onDownload={
-                download
-              }
-              filters={reportFilters[report.scope]}
-              filterOptions={filterOptions}
-              onFilterChange={(key, value) => setReportFilters((current) => ({ ...current, [report.scope]: { ...current[report.scope], [key]: value || undefined } }))}
-              onClearFilters={() => setReportFilters((current) => ({ ...current, [report.scope]: {} }))}
-            />
-          )
-        )}
-      </Box>
-
-      <Alert
-        severity="info"
-        icon={
-          <BarChartOutlined />
+      const endpoint = "/reports/" + definition.scope;
+      const config = { params, signal: controller.signal, timeout: 120_000 };
+      let data: PreviewData;
+      if (definition.scope === "client-sector") {
+        const { data: report } = await api.get<ClientSectorReport>(endpoint, config);
+        if (!report?.summary || !Array.isArray(report.monthly) || !Array.isArray(report.adjustments)) {
+          throw new Error("A resposta do diagnóstico está incompleta. Atualize o backend e gere o relatório novamente.");
         }
-      >
-        Os arquivos seguem um padrão executivo: resumo, indicadores, evolução por categoria, leitura gerencial, recomendações, tabelas detalhadas, definições dos indicadores e evolução mensal dos atendimentos. Excel e PDF recebem exatamente o mesmo período e filtros.
-      </Alert>
-    </Stack>
-  );
-}
-
-function ReportCard({
-  report,
-  downloading,
-  onDownload,
-  filters,
-  filterOptions,
-  onFilterChange,
-  onClearFilters,
-}: {
-  report:
-    ReportDefinition;
-  downloading:
-    string |
-    null;
-  onDownload: (
-    report:
-      ReportDefinition,
-    format:
-      ReportFormat,
-  ) =>
-    Promise<void>;
-  filters: ReportFilters;
-  filterOptions: ReportFilterOptions;
-  onFilterChange: (key: ReportFilterKey, value: string) => void;
-  onClearFilters: () => void;
-}) {
-  const Icon =
-    report.icon;
-  const accent = REPORT_ACCENTS[report.scope];
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
-  const excelLoading =
-    downloading ===
-    `${report.scope}-xlsx`;
-
-  const pdfLoading =
-    downloading ===
-    `${report.scope}-pdf`;
-
-  return (
-    <Card
-      elevation={0}
-      sx={{
-        height:
-          "100%",
-        border:
-          "1px solid",
-        borderColor:
-          "divider",
-        borderRadius:
-          2.5,
-        overflow: "hidden",
-        background: isDark
-          ? `linear-gradient(145deg, color-mix(in srgb, ${accent} 9%, #0B2338), #07192B 48%, #081D30)`
-          : `linear-gradient(145deg, color-mix(in srgb, ${accent} 7%, white), #FFFFFF 46%)`,
-        color: "text.primary",
-        position: "relative",
-        "&::before": { content: '""', position: "absolute", inset: "0 0 auto", height: 5, backgroundColor: accent },
-        transition:
-          "border-color 160ms ease, box-shadow 160ms ease",
-        "&:hover": {
-          borderColor:
-            accent,
-          boxShadow:
-            `0 14px 32px color-mix(in srgb, ${accent} 17%, transparent)`,
-        },
-      }}
-    >
-      <CardContent
-        sx={{
-          height:
-            "100%",
-          display:
-            "flex",
-          flexDirection:
-            "column",
-        }}
-      >
-        <Stack
-          direction="row"
-          spacing={2}
-          sx={{
-            alignItems:
-              "flex-start",
-          }}
-        >
-          <Box
-            sx={{
-              width:
-                48,
-              height:
-                48,
-              borderRadius:
-                2,
-              display:
-                "grid",
-              placeItems:
-                "center",
-              flexShrink:
-                0,
-              backgroundColor:
-                isDark ? `color-mix(in srgb, ${accent} 18%, #0B2338)` : `color-mix(in srgb, ${accent} 14%, white)`,
-              color:
-                accent,
-            }}
-          >
-            <Icon />
-          </Box>
-
-          <Box
-            sx={{
-              minWidth:
-                0,
-              flex:
-                1,
-            }}
-          >
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{
-                justifyContent:
-                  "space-between",
-                alignItems:
-                  "flex-start",
-              }}
-            >
-              <Typography
-                variant="h6"
-                sx={{
-                  fontWeight:
-                    800,
-                }}
-              >
-                {report.title}
-              </Typography>
-
-              <Chip
-                size="small"
-                label="Disponível"
-                color="success"
-                variant="outlined"
-              />
-            </Stack>
-
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{
-                mt: 0.5,
-                lineHeight:
-                  1.55,
-              }}
-            >
-              {report.description}
-            </Typography>
-          </Box>
-        </Stack>
-
-        <Box sx={{ mt: 2.25, pt: 2, borderTop: "1px solid", borderColor: "divider", flex: 1 }}>
-          <Typography variant="overline" sx={{ color: accent, fontWeight: 850 }}>Conteúdo executivo</Typography>
-          <Stack direction="row" useFlexGap spacing={0.75} sx={{ mt: 0.75, flexWrap: "wrap" }}>
-            {report.contents.split(",").map((content) => <Chip key={content} size="small" label={content.trim().replace(/\.$/, "")} sx={{ backgroundColor: isDark ? `color-mix(in srgb, ${accent} 12%, #0B2338)` : `color-mix(in srgb, ${accent} 10%, white)`, color: "text.primary", border: `1px solid color-mix(in srgb, ${accent} 28%, ${isDark ? "#183A54" : "white"})` }} />)}
-          </Stack>
-        </Box>
-
-        <Box sx={{ mt: 2, pt: 2, borderTop: "1px solid", borderColor: "divider" }}>
-          <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 1.25 }}>
-            <Typography variant="body2" sx={{ fontWeight: 800 }}>Filtros deste relatório</Typography>
-            {Object.values(filters).some(Boolean) && <Button size="small" onClick={onClearFilters}>Limpar</Button>}
-          </Stack>
-          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2,minmax(0,1fr))" }, gap: 1.5, "& .MuiFormControl-root": { minWidth: 0 }, "& .MuiSelect-select": { overflow: "hidden", textOverflow: "ellipsis" } }}>
-            {FILTERS_BY_REPORT[report.scope].map((key) => <ReportFilterField key={key} filterKey={key} value={filters[key] ?? ""} options={optionsFor(key, filterOptions)} onChange={(value) => onFilterChange(key, value)} />)}
-          </Box>
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>O período geral e estes filtros serão aplicados ao Excel e ao PDF.</Typography>
-        </Box>
-
-        <Stack
-          direction={{
-            xs:
-              "column",
-            sm:
-              "row",
-          }}
-          spacing={1.25}
-          sx={{
-            mt: 2.25,
-          }}
-        >
-          <Button
-            variant="contained"
-            startIcon={
-              excelLoading
-                ? (
-                    <CircularProgress
-                      size={18}
-                      color="inherit"
-                    />
-                  )
-                : (
-                    <DownloadOutlined />
-                  )
-            }
-            disabled={
-              Boolean(
-                downloading
-              )
-            }
-            onClick={() =>
-              void onDownload(
-                report,
-                "xlsx"
-              )
-            }
-            sx={{
-              fontWeight:
-                750,
-            }}
-          >
-            {excelLoading
-              ? "Gerando..."
-              : "Baixar Excel"}
-          </Button>
-
-          <Button
-            variant="outlined"
-            startIcon={
-              pdfLoading
-                ? (
-                    <CircularProgress
-                      size={18}
-                    />
-                  )
-                : (
-                    <PictureAsPdfOutlined />
-                  )
-            }
-            disabled={
-              Boolean(
-                downloading
-              )
-            }
-            onClick={() =>
-              void onDownload(
-                report,
-                "pdf"
-              )
-            }
-            sx={{
-              fontWeight:
-                750,
-            }}
-          >
-            {pdfLoading
-              ? "Gerando..."
-              : "Baixar PDF"}
-          </Button>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function ReportFilterField({ filterKey, value, options, onChange }: { filterKey: ReportFilterKey; value: string; options: string[]; onChange: (value: string) => void }) {
-  const labels: Record<ReportFilterKey, string> = { client: "Cliente", analyst: "Analista", category: "Categoria", ticketStatus: "Status do atendimento", workItemType: "Tipo de tarefa", azureState: "Estado da tarefa", version: "Versão" };
-  return <TextField select size="small" slotProps={{inputLabel:{shrink:true},select:{notched:true,displayEmpty:true,renderValue:(selected)=>selected?String(selected):"Todos"}}} label={labels[filterKey]} value={value} onChange={(event) => onChange(event.target.value)} fullWidth>
-    <MenuItem value="">Todos</MenuItem>
-    {options.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-  </TextField>;
-}
-
-function optionsFor(key: ReportFilterKey, options: ReportFilterOptions) {
-  const mapping: Record<ReportFilterKey, keyof ReportFilterOptions> = { client: "clients", analyst: "analysts", category: "categories", ticketStatus: "ticketStatuses", workItemType: "workItemTypes", azureState: "azureStates", version: "versions" };
-  return options[mapping[key]];
-}
-
-function formatInputDate(
-  value:
-    Date
-) {
-  const year =
-    value.getFullYear();
-  const month =
-    String(
-      value.getMonth() +
-        1
-    ).padStart(
-      2,
-      "0"
-    );
-  const day =
-    String(
-      value.getDate()
-    ).padStart(
-      2,
-      "0"
-    );
-
-  return `${year}-${month}-${day}`;
-}
-
-function extractFileName(
-  disposition:
-    string |
-    undefined
-) {
-  const match =
-    disposition?.match(
-      /filename="?([^";]+)"?/i
-    );
-
-  return match?.[1];
-}
-
-async function reportErrorMessage(
-  error:
-    unknown
-) {
-  if (
-    axios.isAxiosError(
-      error
-    ) &&
-    error.response?.data instanceof
-      Blob
-  ) {
-    try {
-      const content =
-        JSON.parse(
-          await error.response.data.text()
-        ) as {
-          message?:
-            string;
-        };
-
-      if (
-        content.message
-      ) {
-        return content.message;
+        data = { kind: "sector", report };
+      } else {
+        const { data: report } = await api.get<ManagementReportPreviewData>(endpoint, config);
+        if (!Array.isArray(report?.metrics) || !Array.isArray(report.timeline?.months)) throw new Error("A API retornou uma resposta inválida para a prévia.");
+        data = { kind: "management", report };
       }
-    } catch {
-      // Mantém a mensagem padrão.
+      if (!controller.signal.aborted) setPreview({ definition, params, state: "ready", data });
+    } catch (cause) {
+      const error = await reportErrorMessage(cause);
+      if (!controller.signal.aborted) setPreview({ definition, params, state: "error", error });
     }
   }
 
-  return axios.isAxiosError(
-    error
-  ) &&
-    typeof error.response?.data
-      ?.message ===
-      "string"
-    ? error.response.data
-        .message
-    : "Não foi possível gerar o relatório. Tente novamente.";
+  async function exportFile(format: ReportFormat) {
+    if (preview?.state !== "ready" || exporting) return;
+    const { definition, params } = preview;
+    const generation = request.current;
+    setExporting(format);
+    setExportError("");
+    try {
+      await downloadReport("/reports/" + definition.scope + "." + format, params,
+        "techlead-hub-" + definition.scope + "-" + params.from + "-" + params.to + "." + format);
+    } catch (cause) {
+      const error = await reportErrorMessage(cause);
+      if (request.current === generation && !generation?.signal.aborted) setExportError(error);
+    } finally {
+      setExporting(null);
+    }
+  }
+
+  function closePreview() {
+    returnFocus.current = preview?.definition.scope ?? null;
+    request.current?.abort();
+    setPreview(null);
+  }
+
+  return <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+    <PageHeader eyebrow="Gestão" title="Relatórios Gerenciais" description="Escolha o período e os filtros no card do relatório. Gere a análise na tela e exporte em Excel ou PDF." />
+
+    {optionsError && <Alert severity="warning" action={<Button size="small" color="inherit" onClick={() => {
+      setOptionsError("");
+      setOptionsRetry(value => value + 1);
+    }}>Recarregar filtros</Button>}>{optionsError}</Alert>}
+
+    {REPORT_ROWS.map(row => <Fragment key={row[0].scope}>
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))" }, gap: 2 }}>
+        {row.map(definition => {
+          const expanded = preview?.definition.scope === definition.scope;
+          return <ReportCard key={definition.scope} definition={definition} options={options} calendar={calendar}
+            loading={expanded && preview.state === "loading"} expanded={expanded}
+            onGenerate={params => void generate(definition, params)} />;
+        })}
+      </Box>
+      {preview && row.some(definition => definition.scope === preview.definition.scope) &&
+        <Box ref={resultRef} id={resultId} role="region" aria-label={"Prévia de " + preview.definition.title}
+          tabIndex={-1} sx={{ minWidth: 0, scrollMarginTop: 85, outline: "none" }}>
+          <ExecutiveSection appearance="neutral" title={preview.definition.title}
+            subtitle={dateLabel(preview.params.from) + " a " + dateLabel(preview.params.to)}
+            accent={preview.definition.accent} icon={<preview.definition.icon />}
+            action={<IconButton aria-label="Fechar prévia" onClick={closePreview}><CloseRounded /></IconButton>}>
+            {preview.state === "loading" && <ContentState kind="loading" title="Consolidando o relatório" />}
+            {preview.state === "error" && <ContentState kind="error" title="Não foi possível gerar a análise" description={preview.error}
+              onRetry={() => void generate(preview.definition, preview.params)} />}
+            {preview.state === "ready" && <Stack spacing={2}>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1fr) auto" },
+                gap: 1.25, alignItems: "start" }}>
+                <Stack direction="row" spacing={.6} useFlexGap sx={{ flexWrap: "wrap", minWidth: 0 }}>
+                  {Object.entries(filterDefinitions).flatMap(([key, [label]]) => {
+                    const value = preview.params[key as FilterKey];
+                    return value ? [<Chip key={key} label={label + " · " + value} size="small" variant="outlined" sx={appliedFilterSx} />] : [];
+                  })}
+                  {preview.data.kind === "sector" && <Chip label={"Setor ou serviço · " + preview.data.report.sectorLabel} size="small" variant="outlined" sx={appliedFilterSx} />}
+                  {preview.data.kind === "management" && !Object.keys(preview.params).some(key =>
+                    key in filterDefinitions && Boolean(preview.params[key as FilterKey])) &&
+                    <Typography variant="body2" color="text.secondary">Carteira operacional SIMER</Typography>}
+                </Stack>
+                <Box sx={{ display: { xs: "grid", sm: "flex" }, gridTemplateColumns: "minmax(0, 1fr)",
+                  flexWrap: "wrap", gap: .75, "& > .MuiButton-root": { whiteSpace: "normal", textAlign: "center" } }}>
+                  {EXPORTS.map(({ format, label }) => <Button key={format} variant={format === "xlsx" ? "contained" : "outlined"}
+                    size="small" startIcon={format === "xlsx" ? <DownloadOutlined /> : <PictureAsPdfOutlined />}
+                    loading={exporting === format} disabled={exporting !== null} onClick={() => void exportFile(format)}>
+                    {label}
+                  </Button>)}
+                </Box>
+              </Box>
+              {exportError && <Alert severity="error" onClose={() => setExportError("")}>{exportError}</Alert>}
+              {preview.data.kind === "sector" ? <ClientSectorReportPreview report={preview.data.report} />
+                : <ManagementReportPreview report={preview.data.report} accent={preview.definition.accent} />}
+            </Stack>}
+          </ExecutiveSection>
+        </Box>}
+    </Fragment>)}
+  </Stack>;
+}
+
+function ReportCard({ definition, options, calendar, expanded, loading, onGenerate }: {
+  definition: ReportDefinition; options: FilterOptions; expanded: boolean; loading: boolean;
+  calendar: { reference: Date; initial: ReportPeriod; hasLastMonth: boolean };
+  onGenerate: (params: Params) => void;
+}) {
+  const [filters, setFilters] = useState<Filters>({});
+  const [period, setPeriod] = useState(calendar.initial);
+  const Icon = definition.icon;
+  const dark = useTheme().palette.mode === "dark";
+  const accent = definition.accent;
+  const sector = definition.scope === "client-sector";
+  const today = calendar.initial.endDate;
+  const { startDate, endDate, preset } = period;
+  const custom = preset === "custom";
+  const days = coordinationRangeDays(period);
+  const periodError = !startDate || !endDate ? "Informe as datas inicial e final."
+    : startDate > endDate ? "A data inicial deve ser anterior ou igual à data final."
+    : !days || startDate < OPERATIONAL_START || endDate > today ? "Selecione datas entre " + dateLabel(OPERATIONAL_START) + " e " + dateLabel(today) + "."
+    : days > 3660 ? "Selecione um período de até 10 anos."
+    : "";
+  const disabled = Boolean(periodError) || loading || (sector && (!filters.client || !filters.sector));
+  const hasChanges = preset !== calendar.initial.preset || Object.values(filters).some(Boolean);
+  const titleId = "report-title-" + definition.scope;
+  const periodErrorId = periodError ? "report-period-error-" + definition.scope : undefined;
+
+  function changeFilters(values: Filters) {
+    setFilters(current => ({ ...current, ...values }));
+  }
+
+  return <Card component="form" aria-labelledby={titleId} onSubmit={event => {
+    event.preventDefault();
+    if (!disabled) onGenerate({ ...filters, from: startDate, to: endDate });
+  }} elevation={0} sx={{
+    minWidth: 0, height: "100%", position: "relative", border: "1px solid",
+    borderColor: expanded ? alpha(accent, .65) : "divider", borderRadius: 2.5, overflow: "hidden",
+    background: dark ? "linear-gradient(145deg, " + alpha(accent, .09) + ", #111b2b 52%)"
+      : "linear-gradient(145deg, " + alpha(accent, .065) + ", #fff 52%)",
+    "&::before": { content: '""', position: "absolute", inset: "0 0 auto", height: 4, bgcolor: accent },
+  }}>
+    <CardContent sx={{ height: "100%", p: { xs: 1.75, md: 2.4 }, display: "flex", flexDirection: "column", gap: 1.7 }}>
+      <Stack direction="row" spacing={1.4} sx={{ alignItems: "flex-start", minWidth: 0 }}>
+        <Box sx={{ width: 43, height: 43, flexShrink: 0, borderRadius: 2, bgcolor: alpha(accent, dark ? .22 : .12),
+          color: dark ? "text.primary" : accent, display: "grid", placeItems: "center" }}><Icon /></Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography id={titleId} component="h2" variant="h6" sx={{ fontWeight: 800, lineHeight: 1.25 }}>{definition.title}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: .45 }}>{definition.description}</Typography>
+        </Box>
+      </Stack>
+      <Stack direction="row" useFlexGap spacing={.65} sx={{ flexWrap: "wrap" }}>
+        {definition.topics.map(topic => <Chip key={topic} size="small" label={topic}
+          sx={{ bgcolor: alpha(accent, dark ? .18 : .085), color: "text.primary", fontWeight: 650 }} />)}
+      </Stack>
+      <Box sx={{ pt: 1.5, borderTop: "1px solid", borderColor: "divider" }}>
+        <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: .9, minHeight: 25 }}>
+          <Typography variant="body2" sx={{ fontWeight: 800 }}>Filtros deste relatório</Typography>
+          {hasChanges && <Button type="button" size="small" onClick={() => {
+            setFilters({});
+            setPeriod(calendar.initial);
+          }}>Limpar filtros</Button>}
+        </Stack>
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))" }, gap: 1.3 }}>
+          <TextField select fullWidth size="small" label="Período" value={preset} sx={{ gridColumn: "1 / -1" }}
+            helperText={custom ? undefined : periodError || formatCoordinationRange(period)}
+            error={!custom && Boolean(periodError)}
+            onChange={event => {
+              const value = event.target.value as ReportPreset;
+              setPeriod(current => value === "custom" ? { ...current, preset: value } : reportPeriod(value, calendar.reference));
+            }}>
+            {REPORT_PERIODS.filter(([value]) => value !== "365d" || calendar.initial.preset === "365d")
+              .map(([value, label]) => <MenuItem key={value} value={value}
+                disabled={value === "lastMonth" && !calendar.hasLastMonth}>{label}</MenuItem>)}
+          </TextField>
+          {custom && <>
+            <TextField fullWidth size="small" label="Data inicial" type="date" value={startDate} error={Boolean(periodError)}
+              onChange={({ target: { value } }) => setPeriod(current => ({ ...current, startDate: value }))}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: OPERATIONAL_START, max: today, "aria-describedby": periodErrorId } }} />
+            <TextField fullWidth size="small" label="Data final" type="date" value={endDate} error={Boolean(periodError)}
+              onChange={({ target: { value } }) => setPeriod(current => ({ ...current, endDate: value }))}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: OPERATIONAL_START, max: today, "aria-describedby": periodErrorId } }} />
+            {periodError && <Typography id={periodErrorId} role="alert" variant="caption" color="error.main" sx={{ gridColumn: "1 / -1" }}>
+              {periodError}
+            </Typography>}
+          </>}
+          {sector ? <ClientSectorFilters clients={options.clients} client={filters.client ?? ""} sector={filters.sector ?? ""}
+            onClient={client => changeFilters({ client, sector: undefined })} onSector={value => changeFilters({ sector: value })} />
+            : definition.fields?.map(field => {
+              const [label, list] = filterDefinitions[field];
+              const values = definition.scope === "operational-causes" && field === "category"
+                ? options.problemCategories : options[list];
+              return <TextField key={field} select fullWidth size="small" label={label} value={filters[field] ?? ""}
+                onChange={event => changeFilters({ [field]: event.target.value })}
+                slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, renderValue: value => value ? String(value) : "Todos" } }}
+                sx={{ minWidth: 0, "& .MuiSelect-select": { textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" } }}>
+                <MenuItem value="">Todos</MenuItem>
+                {values.map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+              </TextField>;
+            })}
+        </Box>
+      </Box>
+      <Button id={generateId(definition.scope)} type="submit" variant="contained" color="info" startIcon={<InsertChartOutlined />}
+        loading={loading} disabled={disabled} aria-expanded={expanded} aria-controls={expanded ? resultId : undefined}
+        sx={{ alignSelf: "flex-start", mt: "auto" }}>Gerar relatório</Button>
+    </CardContent>
+  </Card>;
 }

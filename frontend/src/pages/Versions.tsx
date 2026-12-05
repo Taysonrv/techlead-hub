@@ -1,3 +1,4 @@
+import { DetailDrawer } from "../components/DetailDrawer";
 import { GitHubReleasePanel } from "../components/PublicIntegrations";
 import { KpiGrid } from "../components/KpiGrid";
 import {
@@ -11,9 +12,7 @@ import {
   CircularProgress,
   Collapse,
   Divider,
-  Drawer,
   FormControl,
-  IconButton,
   InputAdornment,
   InputLabel,
   MenuItem,
@@ -2939,8 +2938,7 @@ export function Versions() {
         />
       </Card>
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={
           Boolean(
             detailContext,
@@ -2950,88 +2948,15 @@ export function Versions() {
           closeDetail
         }
         ModalProps={{ disableEnforceFocus: true }}
-        slotProps={{
-          paper: {
-            sx: {
-              width: {
-                xs: "calc(100vw - 16px)",
-                sm: 520,
-                lg: 560,
-              },
-              maxWidth: "100vw",
-            },
-          },
-        }}
+        eyebrow={selectedVersion ? "Versão" : "Detalhamento"}
+        title={detailContext?.title ?? "Versões"}
+        subtitle={detailContext?.subtitle ?? versionItemsTotal + " tarefa(s) no detalhamento"}
+        actions={detailContext && <Box><ExportTicketsButton tickets={versionItems.map(item => ({ ...item, taskNumber: item.id, taskStatus: item.state }))}
+          title={detailContext.title} subtitle={detailContext.subtitle ?? "Detalhamento de tarefas por versão"} /></Box>}
       >
         {detailContext && (
-          <Box sx={{ p: 2.5 }}>
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{
-                alignItems:
-                  "flex-start",
-                justifyContent:
-                  "space-between",
-              }}
-            >
-              <Box>
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{
-                    fontWeight:
-                      800,
-                    textTransform:
-                      "uppercase",
-                    letterSpacing:
-                      "0.07em",
-                  }}
-                >
-                  {selectedVersion
-                    ? "Versão"
-                    : "Detalhamento"}
-                </Typography>
+          <Box sx={{ minWidth: 0 }}>
 
-                <Typography
-                  variant="h6"
-                  sx={{
-                    mt:
-                      0.25,
-                    fontWeight:
-                      800,
-                  }}
-                >
-                  {detailContext.title}
-                </Typography>
-
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                >
-                  {detailContext.subtitle ??
-                    `${versionItemsTotal} Task(s) no detalhamento`}
-                </Typography>
-              </Box>
-
-              <IconButton
-                size="small"
-                onClick={
-                  closeDetail
-                }
-                aria-label="Fechar"
-              >
-                ✕
-              </IconButton>
-            </Stack>
-
-            <Box sx={{ mt: 2 }}>
-              <ExportTicketsButton
-                tickets={versionItems.map((item) => ({ ...item, taskNumber: item.id, taskStatus: item.state }))}
-                title={detailContext.title}
-                subtitle={detailContext.subtitle ?? "Detalhamento de tarefas por versão"}
-              />
-            </Box>
 
             {selectedVersion && (
               <>
@@ -3423,7 +3348,7 @@ export function Versions() {
             </Stack>
           </Box>
         )}
-      </Drawer>
+      </DetailDrawer>
     </>
   );
 }

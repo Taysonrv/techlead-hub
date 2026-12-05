@@ -76,11 +76,11 @@ export const aliareColors = {
 
 export function createAppTheme(mode: PaletteMode = "light") {
   const dark = mode === "dark";
-  const background = dark ? "#061522" : aliareColors.background;
-  const paper = dark ? "#0A2030" : aliareColors.paper;
-  const border = dark ? "rgba(92,164,188,.20)" : aliareColors.border;
-  const text = dark ? "#EAF6F4" : aliareColors.text;
-  const textSecondary = dark ? "#9BB8BC" : aliareColors.textSecondary;
+  const background = dark ? "#0B1420" : aliareColors.background;
+  const paper = dark ? "#131E2C" : aliareColors.paper;
+  const border = dark ? "#304055" : aliareColors.border;
+  const text = dark ? "#EDF3FA" : aliareColors.text;
+  const textSecondary = dark ? "#B4C3D4" : aliareColors.textSecondary;
 
   return createTheme({
     palette: {
@@ -116,10 +116,6 @@ export function createAppTheme(mode: PaletteMode = "light") {
           body: {
             margin: 0,
             backgroundColor: background,
-            backgroundImage: dark
-              ? "radial-gradient(circle at 12% 0%, rgba(24,199,122,.13), transparent 30%), radial-gradient(circle at 88% 8%, rgba(41,126,163,.14), transparent 32%), linear-gradient(135deg,#06110E 0%,#071823 48%,#061522 100%)"
-              : "radial-gradient(circle at 92% 0%, rgba(24,199,122,.075), transparent 28%), linear-gradient(180deg, #F8FAFB 0%, #F3F5F6 100%)",
-            backgroundAttachment: "fixed",
             color: text,
           },
           "*": { boxSizing: "border-box" },
@@ -128,8 +124,6 @@ export function createAppTheme(mode: PaletteMode = "light") {
           "button, a, [role='button']": { WebkitTapHighlightColor: "transparent" },
           ".recharts-responsive-container": { minWidth: 0 },
           ".recharts-default-legend": { display: "flex", justifyContent: "center", flexWrap: "wrap", gap: "4px 12px", padding: "8px 0 0" },
-          ".MuiTableContainer-root": { scrollbarWidth: "thin" },
-          ".MuiTableCell-head": { whiteSpace: "nowrap", fontWeight: 750 },
           "@media (prefers-reduced-motion: reduce)": { "*, *::before, *::after": { animationDuration: "0.01ms !important", transitionDuration: "0.01ms !important" } },
           "::selection": { backgroundColor: dark ? "rgba(24,199,122,.32)" : aliareColors.greenLight, color: dark ? "#FFFFFF" : aliareColors.black },
         },
@@ -140,13 +134,12 @@ export function createAppTheme(mode: PaletteMode = "light") {
             position: "relative",
             border: `1px solid ${border}`,
             boxShadow: dark ? "0 6px 20px rgba(0,0,0,.12)" : "0 3px 14px rgba(16,24,40,.045)",
-            borderRadius: 16,
+            borderRadius: "var(--hub-radius-lg)",
             overflow: "hidden",
             backdropFilter: undefined,
             background: paper,
             backgroundColor: paper,
             transition: "border-color .18s ease, box-shadow .18s ease, transform .18s ease, background-color .18s ease",
-            "&::after": dark ? { content: '""', position: "absolute", inset: "0 0 auto", height: 1, background: "linear-gradient(90deg, rgba(24,199,122,.30), rgba(47,141,255,.16), transparent 72%)", pointerEvents: "none" } : undefined,
             "&[role='button']:hover, &:has(.MuiCardActionArea-root):hover": {
               borderColor: dark ? "rgba(70,194,163,.30)" : "rgba(24,199,122,.22)",
               boxShadow: dark ? "0 18px 46px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.035)" : "0 14px 34px rgba(15,23,42,.075)",
@@ -175,7 +168,7 @@ export function createAppTheme(mode: PaletteMode = "light") {
           root: {
             padding: "18px 20px 12px",
             borderBottom: `1px solid ${border}`,
-            ...(dark && { background: "linear-gradient(90deg, rgba(20,53,78,.42), rgba(8,24,41,.08))" }),
+            backgroundColor: "var(--hub-surface-raised)",
           },
           title: { fontWeight: 800, letterSpacing: "-.01em" },
           subheader: { color: textSecondary },
@@ -204,17 +197,9 @@ export function createAppTheme(mode: PaletteMode = "light") {
       MuiDrawer: {
         styleOverrides: {
           paper: {
-            background: dark ? "linear-gradient(180deg,#081D27,#061722)" : paper,
+            backgroundColor: paper,
+            backgroundImage: "none",
             borderColor: border,
-            "&.MuiDrawer-paperAnchorRight": {
-              width: "min(560px, 92vw)", maxWidth: "100vw", boxSizing: "border-box",
-              borderLeft: `1px solid ${dark ? "rgba(69,201,225,.22)" : border}`,
-              boxShadow: dark ? "-24px 0 60px rgba(0,0,0,.32)" : "-18px 0 48px rgba(16,24,40,.12)",
-              overscrollBehavior: "contain",
-              scrollbarGutter: "stable",
-              "&::before": { content: '""', position: "absolute", inset: "0 auto 0 0", width: 2, background: "linear-gradient(180deg,#18C77A,#22D3EE,transparent 80%)", opacity: dark ? .9 : .5 },
-            },
-            "&.MuiDrawer-paperAnchorRight > .MuiBox-root:first-of-type": { width: "100%", maxWidth: "100%", boxSizing: "border-box" },
           },
         },
       },
@@ -231,11 +216,16 @@ export function createAppTheme(mode: PaletteMode = "light") {
             transition: "transform .16s ease, box-shadow .16s ease, background-color .16s ease, border-color .16s ease",
             "&:hover": { transform: "translateY(-1px)" },
             "&:focus-visible": { outline: "none", boxShadow: dark ? "0 0 0 3px rgba(24,199,122,.14)" : "0 0 0 3px rgba(24,199,122,.12)" },
-            "&.MuiButton-containedPrimary": {
-              background: "linear-gradient(135deg,#18C77A 0%,#0FA968 100%)",
-              color: "#FFFFFF",
-              boxShadow: dark ? "0 7px 20px rgba(24,199,122,.16)" : "0 6px 16px rgba(16,148,91,.16)",
-              "&:hover": { background: "linear-gradient(135deg,#20D487 0%,#10945B 100%)", boxShadow: "0 9px 22px rgba(16,148,91,.20)" },
+            "&.MuiButton-containedPrimary:not(.Mui-disabled)": {
+              backgroundColor: aliareColors.green,
+              color: "#08150F",
+              "&:hover": { backgroundColor: "#16B873" },
+            },
+            "&.MuiButton-textPrimary:not(.Mui-disabled), &.MuiButton-outlinedPrimary:not(.Mui-disabled)": {
+              color: "var(--hub-action-text)",
+            },
+            "&.MuiButton-outlinedPrimary:not(.Mui-disabled)": {
+              borderColor: "color-mix(in srgb, var(--hub-action-text) 45%, transparent)",
             },
           },
           outlined: { borderColor: dark ? "rgba(130,173,216,.28)" : undefined },
@@ -327,30 +317,22 @@ export function createAppTheme(mode: PaletteMode = "light") {
           },
         },
       },
-      MuiTableHead: {
-        styleOverrides: {
-          root: {
-            background: dark ? "linear-gradient(180deg,#0D3440,#0A2935)" : aliareColors.graphite,
-            position: "sticky",
-            top: 0,
-            zIndex: 1,
-            "& .MuiTableCell-head": { color: "#FFFFFF", fontWeight: 750, fontSize: ".76rem", letterSpacing: ".045em", textTransform: "uppercase", borderBottomColor: dark ? "rgba(116,166,216,.18)" : aliareColors.graphite, position: "sticky", top: 0, zIndex: 2 },
-          },
-        },
-      },
       MuiTableContainer: {
         styleOverrides: {
           root: {
-            scrollbarColor: dark ? "#31516E #091827" : undefined,
+            scrollbarWidth: "thin",
+            scrollbarColor: dark ? "#4E6075 #131E2C" : undefined,
             "&::-webkit-scrollbar": { height: 9, width: 9 },
-            "&::-webkit-scrollbar-track": { background: dark ? "#091827" : "#EEF1F3" },
-            "&::-webkit-scrollbar-thumb": { background: dark ? "#31516E" : "#C7CDD3", borderRadius: 99 },
+            "&::-webkit-scrollbar-track": { background: dark ? "#131E2C" : "#EEF1F3" },
+            "&::-webkit-scrollbar-thumb": { background: dark ? "#4E6075" : "#C7CDD3", borderRadius: 99 },
             borderRadius: "var(--hub-radius-md)",
             border: `1px solid ${border}`,
             maxWidth: "100%",
+            minWidth: 0,
             overflowX: "auto",
             overscrollBehaviorX: "contain",
-            ...(dark && { background: "linear-gradient(145deg,rgba(9,34,44,.94),rgba(6,25,36,.97))", boxShadow: "inset 0 1px rgba(255,255,255,.025), 0 12px 28px rgba(0,0,0,.10)" }),
+            backgroundColor: paper,
+            "& .MuiTableBody-root .MuiTableRow-root:last-child .MuiTableCell-root": { borderBottom: 0 },
           },
         },
       },
@@ -362,7 +344,24 @@ export function createAppTheme(mode: PaletteMode = "light") {
             padding: "11px 16px",
             fontSize: ".85rem",
             lineHeight: 1.4,
-            ...(dark && { color: "#DCE9F7" }),
+            verticalAlign: "middle",
+            "@media (max-width: 599.95px)": { padding: "9px 12px" },
+          },
+          head: {
+            position: "sticky",
+            top: 0,
+            zIndex: 2,
+            backgroundColor: "var(--hub-surface-raised)",
+            color: "var(--hub-text-secondary)",
+            fontWeight: 800,
+            fontSize: ".76rem",
+            letterSpacing: ".025em",
+            textTransform: "uppercase",
+            whiteSpace: "nowrap",
+          },
+          body: {
+            maxWidth: 420,
+            overflowWrap: "anywhere",
           },
         },
       },
@@ -371,8 +370,7 @@ export function createAppTheme(mode: PaletteMode = "light") {
           root: {
             transition: "background-color var(--hub-motion-fast) ease",
             "&:nth-of-type(even)": { backgroundColor: dark ? "rgba(112,160,207,.035)" : "rgba(15,23,42,.018)" },
-            "&:hover": { backgroundColor: dark ? "rgba(24,199,122,.075)" : "rgba(24,199,122,.045)" },
-            ...(dark && { transition: "background-color .14s ease, box-shadow .14s ease", "&:hover td:first-of-type": { boxShadow: "inset 2px 0 #18C77A" } }),
+            "&.MuiTableRow-hover:hover": { backgroundColor: dark ? "rgba(121,180,255,.09)" : "rgba(37,99,235,.05)" },
           },
         },
       },
@@ -414,13 +412,26 @@ export function createAppTheme(mode: PaletteMode = "light") {
         },
       },
       MuiTablePagination: {
+        defaultProps: {
+          labelRowsPerPage: "Registros por página",
+          labelDisplayedRows: ({ from, to, count }) => count === 0 ? "Nenhum registro" : `${from}–${to} de ${count < 0 ? "mais de " + to : count}`,
+          getItemAriaLabel: (type) => ({
+            first: "Primeira página", last: "Última página", next: "Próxima página", previous: "Página anterior",
+          })[type],
+        },
         styleOverrides: {
           root: {
             minHeight: 42,
             borderTop: `1px solid ${border}`,
             "& .MuiTablePagination-toolbar": { minHeight: 42, paddingLeft: 12, paddingRight: 8 },
             "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: ".78rem", color: textSecondary },
-            ...(dark && { backgroundColor: "rgba(6,25,36,.82)", color: textSecondary }),
+            backgroundColor: "var(--hub-surface-raised)",
+            "@media (max-width: 599.95px)": {
+              "& .MuiTablePagination-toolbar": { flexWrap: "wrap", gap: 4, paddingBlock: 4 },
+              "& .MuiTablePagination-spacer": { display: "none" },
+              "& .MuiTablePagination-selectRoot": { margin: 0 },
+              "& .MuiTablePagination-actions": { marginLeft: "auto" },
+            },
           },
         },
       },

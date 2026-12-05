@@ -1,6 +1,8 @@
 import type { Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { WorkspaceService } from "../services/WorkspaceService";
+import { isWeeklyQualityTime, weeklyQualityDays, weeklyQualityIssues } from "../domain/WeeklyQualityRules";
+import { weeklyQualityReviewService } from "../services/WeeklyQualityReviewService";
 
 export class WorkspaceController {
   private readonly service = new WorkspaceService();
@@ -52,8 +54,32 @@ export class WorkspaceController {
       user: typeof request.query.user === "string" ? request.query.user.trim() : null,
       issue: typeof request.query.issue === "string" ? request.query.issue.trim() : null,
       search: typeof request.query.search === "string" ? request.query.search.trim() : null,
+      page: typeof request.query.page === "string" ? Number(request.query.page) : undefined,
       exportAll: request.query.exportAll === "true",
+      summaryOnly: request.query.summaryOnly === "true",
     }));
+
+  public weeklyQualityReview = async (request: AuthenticatedRequest, response: Response) => {
+    const requestedPage = Number(request.query.page);
+    const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+    const issue = weeklyQualityIssues.find(key => key === request.query.issue);
+    return response.json(await weeklyQualityReviewService.forUser(request.auth!.userId, page, issue));
+  };
+
+  public weeklyQualitySchedule = async (request: AuthenticatedRequest, response: Response) => {
+    const role = request.auth!.role;
+    return response.json(await weeklyQualityReviewService.scheduleStatus(role === "ADMIN" || role === "COORDENADOR"));
+  };
+
+  public updateWeeklyQualitySchedule = async (request: AuthenticatedRequest, response: Response) => {
+    const { enabled, time } = request.body ?? {};
+    const days = request.body?.days === undefined ? undefined : weeklyQualityDays(request.body.days);
+    if (typeof enabled !== "boolean" || !isWeeklyQualityTime(time)) {
+      return response.status(400).json({ message: "Informe um horário válido no formato HH:mm." });
+    }
+    if (days === null) return response.status(400).json({ message: "Selecione pelo menos um dia da semana válido." });
+    return response.json(await weeklyQualityReviewService.updateSchedule({ enabled, time, days }, request.auth!.userId));
+  };
 
   public ticketDetail = async (request: AuthenticatedRequest, response: Response) => {
     const userId = request.auth?.userId;

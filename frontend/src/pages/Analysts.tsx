@@ -1,3 +1,4 @@
+import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
 import { AsyncState } from "../components/AsyncState";
@@ -14,9 +15,7 @@ import {
   Chip,
   CircularProgress,
   Divider,
-  Drawer,
   FormControl,
-  IconButton,
   InputLabel,
   MenuItem,
   Select,
@@ -57,7 +56,6 @@ import { useFilters } from "../context/FiltersContext";
 import { PeriodFilter } from "../components/PeriodFilter";
 import { PageHeader } from "../components/PageHeader";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
 import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
 import { ExecutiveSection } from "../components/ExecutiveSection";
 import { aliareColors } from "../theme/theme";
@@ -4100,128 +4098,25 @@ export function Analysts() {
           DRAWER - LISTA DE TICKETS
       ================================================ */}
 
-      <Drawer
-        anchor="right"
-        open={
-          Boolean(
-            drilldown
-          ) &&
-          !selectedTicket
-        }
-        onClose={() =>
-          setDrilldown(null)
-        }
-      slotProps={{ paper: { sx: detailDrawerPaperSx } }}
+      <DetailDrawer
+        open={Boolean(drilldown) && !selectedTicket}
+        onClose={() => setDrilldown(null)}
+        title={drilldown?.title ?? "Atendimentos"}
+        subtitle={drilldown?.subtitle}
+        actions={drilldown && <>
+          <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise por analista"} /></Box>
+          <Button size="small" onClick={() => navigate("/tickets")}>Ir para Tickets</Button>
+        </>}
       >
-        <Box
-          sx={{
-            width: "100%",
-            p: 2.5,
-          }}
-        >
-          {drilldown && (
-            <>
-              <Stack
-                direction="row"
-                spacing={2}
-                sx={{
-                  justifyContent:
-                    "space-between",
-
-                  alignItems:
-                    "flex-start",
-                }}
-              >
-                <Box>
-                  <Typography
-                    variant="h6"
-                   sx={{ fontWeight: 800 }}
-                  >
-                    {
-                      drilldown.title
-                    }
-                  </Typography>
-
-                  {drilldown.subtitle && (
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                    >
-                      {
-                        drilldown.subtitle
-                      }
-                    </Typography>
-                  )}
-                </Box>
-
-                <IconButton
-                  size="small"
-                  onClick={() =>
-                    setDrilldown(
-                      null
-                    )
-                  }
-                >
-                  ✕
-                </IconButton>
-              </Stack>
-
-              <Stack
-                direction="row"
-                spacing={1}
-                sx={{
-                  mt: 2,
-                  mb: 2,
-                  alignItems:
-                    "center",
-                }}
-              >
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={`${drilldown.tickets.length} ticket(s)`}
-                />
-
-                <Button
-                  size="small"
-                  onClick={() =>
-                    navigate(
-                      "/tickets"
-                    )
-                  }
-                >
-                  Ir para Tickets
-                </Button>
-              </Stack>
-
-              <ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise por analista"} />
-
-              <Divider sx={{ mt: 1 }} />
-
-              {drilldown.tickets.length ===
-                0 && (
-                <Alert
-                  severity="info"
-                  sx={{
-                    mt: 2,
-                  }}
-                >
-                  Nenhum ticket encontrado.
-                </Alert>
-              )}
-
-              <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets} onSelect={(ticket)=>setSelectedTicket(ticket)} onOpen={(ticket)=>openMovideskTicket(ticket)} />
-            </>
-          )}
-        </Box>
-      </Drawer>
+        {drilldown && <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
+          onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
+      </DetailDrawer>
 
       {/* ===============================================
           DRAWER - DETALHE
       ================================================ */}
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={Boolean(
           selectedTicket
         )}
@@ -4230,62 +4125,12 @@ export function Analysts() {
             null
           )
         }
-      slotProps={{ paper: { sx: detailDrawerPaperSx } }}
+        title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
+        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
       >
-        <Box
-          sx={{
-            width: "100%",
-            minWidth: 0,
-            boxSizing: "border-box",
-
-            p: 2.5,
-          }}
-        >
+        <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
             <>
-              <Stack
-                direction="row"
-                sx={{
-                  justifyContent:
-                    "space-between",
-
-                  alignItems:
-                    "flex-start",
-
-                  gap: 2,
-                }}
-              >
-                <Box>
-                  <Typography
-                    variant="h6"
-                   sx={{ fontWeight: 800 }}
-                  >
-                    Ticket #
-                    {
-                      selectedTicket.movideskId
-                    }
-                  </Typography>
-
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                  >
-                    {selectedTicket.protocol ??
-                      "Sem protocolo"}
-                  </Typography>
-                </Box>
-
-                <IconButton
-                  size="small"
-                  onClick={() =>
-                    setSelectedTicket(
-                      null
-                    )
-                  }
-                >
-                  ✕
-                </IconButton>
-              </Stack>
 
               <Stack
                 direction="row"
@@ -4531,57 +4376,22 @@ export function Analysts() {
             </>
           )}
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={Boolean(azureDrilldown)}
         onClose={() =>
           setAzureDrilldown(null)
         }
-      slotProps={{ paper: { sx: detailDrawerPaperSx } }}
+        eyebrow="Desenvolvimento"
+        title={azureDrilldown?.title ?? "Tarefas do recorte"}
+        subtitle={azureDrilldown && [azureDrilldown.subtitle, azureDrilldown.items.length + " tarefa(s)"].filter(Boolean).join(" · ")}
+        actions={azureDrilldown && <Box><ExportTicketsButton tickets={azureDrilldown.items.map(item => ({ ...item, taskNumber: item.id, taskStatus: item.state }))} title={azureDrilldown.title} subtitle={azureDrilldown.subtitle ?? "Tasks Azure por analista"} /></Box>}
       >
-        <Box
-          sx={{
-            width: "100%",
-            minWidth: 0,
-            boxSizing: "border-box",
-            p: 2.5,
-          }}
-        >
+        <Box sx={{ minWidth: 0 }}>
           {azureDrilldown && (
             <>
-              <Stack
-                direction="row"
-                spacing={1}
-                sx={{
-                  justifyContent: "space-between",
-                  alignItems: "flex-start",
-                }}
-              >
-                <Box>
-                  <Typography variant="h6" sx={{ fontWeight: 800 }}>
-                    {azureDrilldown.title}
-                  </Typography>
 
-                  {azureDrilldown.subtitle && (
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>
-                      {azureDrilldown.subtitle}
-                    </Typography>
-                  )}
-
-                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.4 }}>
-                    {azureDrilldown.items.length} Task(s) única(s)
-                  </Typography>
-                </Box>
-
-                <IconButton size="small" onClick={() => setAzureDrilldown(null)}>
-                  ✕
-                </IconButton>
-              </Stack>
-
-              <ExportTicketsButton tickets={azureDrilldown.items.map((item) => ({ ...item, taskNumber: item.id, taskStatus: item.state }))} title={azureDrilldown.title} subtitle={azureDrilldown.subtitle ?? "Tasks Azure por analista"} />
-              <Divider sx={{ my: 2 }} />
 
               <Stack spacing={1}>
                 {azureDrilldown.items.map((item) => (
@@ -4672,10 +4482,9 @@ export function Analysts() {
             </>
           )}
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={
           Boolean(
             productivityDrilldown
@@ -4686,76 +4495,15 @@ export function Analysts() {
             null
           )
         }
-      slotProps={{ paper: { sx: detailDrawerPaperSx } }}
+        eyebrow="Desenvolvimento"
+        title={productivityDrilldown?.title ?? "Tarefas do recorte"}
+        subtitle={productivityDrilldown && [productivityDrilldown.subtitle, productivityDrilldown.items.length + " tarefa(s)"].filter(Boolean).join(" · ")}
+        actions={productivityDrilldown && <Box><ExportTicketsButton tickets={productivityDrilldown.items.map(item => ({ ...item, taskNumber: item.id, taskStatus: item.state }))} title={productivityDrilldown.title} subtitle={productivityDrilldown.subtitle ?? "Produtividade Azure"} /></Box>}
       >
-        <Box
-          sx={{
-            width: "100%",
-            minWidth: 0,
-            boxSizing: "border-box",
-            p: 2.5,
-          }}
-        >
+        <Box sx={{ minWidth: 0 }}>
           {productivityDrilldown && (
             <>
-              <Stack
-                direction="row"
-                spacing={1}
-                sx={{
-                  justifyContent:
-                    "space-between",
-                  alignItems:
-                    "flex-start",
-                }}
-              >
-                <Box>
-                  <Typography
-                    variant="h6"
-                    sx={{
-                      fontWeight: 800,
-                    }}
-                  >
-                    {productivityDrilldown.title}
-                  </Typography>
 
-                  {productivityDrilldown.subtitle && (
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                      sx={{
-                        mt: 0.35,
-                      }}
-                    >
-                      {productivityDrilldown.subtitle}
-                    </Typography>
-                  )}
-
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{
-                      display: "block",
-                      mt: 0.4,
-                    }}
-                  >
-                    {productivityDrilldown.items.length} Task(s)
-                  </Typography>
-                </Box>
-
-                <IconButton
-                  size="small"
-                  onClick={() =>
-                    setProductivityDrilldown(
-                      null
-                    )
-                  }
-                >
-                  ✕
-                </IconButton>
-              </Stack>
-
-              <ExportTicketsButton tickets={productivityDrilldown.items.map((item) => ({ ...item, taskNumber: item.id, taskStatus: item.state }))} title={productivityDrilldown.title} subtitle={productivityDrilldown.subtitle ?? "Produtividade Azure"} />
-              <Divider sx={{ my: 2 }} />
 
               <Stack
                 spacing={1}
@@ -4925,7 +4673,7 @@ export function Analysts() {
             </>
           )}
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
       <Snackbar
         open={Boolean(copyMessage)}

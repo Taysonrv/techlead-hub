@@ -1,3 +1,4 @@
+import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +12,6 @@ import {
   Checkbox,
   Chip,
   Divider,
-  Drawer,
   FormControl,
   IconButton,
   InputLabel,
@@ -50,7 +50,6 @@ import { PageHeader } from "../components/PageHeader";
 import { AsyncState } from "../components/AsyncState";
 import { ContentState } from "../components/ContentState";
 import { StatusPill } from "../components/StatusPill";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
 import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
 import { aliareColors } from "../theme/theme";
 import {
@@ -1846,17 +1845,15 @@ export function Attention() {
         />
       </Card>
 
-      <Drawer anchor="right" open={Boolean(closureMetric)} onClose={() => setClosureMetric(null)} slotProps={{ paper: { sx: detailDrawerPaperSx } }}>
-        <Box sx={{ width: { xs: "100vw", sm: 560 }, maxWidth: "100vw", p: 2.5, bgcolor: "background.paper", minHeight: "100%", color: "text.primary" }}>
-          <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 1.5 }}>
-            <Box>
-              <Typography variant="overline" color="text.secondary">ATENDIMENTOS · DETALHAMENTO</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 850 }}>{({ openCandidates: "Abertos com indício", closedCandidates: "Já concluídos", enrichedTickets: "Histórico disponível", product: "Produto · abertos", support: "Suporte · abertos" } as Record<string, string>)[closureMetric ?? ""]}</Typography>
-              <Typography variant="body2" color="text.secondary">{closureMetricItems.length} atendimento(s) no recorte</Typography>
-            </Box>
-            <Button onClick={() => setClosureMetric(null)}>Fechar</Button>
-          </Stack>
-          <Button variant="outlined" size="small" sx={{ mb: 2 }} onClick={() => exportClosureList(closureMetricItems)}>Exportar lista filtrada</Button>
+      <DetailDrawer
+        open={Boolean(closureMetric)}
+        onClose={() => setClosureMetric(null)}
+        eyebrow="Atendimentos · Detalhamento"
+        title={closureMetric ? ({ openCandidates: "Abertos com indício", closedCandidates: "Já concluídos", enrichedTickets: "Histórico disponível", product: "Produto · abertos", support: "Suporte · abertos" } as Record<string, string>)[closureMetric] ?? "Atendimentos" : "Atendimentos"}
+        subtitle={closureMetricItems.length + " atendimento(s) no recorte"}
+        actions={<Button variant="outlined" size="small" onClick={() => exportClosureList(closureMetricItems)}>Exportar lista filtrada</Button>}
+      >
+        <Box sx={{ minWidth: 0 }}>
           <Stack spacing={1}>
             {closureMetricItems.slice(0, 200).map((item) => (
               <Box key={item.ticketId} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, p: 1.5 }}>
@@ -1876,20 +1873,17 @@ export function Attention() {
             ))}
           </Stack>
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
-      <Drawer anchor="right" open={Boolean(selectedClosure)} onClose={() => setSelectedClosure(null)}
-        slotProps={{ paper: { sx: detailDrawerPaperSx } }}>
-        <Box sx={{ width: { xs: "100vw", sm: 540 }, maxWidth: "100vw", p: 2.5, color: "text.primary", bgcolor: "background.paper", minHeight: "100%" }}>
+      <DetailDrawer
+        open={Boolean(selectedClosure)}
+        onClose={() => setSelectedClosure(null)}
+        eyebrow="Solicitação de encerramento · Cliente"
+        title={selectedClosure ? "Ticket #" + selectedClosure.ticketId : "Atendimento"}
+      >
+        <Box sx={{ minWidth: 0 }}>
           {selectedClosure && (
             <Stack spacing={2.25}>
-              <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "flex-start", borderBottom: "1px solid", borderColor: "divider", pb: 1.5 }}>
-                <Box>
-                  <Typography variant="overline" color="text.secondary">Solicitação de encerramento · Cliente</Typography>
-                  <Typography variant="h6" sx={{ fontWeight: 850, letterSpacing: "-.02em" }}>Ticket #{selectedClosure.ticketId}</Typography>
-                </Box>
-                <Button size="small" onClick={() => setSelectedClosure(null)}>Fechar</Button>
-              </Stack>
               <Typography sx={{ fontWeight: 750, fontSize: "1.05rem", lineHeight: 1.4 }}>{selectedClosure.subject}</Typography>
               <Typography variant="body2" color="text.secondary">Equipe atual: {selectedClosure.ownerTeam || selectedClosure.area} · Responsável: {selectedClosure.owner || "Não informado"}</Typography>
               <Chip sx={{ alignSelf: "flex-start" }} size="small" variant="outlined" label={selectedClosure.hasClosureRequest ? "Indício de autorização identificado" : "Sem autorização identificada"} />
@@ -1912,12 +1906,11 @@ export function Attention() {
             </Stack>
           )}
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
       {/* DRAWER DE DETALHE */}
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={Boolean(
           selectedTicket
         )}
@@ -1926,63 +1919,12 @@ export function Attention() {
             null
           )
         }
-      slotProps={{ paper: { sx: detailDrawerPaperSx } }}
+        title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
+        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
       >
-        <Box
-          sx={{
-            width: {
-              xs: 320,
-              sm: 520,
-            },
-
-            p: 2.5,
-          }}
-        >
+        <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
             <>
-              <Stack
-                direction="row"
-                spacing={2}
-                sx={{
-                  justifyContent:
-                    "space-between",
-
-                  alignItems:
-                    "flex-start",
-                }}
-              >
-                <Box>
-                  <Typography
-                    variant="h6"
-                   sx={{ fontWeight: 800 }}>
-                    Ticket #
-                    {
-                      selectedTicket.movideskId
-                    }
-                  </Typography>
-
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                  >
-                    {selectedTicket.protocol ??
-                      "Sem protocolo"}
-                  </Typography>
-                </Box>
-
-                <IconButton
-                  size="small"
-                  aria-label="Fechar detalhes"
-                  title="Fechar"
-                  onClick={() =>
-                    setSelectedTicket(
-                      null
-                    )
-                  }
-                >
-                  ✕
-                </IconButton>
-              </Stack>
 
               <Stack
                 direction="row"
@@ -2548,7 +2490,7 @@ export function Attention() {
             </>
           )}
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
       <Snackbar
         open={Boolean(copyMessage)}

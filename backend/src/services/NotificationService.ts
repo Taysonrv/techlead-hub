@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { filterKnownProblemsToScope } from "./KnownProblemScopeService";
-import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
+import { scopedAzureNotificationWhere, scopedAzureWhere, scopedTicketWhere, supportCreatorNames } from "../domain/OperationalScope";
+import { canAccessRoutine } from "../middlewares/roleMiddleware";
+import { weeklyQualityReviewService } from "./WeeklyQualityReviewService";
 import {
   prisma,
 } from "../database/prisma";
@@ -176,6 +178,8 @@ export class NotificationService {
           name: true,
           email: true,
           username: true,
+          role: true,
+          permissions: true,
         },
       });
 
@@ -189,15 +193,14 @@ export class NotificationService {
     const since = new Date();
     since.setDate(since.getDate() - 45);
 
+    const identityName = { in: [...new Set([user.name, ...supportCreatorNames(user.name)])], mode: "insensitive" as const };
+
     const relatedTickets =
       await prisma.ticket.findMany({
         where: scopedTicketWhere({
           AND: [
             {
-              owner: {
-                equals: user.name,
-                mode: "insensitive",
-              },
+              owner: identityName,
             },
             { isDeleted: false },
             { baseStatus: { in: ["New", "InAttendance", "Stopped"] } },
@@ -228,18 +231,8 @@ export class NotificationService {
 
     const identities = [
       ...(followedRows.length ? [{ id: { in: followedRows.map(row => row.workItemId) } }] : []),
-      {
-        createdByName: {
-          equals: user.name,
-          mode: "insensitive" as const,
-        },
-      },
-      {
-        assignedToName: {
-          equals: user.name,
-          mode: "insensitive" as const,
-        },
-      },
+      { createdByName: identityName },
+      { assignedToName: identityName },
       ...(user.email
         ? [
             {
@@ -270,7 +263,7 @@ export class NotificationService {
     const [workItems, versions, chatMentions, rawKnownProblems, meetingNotifications] =
       await Promise.all([
         prisma.azureWorkItem.findMany({
-          where: scopedAzureWhere({
+          where: scopedAzureNotificationWhere({
             AND: [
               { OR: identities },
               {
@@ -484,8 +477,12 @@ export class NotificationService {
       path: "/chat",
     }));
 
-    const [preferences, teamActionNotifications] = await Promise.all([this.preferences(userId), this.teamActionNotificationsForUser(userId, user.name)]);
-    const notifications = [...teamActionNotifications, ...onlineNotifications, ...meetingNotifications, ...knownProblemNotifications, ...operationalAlerts, ...mentionNotifications, ...itemNotifications, ...followedNotifications, ...versionNotifications]
+    const [preferences, teamActionNotifications, reviewDigests] = await Promise.all([
+      this.preferences(userId),
+      this.teamActionNotificationsForUser(userId, user.name),
+      canAccessRoutine(user, "data-quality") ? weeklyQualityReviewService.recentDigestsForUser(userId) : [],
+    ]);
+    const regularNotifications = [...teamActionNotifications, ...onlineNotifications, ...meetingNotifications, ...knownProblemNotifications, ...operationalAlerts, ...mentionNotifications, ...itemNotifications, ...followedNotifications, ...versionNotifications]
       .filter((item) =>
         item.kind === "USER_ONLINE" || item.kind === "CHAT_MENTION" || item.kind === "OPERATION_ALERT" || item.kind === "KNOWN_PROBLEM" || item.kind === "MEETING_REMINDER" || item.kind === "TEAM_ACTION"
           ? true
@@ -498,7 +495,21 @@ export class NotificationService {
       .sort((left, right) =>
         right.occurredAt.getTime() - left.occurredAt.getTime(),
       )
-      .slice(0, 50);
+      .slice(0, 50 - reviewDigests.length);
+
+    const notifications = [...regularNotifications];
+    for (const digest of reviewDigests) {
+      const date = digest.scheduledDate.toISOString().slice(0, 10);
+      notifications.push({
+        key: `weekly-quality:${date}`,
+        kind: "OPERATION_ALERT",
+        title: "Revisão de pendências · Qualidade Operacional",
+        message: `Sua fila tinha ${digest.pendingItems} registro(s) e ${digest.issues} pendência(s) na revisão de ${date.split("-").reverse().join("/")}. Abra para consultar os casos atuais.`,
+        occurredAt: digest.run.publishedAt,
+        path: "/pendencias-riscos/qualidade?review=mine",
+      });
+    }
+    if (reviewDigests.length) notifications.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
 
     // Read status is needed only for the items sent to the client. Avoid
     // loading a user's entire read-key history on every notification poll.

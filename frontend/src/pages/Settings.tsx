@@ -752,14 +752,23 @@ export function Settings() {
             )}
             <Typography variant="body2" color="text.secondary">Versões e disponibilidade do ambiente compartilhado entre Web e Desktop.</Typography>
             <Divider sx={{ my: 2 }} />
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(5, 1fr)" }, gap: 1.5 }}>
-              {[['Aplicação', diagnostics?.status], ['Versão', diagnostics?.appVersion], ['Ambiente', diagnostics?.runtime], ['Banco', diagnostics?.database?.status], ['Latência', diagnostics ? `${diagnostics.database.latencyMs} ms` : null]].map(([label, value]) => <Box key={label}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography sx={{ fontWeight: 750 }}>{value ?? "—"}</Typography></Box>)}
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", md: "repeat(5, minmax(0, 1fr))" }, gap: 1.5 }}>
+              {[
+                ["Aplicação", diagnostics?.status],
+                ["Versão", diagnostics?.appVersion],
+                ["Ambiente", diagnostics?.runtime],
+                ["Banco", diagnostics?.database?.status],
+                ["Latência", diagnostics?.database?.latencyMs == null ? null : `${diagnostics.database.latencyMs} ms`],
+              ].map(([label, value]) => <Box key={label}>
+                <Typography variant="caption" color="text.secondary">{label}</Typography>
+                <Typography sx={{ fontWeight: 750, overflowWrap: "anywhere" }}>{value ?? "—"}</Typography>
+              </Box>)}
             </Box>
           </CardContent>
         </Card>
 
         {isAdmin && <Box component="details" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5, overflow: "hidden", "& summary": { cursor: "pointer", px: 2.5, py: 1.5, fontWeight: 750, bgcolor: "background.paper" } }}>
-          <Box component="summary">Sessões e dispositivos · ${sessions.length} ativa(s) · Administração avançada</Box>
+          <Box component="summary">Sessões e dispositivos · {sessions.length} {sessions.length === 1 ? "sessão ativa" : "sessões ativas"}</Box>
         <Card elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}>
           <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
             <Stack direction={{ xs: "column", sm: "row" }} sx={{ justifyContent: "space-between", gap: 1 }}><Box><Typography sx={{ fontWeight: 800 }}>Sessões ativas</Typography><Typography variant="body2" color="text.secondary">Um usuário não pode utilizar Web e Desktop simultaneamente. Sessões inativas expiram conforme a política do servidor.</Typography></Box><Stack direction="row" spacing={1} useFlexGap sx={{flexWrap:"wrap"}}><Chip label={`${sessions.length} ativa(s)`} color="success" variant="outlined" />{diagnostics?.sessionPolicy?.idleTimeoutMinutes ? <Chip label={`Expiração · ${diagnostics.sessionPolicy.idleTimeoutMinutes} min`} variant="outlined" /> : null}</Stack></Stack>
@@ -854,7 +863,7 @@ export function Settings() {
           <TextField fullWidth type="password" label="Nova chave WeatherAPI" value={form.weatherApiKey} disabled={!isAdmin}
             onChange={event=>updateField("weatherApiKey",event.target.value)} autoComplete="new-password"
             placeholder={configuration?.weatherConfigured?"Chave configurada · valor oculto":"Não configurada"}
-            helperText={configuration?.weatherCredentialSource==="environment"?"Chave somente no ambiente deste serviço. Salve uma chave central para disponibilizar também nas instalações Desktop.":"Validada ao salvar e armazenada criptografada no banco. Não é incorporada ao instalador."}/>
+            helperText={configuration?.weatherCredentialSource==="environment"?"O backend tenta compartilhar a chave deste ambiente ao iniciar. O Desktop precisa acessar o mesmo banco e usar a chave de configuração do Hub.":"A chave é validada ao salvar e fica criptografada no banco compartilhado."}/>
         </CardContent></Card>
         <Card
           elevation={0}
@@ -1024,13 +1033,13 @@ export function Settings() {
 
               <FormControlLabel
                 control={<Switch disabled={!isAdmin} checked={teamsWorkflowForm.taskCreatedEnabled} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskCreatedEnabled: event.target.checked }))} />}
-                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Task Azure criada pelo N3</Typography><Typography variant="caption" color="text.secondary">Somente tasks vinculadas a atendimento</Typography></Box>}
+                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Apoio ou correção criada no Azure</Typography><Typography variant="caption" color="text.secondary">Tayson, Renan, Alan e Luiz Antônio · com vínculo Movidesk</Typography></Box>}
               />
               <TextField disabled={!isAdmin} type="password" autoComplete="new-password" label="URL do Workflow de tasks criadas" value={teamsWorkflowForm.taskCreatedWebhookUrl} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskCreatedWebhookUrl: event.target.value }))} placeholder={configuration?.teamsWorkflows?.taskCreatedWebhookConfigured ? "Configurada · valor oculto" : "Não configurada"} helperText={configuration?.teamsWorkflows?.taskCreatedWebhookConfigured ? "URL já configurada; valor oculto." : "URL HTTPS fornecida pelo Workflow do Teams."} />
 
               <FormControlLabel
                 control={<Switch disabled={!isAdmin} checked={teamsWorkflowForm.taskRegistroEnabled} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskRegistroEnabled: event.target.checked }))} />}
-                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Task retornou para Registro</Typography><Typography variant="caption" color="text.secondary">Cada retorno observado avisa o grupo N3</Typography></Box>}
+                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Apoio ou correção retornou para Registro</Typography><Typography variant="caption" color="text.secondary">Retornos dos quatro analistas no grupo N3</Typography></Box>}
               />
               <TextField disabled={!isAdmin} type="password" autoComplete="new-password" label="URL do Workflow do N3 · Registro" value={teamsWorkflowForm.taskRegistroWebhookUrl} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskRegistroWebhookUrl: event.target.value }))} placeholder={configuration?.teamsWorkflows?.taskRegistroWebhookConfigured ? "Configurada · valor oculto" : "Não configurada"} helperText={configuration?.teamsWorkflows?.taskRegistroWebhookConfigured ? "URL já configurada; valor oculto." : "URL HTTPS fornecida pelo Workflow específico do N3."} />
             </Box>

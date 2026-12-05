@@ -23,7 +23,9 @@ import {
   DialogContent,
   DialogTitle,
   Chip,
+  useMediaQuery,
 } from "@mui/material";
+import type { Theme } from "@mui/material/styles";
 
 import {
   AutoFixHighOutlined,
@@ -77,6 +79,7 @@ import type {
   MouseEvent,
   ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 import {
   NavLink,
@@ -112,6 +115,7 @@ import { readFavorites, toggleFavorite, type Favorite } from "../utils/favorites
 ========================================================= */
 
 export const drawerWidth = 256;
+const compactSidebarWidth = 76;
 
 /* =========================================================
    TIPOS
@@ -134,7 +138,7 @@ type PendingUsersResponse = {
    SIDEBAR
 ========================================================= */
 
-export function Sidebar() {
+export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement | null }) {
   const navigate =
     useNavigate();
 
@@ -175,18 +179,28 @@ export function Sidebar() {
   }, [userId]);
 
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+  const narrowViewport = useMediaQuery((theme: Theme) => theme.breakpoints.down("sm"), { noSsr: true });
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
     try { return window.localStorage.getItem("techlead-hub.sidebar-collapsed") === "true"; }
     catch { return false; }
   });
+  const sidebarCollapsed = narrowViewport ? !mobileExpanded : desktopCollapsed;
+  const sidebarWidth = sidebarCollapsed ? compactSidebarWidth : drawerWidth;
+  const mobileDrawerOpen = narrowViewport && mobileExpanded;
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed((previous) => !previous);
-  }, []);
+    if (narrowViewport) setMobileExpanded(previous => !previous);
+    else setDesktopCollapsed(previous => !previous);
+  }, [narrowViewport]);
 
   useEffect(() => {
-    try { window.localStorage.setItem("techlead-hub.sidebar-collapsed", String(sidebarCollapsed)); }
+    setMobileExpanded(false);
+  }, [location.key, narrowViewport]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem("techlead-hub.sidebar-collapsed", String(desktopCollapsed)); }
     catch { /* armazenamento opcional */ }
-  }, [sidebarCollapsed]);
+  }, [desktopCollapsed]);
 
   // Atalho opcional de navegação: Alt+M alterna o menu sem interferir nos campos.
   useEffect(() => {
@@ -695,11 +709,15 @@ export function Sidebar() {
 
   return (
     <>
+      {mobileDrawerOpen && <Box aria-hidden sx={{ flex: `0 0 ${compactSidebarWidth}px` }} />}
       <Drawer
-      variant="permanent"
+      variant={mobileDrawerOpen ? "temporary" : "permanent"}
+      open={mobileDrawerOpen}
+      onClose={() => setMobileExpanded(false)}
+      slotProps={{ paper: mobileDrawerOpen ? { "aria-label": "Menu de navegação" } : undefined }}
       className={sidebarCollapsed ? "techlead-sidebar techlead-sidebar--collapsed" : "techlead-sidebar"}
       sx={{
-        width: sidebarCollapsed ? 76 : drawerWidth,
+        width: narrowViewport ? compactSidebarWidth : sidebarWidth,
 
         flexShrink:
           0,
@@ -711,7 +729,8 @@ export function Sidebar() {
           {
             // O contêiner muda o espaço do conteúdo uma vez por clique; só o
             // painel visual anima, sem redimensionar os gráficos a cada quadro.
-            width: sidebarCollapsed ? 76 : drawerWidth,
+            width: sidebarWidth,
+            maxWidth: "100vw",
             transition: "width 240ms cubic-bezier(0.22, 1, 0.36, 1)",
 
             boxSizing:
@@ -1207,21 +1226,11 @@ export function Sidebar() {
 
       <BugReportDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
 
-      {user && (
+      {user && controlsContainer && createPortal(
         <Box
           id="global-user-controls"
-          sx={{
-            position: "fixed",
-            top: 14,
-            right: 20,
-            zIndex: (theme) => theme.zIndex.appBar + 1,
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-          }}
+          sx={{ display: "contents" }}
         >
-          <Box id="global-calendar-slot" sx={{ display: "flex", alignItems: "center", gap: 1 }} />
-
           <TopBarActionButton
             title="Chat"
             aria-label="Abrir chat"
@@ -1235,6 +1244,7 @@ export function Sidebar() {
 
           <Button
             id="profile-menu-button"
+            aria-label={`Menu do perfil de ${user.name}`}
             aria-controls={
               profileMenuOpen
                 ? "profile-menu"
@@ -1258,9 +1268,11 @@ export function Sidebar() {
               />
             }
             sx={{
-              minHeight: 46,
-              px: 1,
-              py: 0.55,
+              minHeight: { xs: 38, sm: 44 },
+              minWidth: { xs: 38, sm: 0 },
+              px: { xs: .3, sm: .9 },
+              py: { xs: .25, sm: .45 },
+              flexShrink: 0,
               borderRadius: 2,
               border: "1px solid",
               borderColor: profileMenuOpen
@@ -1278,6 +1290,7 @@ export function Sidebar() {
                 boxShadow: "0 8px 28px rgba(0,0,0,0.10)",
               },
               "& .MuiButton-endIcon": {
+                display: { xs: "none", sm: "inline-flex" },
                 ml: 0.5,
               },
             }}
@@ -1431,7 +1444,8 @@ export function Sidebar() {
               {loggingOut ? "Saindo..." : "Sair"}
             </MuiMenuItem>
           </Menu>
-        </Box>
+        </Box>,
+        controlsContainer,
       )}
     </>
   );

@@ -9,6 +9,7 @@ import {
   shouldAlertForMovideskSubject,
 } from "./MovideskAlertMatcher";
 import { enqueueNewSupportTicket } from "./TeamsWorkflowEvents";
+import { systemConfigurationService } from "./SystemConfigurationService";
 import { isInOperationalSimerSupportPortfolio } from "../domain/OperationalScope";
 
 type JsonObject = Record<string, unknown>;
@@ -83,6 +84,7 @@ export class MovideskJsonImportService {
     }
 
     const source = options.source ?? "MOVIDESK_JSON";
+    if (options.workflowEventSince) await systemConfigurationService.refreshTeamsWorkflows();
     const fileHash = options.fileHash ?? crypto.createHash("sha256").update(fileBuffer).digest("hex");
     const batchId = crypto.randomUUID();
     const importRun = await prisma.importRun.create({

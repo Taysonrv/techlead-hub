@@ -1,5 +1,11 @@
+import { DetailDrawer } from "../components/DetailDrawer";
+import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
 import { ClientExecutiveReportPanel } from "../components/BomJesusReportPanel";
+import { CoordinationFilters } from "../components/CoordinationFilters";
+import { CoordinationSlaCoverage, type CoordinationSlaDataQuality } from "../components/CoordinationSlaCoverage";
+import { CoordinationSlaTrend } from "../components/CoordinationSlaTrend";
+import { ExecutiveSection } from "../components/ExecutiveSection";
 import { AsyncState } from "../components/AsyncState";
 import { ContentState } from "../components/ContentState";
 import {
@@ -13,16 +19,17 @@ import {
   CardContent,
   Chip,
   CircularProgress,
-  Drawer,
   Divider,
   Button,
   LinearProgress,
-  TextField,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
   useTheme,
+  useMediaQuery,
   Tooltip,
   Stack,
   Typography,
@@ -31,13 +38,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { KpiCard } from "../components/KpiCard";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
-import { DetailFieldGrid, DetailPanelHeader, DetailSection } from "../components/DetailPanel";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
+import { DetailFieldGrid, DetailSection } from "../components/DetailPanel";
+import { analyticalPanelSx } from "../theme/layoutTokens";
 import { PageHeader } from "../components/PageHeader";
 import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { api, getApiErrorMessage } from "../services/api";
 import { aliareColors } from "../theme/theme";
-import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, ReferenceLine, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
+import { coordinationRangeDays, defaultCoordinationFilters, formatCoordinationRange, type CoordinationFilterValues } from "../utils/coordinationPeriod";
+import { formatSlaCompliance as rateLabel, resolveCoordinationSlaHealth, slaComplianceRate, type CoordinationSlaHealth } from "../utils/coordinationSlaHealth";
+import type { CoordinationSlaMeasurement, SlaMonthlyTrend } from "../utils/coordinationSlaTrend";
+import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 
 type Data = {
   generatedAt: string;
@@ -72,6 +82,7 @@ type Data = {
 
 type CsatOverview = {
   periodDays: number;
+  period?: { start: string; end: string | null };
   summary: { responses: number; average: number; positivePct: number; comments: number };
   distribution: Array<{ value: number; count: number }>;
   monthly: Array<{ month: string; responses: number; average: number; positivePct: number }>;
@@ -84,7 +95,7 @@ type CsatOverview = {
 type IntegrationHealth = { tickets: number; linkedTasks: number; azureItems: number; csatResponses: number; catalogServices: number; taskLinkCoveragePct: number; serviceCoveragePct: number; causeCoveragePct: number; businessAreaCoveragePct: number; latestCsatSyncAt: string | null; latestCsatResponseAt: string | null; latestCatalogSyncAt: string | null; sources: Record<string,string> };
 type IntegrationDetailRecord = {
   total: number; loaded: number; truncated: boolean;
-  tickets: Array<{movideskId:number; protocol:string|null; subject:string; status:string; urgency:string|null; client:string|null; owner:string|null; createdDate:string; lastUpdate:string|null; taskNumber:number|null; taskStatus:string|null; taskTitle:string|null; service:string|null; serviceFirstLevel:string|null; serviceSecondLevel:string|null; serviceThirdLevel:string|null; category:string|null; cause:string|null; workItem?:{id:number;title:string;state:string;remoteUrl:string|null}|null}>;
+  tickets: Array<{movideskId:number; protocol:string|null; subject:string; status:string; baseStatus?:string|null; urgency:string|null; client:string|null; owner:string|null; createdDate:string; lastUpdate:string|null; taskNumber:number|null; taskStatus:string|null; taskTitle:string|null; service:string|null; serviceFirstLevel:string|null; serviceSecondLevel:string|null; serviceThirdLevel:string|null; category:string|null; cause:string|null; workItem?:{id:number;title:string;state:string;remoteUrl:string|null}|null}>;
   workItems: Array<{id:number;workItemType:string;title:string;state:string;client:string|null;assignedToName:string|null;movideskTicket:number|null;azureChangedAt:string|null;remoteUrl:string|null}>;
   services: Array<{id:number;name:string;parentServiceId:number|null;defaultCategory:string|null;defaultUrgency:string|null;syncedAt:string;ticketCount:number}>;
 };
@@ -94,41 +105,50 @@ type SlaBreakdown = { total:number; concluded:number; openDevelopment:number; av
 type SlaDevelopment = {
   periodDays: number;
   rule: { taskEndState: string; schedule: string; profile: string; supportStart?:string;supportEnd?:string;factoryStart?:string;factoryEnd?:string };
-  dataQuality: { bugsInPeriod: number; linked: number; linkageRate?:number; missingAzure: number; missingTaskCreatedAt: number; missingPriority: number; invalidTimeline?: number };
-  health?:{score:number;status:"stable"|"attention"|"critical";formula:string;components:Array<{key:string;label:string;score:number;weight:number;detail:string}>;alerts:Array<{severity:"warning"|"error";title:string;detail:string}>};
+  dataQuality: CoordinationSlaDataQuality;
+  health?: CoordinationSlaHealth;
   summary: { bugsWithTask: number; concluded: number; openDevelopment: number; avgSupportMinutes: number; avgFactoryMinutes: number; avgTotalMinutes: number; supportWithinOla: number; factoryWithinOla: number; totalWithinSla: number; openFactoryOverOla?: number; openTotalOverSla?: number };
   byPriority: Array<{ priority: string; total: number; concluded: number; avgSupportMinutes: number; avgFactoryMinutes: number; avgTotalMinutes: number; supportWithinOla: number; factoryWithinOla: number; totalWithinSla: number; rows:number[] }>;
-  monthly: Array<{ month: string; label: string; total: number; concluded: number; supportWithinPct: number; factoryWithinPct: number; totalWithinPct: number }>;
+  monthly: SlaMonthlyTrend[];
   owners: Array<SlaBreakdown & { owner:string; rows:number[] }>;
   clients: Array<SlaBreakdown & { client:string; rows:number[] }>;
   outliers: { total: number; support: number; factory: number; totalSla: number; critical: number; top: Array<SlaRow> };
   rows: SlaRow[];
 };
 
-type SlaRow = { movideskId:number; subject:string; client:string|null; owner:string; taskNumber:number; taskTitle?:string|null; taskState?:string|null; urgency:string; supportMinutes:number; factoryMinutes:number|null; totalMinutes:number|null; supportPct:number; factoryPct:number|null; totalPct:number|null; bottleneck:string };
+type SlaRow = CoordinationSlaMeasurement & { subject:string; client:string|null; owner:string; taskNumber:number; taskTitle?:string|null; taskState?:string|null; urgency:string; supportMinutes:number; factoryMinutes:number|null; totalMinutes:number|null; bottleneck:string };
 type CsatDetail = { periodDays:number; total:number; truncated:boolean; items:Array<{ id:string; ticketId:number|null; subject:string; client:string|null; owner:string|null; taskNumber:number|null; service:string; value:number|null; commentary:string|null; responseDate:string|null }> };
 
 type DetailKind = "backlog" | "critical" | "stale" | "dueSoon" | "overdue" | "blocked" | "unassigned" | "analyst" | "service" | "serviceThirdLevel" | "serviceModule" | "serviceClient" | "serviceAnalyst";
 type DetailData = {
   kind: DetailKind; analyst: string | null; total: number; loaded?: number; truncated: boolean;
-  tickets: Array<{ movideskId: number; subject: string; status: string; urgency: string | null; client: string | null; owner: string | null; lastUpdate: string | null; dueDate: string | null; taskNumber: number | null; registeredVersion: string | null; deliveredVersion: string | null; service: string | null; serviceFirstLevel: string | null; serviceSecondLevel: string | null; serviceThirdLevel: string | null; category: string | null; cause: string | null }>;
+  tickets: Array<{ movideskId: number; subject: string; status: string; baseStatus?: string | null; urgency: string | null; client: string | null; owner: string | null; lastUpdate: string | null; dueDate: string | null; taskNumber: number | null; registeredVersion: string | null; deliveredVersion: string | null; service: string | null; serviceFirstLevel: string | null; serviceSecondLevel: string | null; serviceThirdLevel: string | null; category: string | null; cause: string | null }>;
   workItems: Array<{ id: number; workItemType: string; title: string; state: string; client: string | null; assignedToName: string | null; createdByName: string | null; criticality: string | null; blockedProcess: boolean | null; movideskTicket: number | null; registeredVersion: string | null; deliveredVersion: string | null; azureChangedAt: string | null; remoteUrl: string | null }>;
 };
+
+function ticketServicePath(ticket: DetailData["tickets"][number] | IntegrationDetailRecord["tickets"][number]) {
+  return [ticket.serviceFirstLevel, ticket.serviceSecondLevel, ticket.serviceThirdLevel].filter(Boolean).join(" » ") || ticket.service;
+}
+
+const fiveCardGridSx = {
+  gridTemplateColumns: { xs: "minmax(0,1fr)", sm: "repeat(2,minmax(0,1fr))", lg: "repeat(6,minmax(0,1fr))", xl: "repeat(5,minmax(0,1fr))" },
+  "& > *": { gridColumn: { lg: "span 2", xl: "auto" } },
+  "& > :nth-child(n+4)": { gridColumn: { lg: "span 3", xl: "auto" } },
+  "& > :last-child": { gridColumn: { sm: "1 / -1", lg: "span 3", xl: "auto" } },
+} as const;
+const fourCardGridSx = { gridTemplateColumns: { lg: "repeat(4,minmax(0,1fr))" } } as const;
+const mainCardGridSx = {
+  gridTemplateColumns: { xs: "minmax(0,1fr)", sm: "repeat(2,minmax(0,1fr))", lg: "repeat(12,minmax(0,1fr))" },
+  "& > *": { gridColumn: { lg: "span 3" } },
+  "& > :nth-child(n+5)": { gridColumn: { lg: "span 4" } },
+  "& > :last-child": { gridColumn: { sm: "1 / -1", lg: "span 4" } },
+} as const;
 
 export function Coordination() {
   const navigate = useNavigate();
   const theme = useTheme();
+  const compactChart = useMediaQuery(theme.breakpoints.down("sm"));
   const chartColors = [aliareColors.info, aliareColors.green, aliareColors.warning, aliareColors.purple, "#ff6b57", "#22d3ee"];
-  const analyticsPanelSx = {
-    border: "1px solid",
-    borderColor: theme.palette.mode === "dark" ? "rgba(94,151,255,.24)" : "rgba(47,111,237,.14)",
-    borderRadius: 3,
-    background: theme.palette.mode === "dark"
-      ? "linear-gradient(145deg,rgba(12,31,55,.94),rgba(8,22,40,.98))"
-      : "linear-gradient(145deg,rgba(255,255,255,.98),rgba(246,250,255,.98))",
-    boxShadow: theme.palette.mode === "dark" ? "0 18px 48px rgba(0,0,0,.18)" : "0 14px 34px rgba(30,64,175,.06)",
-    overflow: "hidden",
-  } as const;
   const rankingRowSx = {
     justifyContent: "flex-start",
     textTransform: "none",
@@ -149,18 +169,12 @@ export function Coordination() {
   const [detailTitle, setDetailTitle] = useState("");
   const [detailError, setDetailError] = useState("");
   const [details, setDetails] = useState<DetailData | null>(null);
-  const [serviceDays, setServiceDays] = useState(30);
-  const [analyticPeriod, setAnalyticPeriod] = useState<"7d" | "30d" | "60d" | "90d" | "thisMonth" | "lastMonth" | "semester" | "year" | "custom">("thisMonth");
-  const [customStartDate, setCustomStartDate] = useState("");
-  const [customEndDate, setCustomEndDate] = useState("");
-  const [slaDays, setSlaDays] = useState(30);
-  const [slaPeriod, setSlaPeriod] = useState<"thisMonth" | "lastMonth" | "30d" | "custom">("thisMonth");
-  const [slaCustomStart, setSlaCustomStart] = useState("");
-  const [slaCustomEnd, setSlaCustomEnd] = useState("");
+  const [filters, setFilters] = useState(defaultCoordinationFilters);
   const [slaDevelopment, setSlaDevelopment] = useState<SlaDevelopment | null>(null);
-  const [slaLoading, setSlaLoading] = useState(false);
+  const [slaLoading, setSlaLoading] = useState(true);
+  const [slaError, setSlaError] = useState("");
   const [csat, setCsat] = useState<CsatOverview | null>(null);
-  const [csatLoading, setCsatLoading] = useState(false);
+  const [csatLoading, setCsatLoading] = useState(true);
   const [integrationHealth, setIntegrationHealth] = useState<IntegrationHealth | null>(null);
   const [integrationRecords, setIntegrationRecords] = useState<IntegrationDetailRecord | null>(null);
   const [integrationRecordsLoading, setIntegrationRecordsLoading] = useState(false);
@@ -169,69 +183,97 @@ export function Coordination() {
   const [csatDetail, setCsatDetail] = useState<CsatDetail | null>(null);
   const [csatDetailTitle, setCsatDetailTitle] = useState("");
   const [csatDetailLoading, setCsatDetailLoading] = useState(false);
+  const [csatDetailError, setCsatDetailError] = useState("");
   const [integrationDrawerOpen, setIntegrationDrawerOpen] = useState(false);
   const [integrationDetailKey, setIntegrationDetailKey] = useState<"tickets" | "links" | "azure" | "services">("tickets");
   const [slaComponentDetail, setSlaComponentDetail] = useState<{label:string;detail:string;weight:number;score:number}|null>(null);
   const [slaInfoDrawerOpen, setSlaInfoDrawerOpen] = useState(false);
 
-  const analyticParams = useMemo(() => {
-    const now = new Date();
-    const iso = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-    if (analyticPeriod === "custom" && customStartDate && customEndDate && customStartDate <= customEndDate) return { startDate: customStartDate, endDate: customEndDate, days: serviceDays };
-    if (analyticPeriod === "thisMonth") return { startDate: iso(new Date(now.getFullYear(), now.getMonth(), 1)), endDate: iso(now), days: serviceDays };
-    if (analyticPeriod === "lastMonth") return { startDate: iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)), endDate: iso(new Date(now.getFullYear(), now.getMonth(), 0)), days: serviceDays };
-    if (analyticPeriod === "semester") return { startDate: iso(new Date(now.getFullYear(), now.getMonth() < 6 ? 0 : 6, 1)), endDate: iso(now), days: serviceDays };
-    if (analyticPeriod === "year") return { startDate: iso(new Date(now.getFullYear(), 0, 1)), endDate: iso(now), days: serviceDays };
-    const days = analyticPeriod === "7d" ? 7 : analyticPeriod === "30d" ? 30 : analyticPeriod === "60d" ? 60 : 90;
-    return { startDate: iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1))), endDate: iso(now), days: serviceDays };
-  }, [analyticPeriod, customStartDate, customEndDate, serviceDays]);
-
-  const analyticPeriodLabel = ({ "7d":"Últimos 7 dias", "30d":"Últimos 30 dias", "60d":"Últimos 60 dias", "90d":"Últimos 90 dias", thisMonth:"Este mês", lastMonth:"Mês passado", semester:"Este semestre", year:"Este ano", custom:"Personalizado" } as const)[analyticPeriod];
-
+  const { startDate, endDate } = filters;
+  const periodParams = useMemo(() => ({
+    startDate, endDate, days: coordinationRangeDays({ startDate, endDate }),
+  }), [startDate, endDate]);
+  const periodLabel = formatCoordinationRange(filters);
   const summaryRequest = useRef<AbortController | null>(null);
+  const detailRequest = useRef<AbortController | null>(null);
+  const csatDetailRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    detailRequest.current?.abort();
+    csatDetailRequest.current?.abort();
+  }, []);
+
+  function applyFilters(next: CoordinationFilterValues) {
+    if (next.startDate !== startDate || next.endDate !== endDate) {
+      summaryRequest.current?.abort();
+      setLoading(true);
+      setData(null);
+      setCapacity(null);
+      setIntegrationHealth(null);
+      setSlaLoading(true);
+      setSlaDevelopment(null);
+      setSlaError("");
+      setCsatLoading(true);
+      setCsat(null);
+      setSlaDetail(null);
+      setSlaComponentDetail(null);
+      setIntegrationDrawerOpen(false);
+      closeDetails();
+      closeCsatDetails();
+    }
+    setFilters(next);
+  }
+
   const load = useCallback(async (showLoading = false) => {
     summaryRequest.current?.abort();
     const controller = new AbortController();
     summaryRequest.current = controller;
     try {
-      if (showLoading) setLoading(true);
-      setError("");
-      const response = await api.get<Data>("/coordination/summary", { signal: controller.signal, params: { serviceDays: analyticParams.days, startDate: analyticParams.startDate, endDate: analyticParams.endDate } });
-      if (!controller.signal.aborted) setData(response.data);
-      if (!controller.signal.aborted) setRefreshVersion((value) => value + 1);
-    } catch (requestError: unknown) {
+      if (showLoading) {
+        setLoading(true);
+        setError("");
+      }
+      const response = await api.get<Data>("/coordination/summary", {
+        signal: controller.signal, params: { ...periodParams, serviceDays: periodParams.days },
+      });
       if (controller.signal.aborted) return;
-      setError(getApiErrorMessage(requestError, "Não foi possível carregar a central."));
+      setData(response.data);
+      setError("");
+      if (!showLoading) setRefreshVersion(value => value + 1);
+    } catch (requestError: unknown) {
+      if (!controller.signal.aborted && showLoading) {
+        setError(getApiErrorMessage(requestError, "Não foi possível carregar a central."));
+      }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [analyticParams.days, analyticParams.endDate, analyticParams.startDate]);
+  }, [periodParams]);
 
   useEffect(() => {
     void load(true);
     return () => summaryRequest.current?.abort();
   }, [load]);
 
-  useVisiblePolling(() => load(), 120_000);
+  useVisiblePolling(load, 120_000, { refreshOnFocus: false });
 
+  const hasSummary = data !== null;
   useEffect(() => {
-    if (!data) return;
+    if (!hasSummary) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      api.get("/coordination/productivity-capacity", { params: { days: serviceDays || 730 }, signal: controller.signal })
-        .then((response) => setCapacity(response.data))
-        .catch(() => { if (!controller.signal.aborted) setCapacity(null); });
+      api.get("/coordination/productivity-capacity", { params: periodParams, signal: controller.signal })
+        .then(response => { if (!controller.signal.aborted) setCapacity(response.data); })
+        .catch(() => undefined);
     }, 120);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [data, serviceDays, refreshVersion]);
+  }, [hasSummary, periodParams, refreshVersion]);
 
   useEffect(() => {
     const controller = new AbortController();
-    api.get<IntegrationHealth>("/coordination/integration-health", { params: { days: analyticParams.days, startDate: analyticParams.startDate, endDate: analyticParams.endDate }, signal: controller.signal })
-      .then((response) => setIntegrationHealth(response.data))
-      .catch(() => { if (!controller.signal.aborted) setIntegrationHealth(null); });
+    api.get<IntegrationHealth>("/coordination/integration-health", { params: periodParams, signal: controller.signal })
+      .then(response => { if (!controller.signal.aborted) setIntegrationHealth(response.data); })
+      .catch(() => undefined);
     return () => controller.abort();
-  }, [analyticParams.days, analyticParams.endDate, analyticParams.startDate, refreshVersion]);
+  }, [periodParams, refreshVersion]);
 
   useEffect(() => {
     if (!integrationDrawerOpen) return;
@@ -239,43 +281,45 @@ export function Coordination() {
     setIntegrationRecordsLoading(true);
     setIntegrationRecordsError("");
     api.get<IntegrationDetailRecord>("/coordination/integration-details", {
-      params: { kind: integrationDetailKey, days: analyticParams.days, startDate: analyticParams.startDate, endDate: analyticParams.endDate },
+      params: { kind: integrationDetailKey, ...periodParams },
       signal: controller.signal,
-    }).then(response => setIntegrationRecords(response.data))
+    }).then(response => { if (!controller.signal.aborted) setIntegrationRecords(response.data); })
       .catch(requestError => { if (!controller.signal.aborted) { setIntegrationRecords(null); setIntegrationRecordsError(getApiErrorMessage(requestError, "Não foi possível carregar os registros.")); } })
       .finally(() => { if (!controller.signal.aborted) setIntegrationRecordsLoading(false); });
     return () => controller.abort();
-  }, [integrationDrawerOpen, integrationDetailKey, analyticParams.days, analyticParams.endDate, analyticParams.startDate]);
+  }, [integrationDrawerOpen, integrationDetailKey, periodParams]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setSlaLoading(true);
-    const now = new Date();
-    const iso = (date: Date) => [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-");
-    let params: Record<string, string | number> = { days: slaDays };
-    if (slaPeriod === "thisMonth") params = { startDate: iso(new Date(now.getFullYear(), now.getMonth(), 1)), endDate: iso(now) };
-    if (slaPeriod === "lastMonth") params = { startDate: iso(new Date(now.getFullYear(), now.getMonth()-1, 1)), endDate: iso(new Date(now.getFullYear(), now.getMonth(), 0)) };
-    if (slaPeriod === "custom" && slaCustomStart && slaCustomEnd) params = { startDate: slaCustomStart, endDate: slaCustomEnd };
-    api.get<SlaDevelopment>("/coordination/sla-development", { params, signal: controller.signal })
-      .then((response) => setSlaDevelopment(response.data))
-      .catch(() => { if (!controller.signal.aborted) setSlaDevelopment(null); })
+    api.get<SlaDevelopment>("/coordination/sla-development", {
+      params: periodParams, signal: controller.signal,
+    })
+      .then(response => {
+        if (controller.signal.aborted) return;
+        setSlaDevelopment(response.data);
+        setSlaError("");
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setSlaError(getApiErrorMessage(error, "Não foi possível carregar a análise SLA × OLA."));
+      })
       .finally(() => { if (!controller.signal.aborted) setSlaLoading(false); });
     return () => controller.abort();
-  }, [slaDays, slaPeriod, slaCustomStart, slaCustomEnd, refreshVersion]);
+  }, [periodParams, refreshVersion]);
 
   const formatHours = (minutes: number) => minutes ? `${(minutes / 60).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}h` : "—";
   const clampPercent = (value: number) => Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
-  const rate = (within: number, total: number) => total ? clampPercent(Math.round(within / total * 1000) / 10) : 0;
+  const slaHealth = slaDevelopment ? resolveCoordinationSlaHealth(slaDevelopment.health, slaDevelopment.summary) : undefined;
+  const slaAlerts = slaHealth?.alerts.filter(alert => alert.title !== "Cobertura insuficiente") ?? [];
 
   useEffect(() => {
     const controller = new AbortController();
-    setCsatLoading(true);
-    api.get<CsatOverview>("/coordination/csat", { params: { days: serviceDays || 730 }, signal: controller.signal })
-      .then((response) => setCsat(response.data))
-      .catch(() => { if (!controller.signal.aborted) setCsat(null); })
+    api.get<CsatOverview>("/coordination/csat", { params: periodParams, signal: controller.signal })
+      .then(response => { if (!controller.signal.aborted) setCsat(response.data); })
+      .catch(() => undefined)
       .finally(() => { if (!controller.signal.aborted) setCsatLoading(false); });
     return () => controller.abort();
-  }, [serviceDays, refreshVersion]);
+  }, [periodParams, refreshVersion]);
 
   const maximum = useMemo(
     () => Math.max(...(data?.workload.map((item) => item.total) ?? [1]), 1),
@@ -311,22 +355,61 @@ export function Coordination() {
     setSlaDetail({ title, rows:slaDevelopment.rows.filter((row)=>idSet.has(row.movideskId)) });
   }
 
-  async function openCsatDetails(title:string, params:Record<string,string|number>) {
+  function closeCsatDetails() {
+    csatDetailRequest.current?.abort();
+    setCsatDetailTitle("");
+    setCsatDetail(null);
+    setCsatDetailError("");
+    setCsatDetailLoading(false);
+  }
+
+  async function openCsatDetails(title: string, params: Record<string, string | number>) {
+    csatDetailRequest.current?.abort();
+    const controller = new AbortController();
+    csatDetailRequest.current = controller;
+    const { signal } = controller;
+    setCsatDetailTitle(title);
+    setCsatDetail(null);
+    setCsatDetailError("");
+    setCsatDetailLoading(true);
     try {
-      setCsatDetailTitle(title); setCsatDetail(null); setCsatDetailLoading(true);
-      const response=await api.get<CsatDetail>("/coordination/csat/details",{params:{days:serviceDays || 730,...params}});
-      setCsatDetail(response.data);
-    } finally { setCsatDetailLoading(false); }
+      const response = await api.get<CsatDetail>("/coordination/csat/details", { params: { ...periodParams, ...params }, signal });
+      if (!signal.aborted) setCsatDetail(response.data);
+    } catch (error) {
+      if (!signal.aborted) setCsatDetailError(getApiErrorMessage(error, "Não foi possível carregar as avaliações deste período."));
+    } finally {
+      if (!signal.aborted) setCsatDetailLoading(false);
+    }
+  }
+
+  function closeDetails() {
+    detailRequest.current?.abort();
+    setDetailTitle("");
+    setDetails(null);
+    setDetailError("");
+    setDetailLoading(false);
   }
 
   async function openDetails(kind: DetailKind, title: string, analyst?: string, serviceModule?: string, serviceClient?: string, serviceName?: string) {
+    detailRequest.current?.abort();
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    const { signal } = controller;
+    setDetailTitle(title);
+    setDetails(null);
+    setDetailError("");
+    setDetailLoading(true);
     try {
-      setDetailTitle(title); setDetails(null); setDetailError(""); setDetailLoading(true);
-      const response = await api.get<DetailData>("/coordination/details", { params: { kind, analyst, serviceModule, serviceClient, serviceName, serviceDays, limit: 500 } });
-      setDetails(response.data);
-    } catch {
-      setDetailError("Não foi possível carregar este recorte. Tente novamente.");
-    } finally { setDetailLoading(false); }
+      const response = await api.get<DetailData>("/coordination/details", {
+        params: { kind, analyst, serviceModule, serviceClient, serviceName, ...periodParams, serviceDays: periodParams.days, limit: 500 },
+        signal,
+      });
+      if (!signal.aborted) setDetails(response.data);
+    } catch (error) {
+      if (!signal.aborted) setDetailError(getApiErrorMessage(error, "Não foi possível carregar este recorte."));
+    } finally {
+      if (!signal.aborted) setDetailLoading(false);
+    }
   }
 
 
@@ -339,163 +422,167 @@ export function Coordination() {
         meta={data ? `Coordenação: ${data.scope.coordinator} · ${data.scope.analysts.length} analistas · ${data.scope.clients.length} clientes · Atualizado ${new Date(data.generatedAt).toLocaleTimeString("pt-BR")}` : undefined}
       />
 
-      <ClientExecutiveReportPanel />
+      <Stack spacing={2.25} sx={{ minWidth: 0 }}>
+        <CoordinationFilters applied={filters} onApply={applyFilters} />
+        <ClientExecutiveReportPanel filters={filters} />
 
-      <Card variant="outlined" sx={{ overflow: "hidden", borderRadius: 2.5, backgroundColor: "background.paper", mb: 2 }}>
-        <Box sx={{ p: { xs: 1.5, md: 2 }, borderBottom: "1px solid", borderColor: "divider", background: theme.palette.mode === "dark" ? "linear-gradient(110deg,rgba(24,199,122,.055),rgba(47,111,237,.035),transparent)" : "linear-gradient(110deg,rgba(24,199,122,.045),rgba(47,111,237,.025),transparent)" }}>
-          <Stack direction={{ xs: "column", lg: "row" }} spacing={1.25} sx={{ justifyContent: "space-between", alignItems: { lg: "center" } }}>
-            <Box>
-              <Typography sx={{ fontWeight: 900, fontSize: "1rem" }}>Cockpit da coordenação</Typography>
-              <Typography variant="body2" color="text.secondary">Leitura rápida para decidir onde atuar primeiro, com acesso direto aos recortes operacionais.</Typography>
-            </Box>
-            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
-              <FormControl size="small" sx={{minWidth:{xs:"100%",sm:210}}}>
-                <InputLabel id="coordination-period-label">Período</InputLabel>
-                <Select labelId="coordination-period-label" label="Período" value={analyticPeriod} onChange={(event)=>{const value=event.target.value as typeof analyticPeriod;setAnalyticPeriod(value);const days=({"7d":7,"30d":30,"60d":60,"90d":90,thisMonth:30,lastMonth:30,semester:180,year:365,custom:serviceDays} as const)[value];setServiceDays(days);setSlaPeriod("30d");setSlaDays(days);}}>
-                  <MenuItem value="7d">Últimos 7 dias</MenuItem><MenuItem value="30d">Últimos 30 dias</MenuItem><MenuItem value="60d">Últimos 60 dias</MenuItem><MenuItem value="90d">Últimos 90 dias</MenuItem><MenuItem value="thisMonth">Este mês</MenuItem><MenuItem value="lastMonth">Mês passado</MenuItem><MenuItem value="semester">Este semestre</MenuItem><MenuItem value="year">Este ano</MenuItem><MenuItem value="custom">Personalizado</MenuItem>
-                </Select>
-              </FormControl>
-              {analyticPeriod==="custom"&&<><TextField size="small" type="date" label="Data inicial" slotProps={{inputLabel:{shrink:true}}} value={customStartDate} onChange={e=>setCustomStartDate(e.target.value)}/><TextField size="small" type="date" label="Data final" slotProps={{inputLabel:{shrink:true}}} value={customEndDate} onChange={e=>setCustomEndDate(e.target.value)}/></>}
-              <Button size="small" variant="outlined" onClick={() => navigate("/atencao")}>Riscos</Button>
-              <Button size="small" variant="outlined" onClick={() => navigate("/qualidade-dados")}>Pendências</Button>
-              <Button size="small" variant="outlined" onClick={() => navigate("/desempenho")}>Desempenho</Button>
-              <Button size="small" variant="outlined" onClick={() => navigate("/lideranca-tecnica")}>Liderança</Button>
-            </Stack>
+        <ExecutiveSection
+          title="Cockpit da coordenação"
+          subtitle="Carteira SIMER e analistas do escopo operacional"
+          icon={<GroupsOutlined />}
+          accent={aliareColors.info}
+          compact
+        >
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+            <Button size="small" variant="outlined" onClick={() => navigate("/atencao")}>Riscos</Button>
+            <Button size="small" variant="outlined" onClick={() => navigate("/qualidade-dados")}>Pendências</Button>
+            <Button size="small" variant="outlined" onClick={() => navigate("/desempenho")}>Desempenho</Button>
+            <Button size="small" variant="outlined" onClick={() => navigate("/lideranca-tecnica")}>Liderança</Button>
           </Stack>
-        </Box>
-
-        <CardContent sx={{ p: { xs: 1.5, md: 2.25 } }}>
-          <Alert
-            severity="info"
-            icon={<GroupsOutlined />}
-            sx={{ mb: 2, bgcolor: "rgba(47,111,237,.07)", borderColor: "rgba(47,111,237,.18)" }}
-          >
-            A Central usa somente os analistas oficiais da equipe e os clientes cooperativas definidos no escopo operacional do TechLead Hub.
-          </Alert>
-
-          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-          {integrationHealth && <Card variant="outlined" sx={{ mb: 2 }}>
-            <CardContent>
-              <Stack direction={{ xs:"column", md:"row" }} spacing={1} sx={{ justifyContent:"space-between", mb:1.25 }}>
-                <Box role="button" tabIndex={0} onClick={()=>setIntegrationDrawerOpen(true)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();setIntegrationDrawerOpen(true)}}} sx={{cursor:"pointer","&:hover .integration-title":{color:"primary.main"},"&:focus-visible":{outline:"2px solid",outlineColor:"primary.main"}}}><Typography className="integration-title" sx={{fontWeight:900}}>Saúde das integrações <Typography component="span" color="primary.main" sx={{fontSize:13,fontWeight:800}}>· Ver detalhes ↗</Typography></Typography><Typography variant="body2" color="text.secondary">Cobertura das fontes que alimentam os indicadores executivos.</Typography></Box>
-                <Chip size="small" variant="outlined" label={`${integrationHealth.taskLinkCoveragePct}% com Task vinculada`} />
-              <Chip size="small" variant="outlined" label={`${integrationHealth.serviceCoveragePct}% com serviço`} />
-              <Chip size="small" variant="outlined" label={`${integrationHealth.causeCoveragePct}% com causa`} />
-              <Chip size="small" variant="outlined" label={`${integrationHealth.businessAreaCoveragePct}% com área de negócio`} />
-              </Stack>
-              <KpiGrid>
-                <KpiCard title="Tickets" value={integrationHealth.tickets} subtitle="Movidesk · ver cobertura" info="Tickets dos clientes da carteira SIMER." accent={aliareColors.info} onClick={()=>{setIntegrationDetailKey("tickets");setIntegrationDrawerOpen(true)}}/>
-                <KpiCard title="Vínculos Task" value={integrationHealth.linkedTasks} subtitle="Movidesk → Azure · ver detalhes" info="Tickets com número de Task relacionado." accent={aliareColors.green} onClick={()=>{setIntegrationDetailKey("links");setIntegrationDrawerOpen(true)}}/>
-                <KpiCard title="Work Items" value={integrationHealth.azureItems} subtitle="Azure DevOps · ver detalhes" info="Itens Azure no escopo da coordenação." accent={aliareColors.info} onClick={()=>{setIntegrationDetailKey("azure");setIntegrationDrawerOpen(true)}}/>
-                <KpiCard title="CSAT" value={integrationHealth.csatResponses} subtitle="CSAT 1–5 · ver detalhes" info="Respostas Movidesk do tipo Carinhas/Smiley (escala 1–5) persistidas para a carteira." accent={aliareColors.warning} onClick={()=>{setIntegrationDrawerOpen(false);void openCsatDetails("CSAT · Todas as avaliações",{});}}/>
-                <KpiCard title="Serviços" value={integrationHealth.catalogServices} subtitle="Recorte enriquecido · ver detalhes" info="Metadados Movidesk sincronizados para os Serviços observados na carteira; não representa o catálogo global." accent={aliareColors.green} onClick={()=>{setIntegrationDetailKey("services");setIntegrationDrawerOpen(true)}}/>
+        </ExecutiveSection>
+        {error && <Alert severity="error">{error}</Alert>}
+        {integrationHealth && <ExecutiveSection
+          title="Saúde das integrações"
+          subtitle="Cobertura das fontes que alimentam os indicadores"
+          accent={aliareColors.info}
+          action={<Button size="small" variant="outlined" onClick={() => setIntegrationDrawerOpen(true)}>Ver detalhes</Button>}
+        >
+          <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", mb: 1.5 }}>
+            <Chip size="small" variant="outlined" label={integrationHealth.taskLinkCoveragePct.toLocaleString("pt-BR") + "% com Task vinculada"} />
+            <Chip size="small" variant="outlined" label={integrationHealth.serviceCoveragePct.toLocaleString("pt-BR") + "% com serviço"} />
+            <Chip size="small" variant="outlined" label={integrationHealth.causeCoveragePct.toLocaleString("pt-BR") + "% com causa"} />
+            <Chip size="small" variant="outlined" label={integrationHealth.businessAreaCoveragePct.toLocaleString("pt-BR") + "% com área de negócio"} />
+          </Stack>
+          <KpiGrid sx={fiveCardGridSx}>
+            <KpiCard density="compact" title="Tickets" value={integrationHealth.tickets} subtitle="Movidesk" info="Tickets dos clientes da carteira SIMER abertos no período." accent={aliareColors.info} onClick={() => { setIntegrationDetailKey("tickets"); setIntegrationDrawerOpen(true); }} />
+            <KpiCard density="compact" title="Vínculos Task" value={integrationHealth.linkedTasks} subtitle="Movidesk → Azure" info="Tickets com número de Task relacionado." accent={aliareColors.green} onClick={() => { setIntegrationDetailKey("links"); setIntegrationDrawerOpen(true); }} />
+            <KpiCard density="compact" title="Work Items" value={integrationHealth.azureItems} subtitle="Azure DevOps" info="Itens Azure vinculados aos tickets abertos no período." accent={aliareColors.info} onClick={() => { setIntegrationDetailKey("azure"); setIntegrationDrawerOpen(true); }} />
+            <KpiCard density="compact" title="CSAT" value={integrationHealth.csatResponses} subtitle="Respostas de tickets do período" info="Respostas de 1 a 5 recebidas no período para tickets também abertos no recorte." accent={aliareColors.warning} onClick={() => { setIntegrationDrawerOpen(false); void openCsatDetails("CSAT · Tickets abertos no período", { openedInPeriod: "true" }); }} />
+            <KpiCard density="compact" title="Serviços" value={integrationHealth.catalogServices} subtitle="Catálogo ativo" info="Serviços ativos no catálogo Movidesk. O detalhamento mostra o uso no período aplicado." accent={aliareColors.green} onClick={() => { setIntegrationDetailKey("services"); setIntegrationDrawerOpen(true); }} />
+          </KpiGrid>
+        </ExecutiveSection>}
+        <ExecutiveSection
+          title="SLA × OLA · Suporte e Desenvolvimento"
+          subtitle="Carteira SIMER · Ticket Movidesk → abertura da Task → conclusão no Azure"
+          accent={aliareColors.green}
+          action={<Button size="small" variant="outlined" startIcon={<InfoOutlined />} onClick={() => setSlaInfoDrawerOpen(true)}>Metodologia</Button>}
+        >
+          {slaLoading ? <LinearProgress aria-label="Carregando análise SLA × OLA" sx={{ borderRadius: 2 }} /> : slaDevelopment ? (
+            <Stack spacing={2}>
+              {slaHealth && slaDevelopment.rows.length > 0 && <ExecutiveSection
+                title="Saúde SLA × OLA"
+                subtitle="Composição do índice de saúde"
+                action={<Chip size="small"
+                  color={slaHealth.status === "stable" ? "success" : slaHealth.status === "attention" ? "warning" : "error"}
+                  label={slaHealth.score.toLocaleString("pt-BR") + "% · " + ({ stable: "Estável", attention: "Atenção", critical: "Crítico" } as const)[slaHealth.status]} />}
+                accent={aliareColors.green} compact
+              >
+                <KpiGrid sx={fourCardGridSx}>
+                  {slaHealth.components.map(component => <KpiCard key={component.key} density="compact"
+                    title={component.label} value={component.score.toLocaleString("pt-BR") + "%"} subtitle={component.detail}
+                    info={component.weight + "% de peso no índice. " + slaHealth.formula}
+                    progress={component.score} onClick={() => setSlaComponentDetail(component)} />)}
+                </KpiGrid>
+                {slaAlerts.length > 0 && <Stack spacing={.75} sx={{ mt: 1.5 }}>
+                  {slaAlerts.map(alert => <Alert key={alert.title} severity={alert.severity} variant="outlined">
+                    <Typography sx={{ fontWeight: 800 }}>{alert.title}</Typography>
+                    <Typography variant="body2">{alert.detail}</Typography>
+                  </Alert>)}
+                </Stack>}
+              </ExecutiveSection>}
+              <CoordinationSlaCoverage data={slaDevelopment.dataQuality} />
+              <KpiGrid sx={fiveCardGridSx}>
+                <KpiCard density="compact" title="OLA Suporte" value={rateLabel(slaDevelopment.summary.supportWithinOla, slaDevelopment.summary.bugsWithTask)}
+                  subtitle={formatHours(slaDevelopment.summary.avgSupportMinutes) + " em média"} info="Da abertura do ticket até a abertura da Task."
+                  accent={aliareColors.info} onClick={() => openSlaRows("OLA Suporte · itens fora da meta", slaDevelopment.rows.filter(row => row.supportPct > 100).map(row => row.movideskId))} />
+                <KpiCard density="compact" title="OLA Desenvolvimento" value={rateLabel(slaDevelopment.summary.factoryWithinOla, slaDevelopment.summary.bugsWithTask)}
+                  subtitle={formatHours(slaDevelopment.summary.avgFactoryMinutes) + " em média"}
+                  info="Da abertura da Task até a conclusão. Em Tasks abertas, mede o consumo até o fim do recorte."
+                  accent={aliareColors.green} onClick={() => openSlaRows("OLA Desenvolvimento · itens fora da meta", slaDevelopment.rows.filter(row => (row.factoryPct ?? 0) > 100).map(row => row.movideskId))} />
+                <KpiCard density="compact" title="SLA concluídos" value={rateLabel(slaDevelopment.summary.totalWithinSla, slaDevelopment.summary.concluded)}
+                  subtitle={slaDevelopment.summary.concluded + " concluída(s) · " + formatHours(slaDevelopment.summary.avgTotalMinutes) + " em média"}
+                  info="SLA final calculado para correções com Task concluída." accent={aliareColors.warning}
+                  onClick={() => openSlaRows("SLA · Tasks concluídas", slaDevelopment.rows.filter(row => row.taskConcludedAt).map(row => row.movideskId))} />
+                <KpiCard density="compact" title="Em desenvolvimento" value={slaDevelopment.summary.openDevelopment}
+                  subtitle={(slaDevelopment.summary.openFactoryOverOla ?? 0) + " acima do OLA"}
+                  info="Correções com Task ainda aberta." accent={aliareColors.purple}
+                  onClick={() => openSlaRows("Em desenvolvimento · Tasks abertas", slaDevelopment.rows.filter(row => !row.taskConcludedAt).map(row => row.movideskId))} />
+                <KpiCard density="compact" title="Fora da meta" value={slaDevelopment.outliers.total}
+                  subtitle={slaDevelopment.outliers.support + " suporte · " + slaDevelopment.outliers.factory + " desenvolvimento"}
+                  info="Itens que ultrapassaram pelo menos uma meta operacional, incluindo Tasks abertas." accent={aliareColors.error}
+                  onClick={() => openSlaRows("Fora da meta · SLA × OLA", slaDevelopment.outliers.top.map(row => row.movideskId))} />
               </KpiGrid>
-            </CardContent>
-          </Card>}
-          <Card variant="outlined" sx={{ mb: 2, overflow: "hidden" }}>
-            <CardContent>
-              <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ alignItems: { lg: "center" }, justifyContent: "space-between", mb: 1.5 }}>
-                <Box>
-                  <Typography role="button" tabIndex={0} onClick={()=>setSlaInfoDrawerOpen(true)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();setSlaInfoDrawerOpen(true)}}} sx={{fontWeight:900,cursor:"pointer","&:hover":{color:"primary.main"},"&:focus-visible":{outline:"2px solid",outlineColor:"primary.main"}}}>SLA × OLA · Suporte x Desenvolvimento <Typography component="span" color="primary.main" sx={{fontSize:13,fontWeight:800}}>· Explicação ↗</Typography></Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: .35 }}>
-                    Ticket Movidesk → abertura da Task → conclusão no Azure, calculado em horas úteis.
-                  </Typography>
-                </Box>
-                <Stack direction="row" spacing={.6} useFlexGap sx={{ flexWrap: "wrap" }}>
-                  {([["thisMonth","Este mês"],["lastMonth","Mês passado"],["30d","Últimos 30 dias"],["custom","Personalizado"]] as const).map(([value,label]) => <Chip key={value} clickable size="small" label={label} color={slaPeriod === value ? "primary" : "default"} variant={slaPeriod === value ? "filled" : "outlined"} onClick={() => { setSlaPeriod(value); if(value==="30d") setSlaDays(30); }} />)}
-                  {slaPeriod === "custom" && <><TextField size="small" type="date" value={slaCustomStart} onChange={(e)=>setSlaCustomStart(e.target.value)} sx={{width:145}}/><TextField size="small" type="date" value={slaCustomEnd} onChange={(e)=>setSlaCustomEnd(e.target.value)} sx={{width:145}}/></>}
-                </Stack>
-              </Stack>
-              {slaLoading ? <LinearProgress sx={{ borderRadius: 2 }} /> : slaDevelopment ? (
-                <Stack spacing={1.5}>
-                  {slaDevelopment.health&&<Box sx={{...analyticsPanelSx,p:1.5}}>
-                    <Stack direction={{xs:"column",md:"row"}} spacing={1.5} sx={{justifyContent:"space-between",alignItems:{md:"center"},mb:1.25}}>
-                      <Box><Typography sx={{fontWeight:900}}>Saúde SLA × OLA</Typography><Typography variant="body2" color="text.secondary">Índice transparente para leitura executiva; cada componente permanece disponível separadamente.</Typography></Box>
-                      <Stack direction="row" spacing={1} sx={{alignItems:"center"}}><Chip color={slaDevelopment.health.status==="stable"?"success":slaDevelopment.health.status==="attention"?"warning":"error"} label={`${slaDevelopment.health.score}% · ${slaDevelopment.health.status==="stable"?"Estável":slaDevelopment.health.status==="attention"?"Atenção":"Crítico"}`}/><Tooltip title={slaDevelopment.health.formula}><InfoOutlined sx={{fontSize:18,color:"text.secondary"}}/></Tooltip></Stack>
-                    </Stack>
-                    <KpiGrid>{slaDevelopment.health.components.map(component=><KpiCard key={component.key} title={component.label} value={`${component.score}%`} subtitle={`${component.detail} · ver composição`} info={`${component.weight}% de peso no índice. ${slaDevelopment.health?.formula ?? ""}`} progress={component.score} onClick={()=>setSlaComponentDetail({label:component.label,detail:component.detail,weight:component.weight,score:component.score})}/>)}</KpiGrid>
-                    {slaDevelopment.health.alerts.length>0&&<Stack spacing={.7} sx={{mt:1}}>{slaDevelopment.health.alerts.map((alert,i)=><Alert key={i} severity={alert.severity} variant="outlined"><Typography sx={{fontWeight:800}}>{alert.title}</Typography><Typography variant="body2">{alert.detail}</Typography></Alert>)}</Stack>}
-                  </Box>}
-                  <Alert severity={slaDevelopment.dataQuality.missingAzure || slaDevelopment.dataQuality.missingTaskCreatedAt || slaDevelopment.dataQuality.missingPriority || slaDevelopment.dataQuality.invalidTimeline ? "warning" : "success"} variant="outlined">
-                    Cobertura: {slaDevelopment.dataQuality.linked}/{slaDevelopment.dataQuality.bugsInPeriod} correções vinculadas. Sem Azure: {slaDevelopment.dataQuality.missingAzure} · sem abertura da Task: {slaDevelopment.dataQuality.missingTaskCreatedAt} · sem prioridade: {slaDevelopment.dataQuality.missingPriority} · linha temporal inválida: {slaDevelopment.dataQuality.invalidTimeline ?? 0}.
-                  </Alert>
-                  <KpiGrid>
-                    <KpiCard title="OLA Suporte" value={`${rate(slaDevelopment.summary.supportWithinOla, slaDevelopment.summary.bugsWithTask)}%`} subtitle={`${formatHours(slaDevelopment.summary.avgSupportMinutes)} em média · clique para listar`} info="Da abertura do ticket Movidesk até a abertura da Task no Azure. Considera todas as correções com Task válida." accent={aliareColors.info} onClick={()=>openSlaRows("OLA Suporte · itens fora da meta",slaDevelopment.rows.filter(row=>row.supportPct>100).map(row=>row.movideskId))} />
-                    <KpiCard title="OLA Desenvolvimento" value={`${rate(slaDevelopment.summary.factoryWithinOla, slaDevelopment.summary.bugsWithTask)}%`} subtitle={`${formatHours(slaDevelopment.summary.avgFactoryMinutes)} consumidas em média · clique para listar`} info="Da abertura da Task até a conclusão; para itens ainda abertos, mede o consumo acumulado até o fim do recorte." accent={aliareColors.green} onClick={()=>openSlaRows("OLA Desenvolvimento · itens fora da meta",slaDevelopment.rows.filter(row=>row.factoryPct!==null && row.factoryPct!==undefined && row.factoryPct>100).map(row=>row.movideskId))} />
-                    <KpiCard title="SLA concluídos" value={slaDevelopment.summary.concluded ? `${rate(slaDevelopment.summary.totalWithinSla, slaDevelopment.summary.concluded)}%` : "—"} subtitle={`${slaDevelopment.summary.concluded} concluída(s) · ${formatHours(slaDevelopment.summary.avgTotalMinutes)} média · clique para listar`} info="SLA final calculado somente para correções cuja Task já foi concluída." accent={aliareColors.warning} onClick={()=>openSlaRows("SLA · Tasks concluídas",slaDevelopment.rows.filter(row=>row.taskState?.toLocaleLowerCase("pt-BR").includes("conclu") || row.totalMinutes!==null).map(row=>row.movideskId))} />
-                    <KpiCard title="Em desenvolvimento" value={slaDevelopment.summary.openDevelopment} subtitle={`${slaDevelopment.summary.openFactoryOverOla ?? 0} acima do OLA Dev · clique para listar os ${slaDevelopment.summary.openDevelopment} abertos`} info="Correções com Task ainda aberta. O clique lista todos os itens em desenvolvimento; o número acima do OLA é um subconjunto." accent={aliareColors.purple} onClick={()=>openSlaRows("Em desenvolvimento · Tasks abertas",slaDevelopment.rows.filter(row=>!/(conclu|closed|done|resolved)/i.test(row.taskState ?? "")).map(row=>row.movideskId))} />
-                    <KpiCard title="Fora da meta" value={slaDevelopment.outliers.total} subtitle={`${slaDevelopment.outliers.support} suporte · ${slaDevelopment.outliers.factory} desenvolvimento · clique para listar`} info="Itens que já ultrapassaram pelo menos uma meta operacional, incluindo Tasks ainda abertas." accent={aliareColors.error} onClick={()=>openSlaRows("Fora da meta · SLA × OLA",slaDevelopment.outliers.top.map(row=>row.movideskId))} />
-                  </KpiGrid>
-                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "1fr 1.4fr" }, gap: 1.25 }}>
-                    <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5, p: 1.5 }}>
-                      <Typography sx={{ fontWeight: 850, mb: 1 }}>Cumprimento por prioridade</Typography>
-                      <Stack spacing={1}>
-                        {slaDevelopment.byPriority.map((item) => (
-                          <Box key={item.priority} onClick={()=>openSlaRows(`SLA × OLA · ${item.priority}`,item.rows)} sx={{ cursor:"pointer", borderRadius:1.5, p:.45, mx:-.45, "&:hover":{ bgcolor:"action.hover" } }}>
-                            <Stack direction="row" sx={{ justifyContent: "space-between", mb: .35 }}>
-                              <Typography variant="body2" sx={{ fontWeight: 800 }}>{item.priority} · {item.total} item(ns)</Typography>
-                              <Typography variant="caption" color="text.secondary">Suporte {rate(item.supportWithinOla,item.total)}% · Dev {rate(item.factoryWithinOla,item.total)}% · SLA concluído {rate(item.totalWithinSla,item.concluded)}%</Typography>
-                            </Stack>
-                            <Stack spacing={.35}>
-                              <LinearProgress variant="determinate" value={rate(item.supportWithinOla,item.total)} sx={{height:4,borderRadius:4,"& .MuiLinearProgress-bar":{bgcolor:aliareColors.info}}}/>
-                              <LinearProgress variant="determinate" value={rate(item.factoryWithinOla,item.total)} sx={{height:4,borderRadius:4,"& .MuiLinearProgress-bar":{bgcolor:aliareColors.green}}}/>
-                              <LinearProgress variant="determinate" value={item.concluded ? rate(item.totalWithinSla,item.concluded) : 0} sx={{height:4,borderRadius:4,"& .MuiLinearProgress-bar":{bgcolor:aliareColors.warning}}}/>
-                            </Stack>
-                          </Box>
-                        ))}
-                      </Stack>
-                    </Box>
-                    <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5, p: 1.5, minHeight: 250 }}>
-                      <Typography sx={{ fontWeight: 850, mb: 1 }}>Tendência mensal de cumprimento</Typography>
-                      <ResponsiveContainer width="100%" height={210}>
-                        <LineChart data={slaDevelopment.monthly} margin={{ top: 8, right: 16, left: -8, bottom: 4 }}>
-                          <CartesianGrid vertical={false} stroke={theme.palette.divider} strokeDasharray="3 3" opacity={.55} />
-                          <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{fontSize:11,fill:theme.palette.text.secondary}} />
-                          <YAxis domain={[0,100]} tickFormatter={(value)=>`${value}%`} axisLine={false} tickLine={false} tick={{fontSize:11,fill:theme.palette.text.secondary}} />
-                          <ReferenceLine y={100} stroke={theme.palette.text.disabled} strokeDasharray="5 5" />
-                          <ChartTooltip contentStyle={{borderRadius:12,border:`1px solid ${theme.palette.divider}`,backgroundColor:theme.palette.background.paper,color:theme.palette.text.primary}} formatter={(value)=>[`${Number(value).toLocaleString("pt-BR",{maximumFractionDigits:1})}%`]} />
-                          <Legend iconType="circle" wrapperStyle={{fontSize:11,paddingTop:8}} />
-                          <Line type="linear" dataKey="supportWithinPct" name="OLA Suporte" stroke={aliareColors.info} strokeWidth={2.5} dot={{r:2}} activeDot={{r:5}} />
-                          <Line type="linear" dataKey="factoryWithinPct" name="OLA Desenvolvimento" stroke={aliareColors.green} strokeWidth={2.5} dot={{r:2}} activeDot={{r:5}} />
-                          <Line type="linear" dataKey="totalWithinPct" name="SLA concluído" stroke={aliareColors.warning} strokeWidth={2.5} dot={{r:2}} activeDot={{r:5}} />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </Box>
-                  </Box>
-                  <Box sx={{ display:"grid", gridTemplateColumns:{ xs:"1fr", xl:"1fr 1fr" }, gap:1.25 }}>
-                    {[{title:"Por analista",items:slaDevelopment.owners.map(x=>({name:x.owner,...x}))},{title:"Por cliente",items:slaDevelopment.clients.map(x=>({name:x.client,...x}))}].map((group)=>(
-                      <Box key={group.title} sx={{ border:"1px solid", borderColor:"divider", borderRadius:2.5, p:1.5 }}>
-                        <Typography sx={{ fontWeight:850, mb:1 }}>{group.title}</Typography>
-                        <Stack spacing={.8}>{group.items.slice(0,8).map((item,index)=><Box key={`${item.name}-${index}`} onClick={()=>openSlaRows(`${group.title} · ${item.name}`,item.rows)} sx={{ cursor:"pointer", borderRadius:1.5, p:.45, mx:-.45, "&:hover":{ bgcolor:"action.hover" } }}><Stack direction="row" sx={{ justifyContent:"space-between", gap:1 }}><Typography variant="body2" noWrap sx={{ fontWeight:750 }}>{item.name}</Typography><Typography variant="caption" color="text.secondary">{item.total} · SLA {rate(item.totalWithinSla,item.concluded)}%</Typography></Stack><LinearProgress variant="determinate" value={rate(item.totalWithinSla,item.concluded)} sx={{ height:6,borderRadius:4,mt:.3 }}/></Box>)}</Stack>
+              <CoordinationSlaTrend rows={slaDevelopment.rows} monthly={slaDevelopment.monthly}
+                startDate={startDate} endDate={endDate} onInspect={openSlaRows} />
+              <Box sx={{
+                display: "grid", gap: 1.5,
+                gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(3,minmax(0,1fr))" },
+                alignItems: "start",
+              }}>
+                <ExecutiveSection title="Cumprimento por prioridade" accent={aliareColors.info} compact>
+                  <TableContainer>
+                    <Table size="small" aria-label="Cumprimento por prioridade" sx={{ "& .MuiTableCell-root": { px: .75 } }}>
+                      <TableHead><TableRow>
+                        <TableCell>Prioridade</TableCell><TableCell align="right">Casos</TableCell>
+                        <TableCell align="right">Suporte</TableCell><TableCell align="right">Desenv.</TableCell>
+                        <TableCell align="right">SLA</TableCell>
+                      </TableRow></TableHead>
+                      <TableBody>{slaDevelopment.byPriority.map(item => <TableRow key={item.priority} hover>
+                        <TableCell><Button size="small" disabled={!item.total}
+                          onClick={() => openSlaRows("SLA × OLA · " + item.priority, item.rows)}
+                          sx={{ minWidth: 0 }}>{item.priority}</Button></TableCell>
+                        <TableCell align="right">{item.total}</TableCell>
+                        <TableCell align="right">{rateLabel(item.supportWithinOla, item.total)}</TableCell>
+                        <TableCell align="right">{rateLabel(item.factoryWithinOla, item.total)}</TableCell>
+                        <TableCell align="right">{rateLabel(item.totalWithinSla, item.concluded)}</TableCell>
+                      </TableRow>)}</TableBody>
+                    </Table>
+                  </TableContainer>
+                </ExecutiveSection>
+                {[
+                  { title: "SLA por analista", items: slaDevelopment.owners.map(item => ({ name: item.owner, ...item })) },
+                  { title: "SLA por cliente", items: slaDevelopment.clients.map(item => ({ name: item.client, ...item })) },
+                ].map(group => <ExecutiveSection key={group.title} title={group.title} accent={aliareColors.green} compact>
+                  {group.items.length ? <Stack spacing={.5}>
+                    {group.items.slice(0, 8).map(item => <Button key={item.name} fullWidth
+                      onClick={() => openSlaRows(group.title + " · " + item.name, item.rows)} sx={rankingRowSx}>
+                      <Box sx={{ width: "100%", minWidth: 0 }}>
+                        <Stack direction="row" sx={{ justifyContent: "space-between", gap: .75 }}>
+                          <Typography variant="body2" noWrap title={item.name} sx={{ fontWeight: 750 }}>{item.name}</Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
+                            {item.total} · {rateLabel(item.totalWithinSla, item.concluded)}
+                          </Typography>
+                        </Stack>
+                        {item.concluded > 0 && <LinearProgress variant="determinate" value={slaComplianceRate(item.totalWithinSla, item.concluded) ?? 0}
+                          sx={{ mt: .5, height: 5, borderRadius: 4 }} />}
                       </Box>
-                    ))}
-                  </Box>
-                  <Typography variant="caption" color="text.secondary">
-                    Regra operacional: {slaDevelopment.rule.schedule} · conclusão da Task: {slaDevelopment.rule.taskEndState}. Suporte = {slaDevelopment.rule.supportStart ?? "abertura do ticket"} → {slaDevelopment.rule.supportEnd ?? "abertura da Task"}. Fábrica = {slaDevelopment.rule.factoryStart ?? "abertura da Task"} → {slaDevelopment.rule.factoryEnd ?? "Task Concluída"}; enquanto aberta, o consumo é atualizado até o fim do recorte. SLA final usa apenas Tasks concluídas. O índice de saúde é explicável pela fórmula exibida no card e não substitui os indicadores individuais.
-                  </Typography>
-                </Stack>
-              ) : <Alert severity="warning">Não foi possível carregar a análise SLA × OLA.</Alert>}
-            </CardContent>
-          </Card>
-          <Card variant="outlined" sx={{ mb: 2, overflow: "hidden" }}>
-            <CardContent>
-              <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", mb: 1.5 }}>
-                <Box>
-                  <Typography sx={{ fontWeight: 900 }}>CSAT · Experiência do atendimento</Typography>
-                  <Typography variant="body2" color="text.secondary">Fonte oficial: respostas da Pesquisa de Satisfação Movidesk relacionadas aos tickets SIMER.</Typography>
-                </Box>
-                {csat && <Chip size="small" variant="outlined" label={`${csat.summary.responses} resposta(s) no período`} />}
-              </Stack>
+                    </Button>)}
+                  </Stack> : <Typography variant="body2" color="text.secondary">Sem medições no recorte.</Typography>}
+                </ExecutiveSection>)}
+              </Box>
+              <Typography variant="caption" color="text.secondary">
+                Horas úteis conforme calendário {slaDevelopment.rule.schedule}. A metodologia detalha os marcos e a base de cada etapa.
+              </Typography>
+            </Stack>
+          ) : <Alert severity="error">{slaError || "Não foi possível carregar a análise SLA × OLA."}</Alert>}
+        </ExecutiveSection>
+        <ExecutiveSection
+          title="CSAT · Experiência do atendimento"
+          subtitle={csat && !csat.period?.end
+            ? "Respostas do Movidesk · últimos " + csat.periodDays + " dias do servidor"
+            : "Pesquisa de Satisfação Movidesk · data da resposta"}
+          accent={aliareColors.info}
+        >
               {csatLoading ? <LinearProgress sx={{ borderRadius: 2 }} /> : csat ? (
                 <Stack spacing={1.5}>
-                  <KpiGrid>
+                  <KpiGrid sx={fourCardGridSx}>
                     <KpiCard title="CSAT médio" value={csat.summary.responses ? csat.summary.average.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) : "—"} subtitle="escala da pesquisa Movidesk" info="Média das notas respondidas no período. Clique para detalhar." accent={aliareColors.green} onClick={()=>void openCsatDetails("CSAT · Todas as avaliações",{})} />
                     <KpiCard title="Avaliações 4–5" value={csat.summary.responses ? `${csat.summary.positivePct}%` : "—"} subtitle="respostas positivas" info="Percentual de respostas com nota 4 ou 5." accent={aliareColors.info} onClick={()=>void openCsatDetails("CSAT · Avaliações positivas",{minValue:4})} />
                     <KpiCard title="Respostas" value={csat.summary.responses} subtitle={`${csat.summary.comments} com comentário`} info="Pesquisas vinculadas a tickets do escopo SIMER. Clique para detalhar." accent={aliareColors.warning} onClick={()=>void openCsatDetails("CSAT · Respostas",{})} />
                     <KpiCard title="Comentários" value={csat.summary.comments} subtitle="feedback qualitativo" info="Respostas que possuem comentário textual do cliente. Clique para detalhar." accent={aliareColors.purple} onClick={()=>void openCsatDetails("CSAT · Comentários",{commentsOnly:"true"})} />
                   </KpiGrid>
                   {csat.summary.responses > 0 && <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "minmax(0, 1fr) minmax(0, 1fr)" }, gap: 1.5, alignItems: "stretch" }}>
-                    <Box sx={{ ...analyticsPanelSx, p: 1.75, minWidth: 0, display: "flex", flexDirection: "column" }}>
+                    <Box sx={{ ...analyticalPanelSx, p: 1.75, minWidth: 0, display: "flex", flexDirection: "column" }}>
                       <Stack direction="row" sx={{alignItems:"flex-start",justifyContent:"space-between",gap:1,mb:.25}}>
                         <Box><Typography sx={{fontWeight:900,fontSize:"1rem"}}>Distribuição das notas</Typography><Typography variant="caption" color="text.secondary">Escala CSAT 1–5 · respostas vinculadas à carteira SIMER</Typography><Stack direction="row" spacing={.6} sx={{mt:.8,flexWrap:"wrap"}}><Chip size="small" color="primary" variant="outlined" label={`${csat.summary.responses} respostas`}/><Chip size="small" variant="outlined" label={`Média ${csat.summary.average.toLocaleString("pt-BR",{maximumFractionDigits:2})}`}/></Stack></Box>
                         <Tooltip title="Quantidade de respostas da Pesquisa de Satisfação Movidesk em cada nota da escala 1–5."><InfoOutlined sx={{fontSize:17,color:"text.secondary",mt:.25}}/></Tooltip>
@@ -509,7 +596,7 @@ export function Coordination() {
                         </ResponsiveContainer>
                       </Box>
                     </Box>
-                    <Box sx={{ ...analyticsPanelSx, p: 1.75, minWidth: 0, display: "flex", flexDirection: "column" }}>
+                    <Box sx={{ ...analyticalPanelSx, p: 1.75, minWidth: 0, display: "flex", flexDirection: "column" }}>
                       <Stack direction="row" sx={{alignItems:"flex-start",justifyContent:"space-between",gap:1,mb:1}}>
                         <Box><Typography sx={{fontWeight:900,fontSize:"1rem"}}>CSAT por analista</Typography><Typography variant="caption" color="text.secondary">Equipe oficial de Suporte e Sustentação · clique para detalhar</Typography><Stack direction="row" spacing={.6} sx={{mt:.8,flexWrap:"wrap"}}><Chip size="small" color="primary" variant="outlined" label={`${csat.byAnalyst.filter(item=>data?.scope.analysts.some(analyst=>analyst.localeCompare(item.name,"pt-BR",{sensitivity:"base"})===0)).length} analistas`}/><Chip size="small" variant="outlined" label="Média · respostas · positivas"/></Stack></Box>
                         <Tooltip title="Média e quantidade de avaliações por analista da operação SIMER. Pessoas fora da equipe oficial não compõem este ranking."><InfoOutlined sx={{fontSize:17,color:"text.secondary",mt:.25}}/></Tooltip>
@@ -526,8 +613,7 @@ export function Coordination() {
                   {!csat.summary.responses && <Alert severity="info" variant="outlined">Ainda não há respostas CSAT sincronizadas para os tickets SIMER deste período. Execute a sincronização de Catálogo + CSAT em Dados e Sincronizações.</Alert>}
                 </Stack>
               ) : <Alert severity="warning">Não foi possível carregar o CSAT.</Alert>}
-            </CardContent>
-          </Card>
+        </ExecutiveSection>
 
           {(loading || error) && !data ? (
             <AsyncState
@@ -543,7 +629,7 @@ export function Coordination() {
             <ContentState kind="empty" title="Nenhum dado disponível" description="Não há informações para apresentar neste momento." onEmptyAction={() => void load()} emptyActionLabel="Recarregar" />
           ) : (
             <Stack spacing={2}>
-              <Card variant="outlined" sx={{ overflow: "hidden", borderColor: data.intelligence.health === "critical" ? "error.light" : data.intelligence.health === "attention" ? "warning.light" : "success.light" }}>
+              <Card variant="outlined" sx={{ ...analyticalPanelSx, borderColor: data.intelligence.health === "critical" ? "error.light" : data.intelligence.health === "attention" ? "warning.light" : "success.light" }}>
                 <CardContent>
                   <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ justifyContent: "space-between", alignItems: { lg: "center" }, mb: 1.5 }}>
                     <Box>
@@ -607,19 +693,15 @@ export function Coordination() {
                 </CardContent>
               </Card>
 
-              <Box sx={{mb:1.25}}>
-                <Stack direction={{xs:"column",sm:"row"}} spacing={0.75} sx={{alignItems:{sm:"center"},justifyContent:"space-between"}}>
-                  <Typography variant="subtitle1" sx={{fontWeight:900}}>Indicadores principais</Typography>
-                  <Typography variant="caption" color="text.secondary">Selecione um card para abrir os registros relacionados</Typography>
-                </Stack>
-              </Box>
-              <KpiGrid>
+              <ExecutiveSection title="Indicadores principais" accent={aliareColors.info} compact>
+              <KpiGrid sx={mainCardGridSx}>
                 {cards.map(([kind, label, value, info]) => (
                   <KpiCard
                     key={label}
+                    density="compact"
                     title={label}
                     value={value}
-                    subtitle={`${serviceDays ? `Recorte · últimos ${serviceDays} dias` : "Recorte · histórico disponível"} · Clique para detalhar`}
+                    subtitle={periodLabel}
                     info={info}
                     onClick={() => void openDetails(kind, label)}
                     accent={
@@ -632,8 +714,9 @@ export function Coordination() {
                   />
                 ))}
               </KpiGrid>
+              </ExecutiveSection>
 
-              <Card variant="outlined" sx={{ overflow: "hidden" }}>
+              <Card variant="outlined" sx={analyticalPanelSx}>
                 <CardContent>
                   <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ justifyContent: "space-between", alignItems: { lg: "center" }, mb: 1.5 }}>
                     <Box>
@@ -646,16 +729,7 @@ export function Coordination() {
                       <Chip label="Escopo: carteira SIMER + equipe oficial" variant="outlined" />
                     </Stack>
                   </Stack>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.5 }}>
-                    <Box>
-                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 800 }}>Período dos atendimentos abertos</Typography>
-                      <Typography variant="body2" color="text.secondary">Aplicado aos indicadores, ranking, detalhamento e exportação.</Typography>
-                    </Box>
-                    <Stack direction="row" spacing={0.6} useFlexGap sx={{ flexWrap: "wrap" }}>
-                      <Chip size="small" label={serviceDays ? `Sincronizado com o filtro global · ${serviceDays} dias` : "Sincronizado com o filtro global · todo período"} variant="outlined" />
-                    </Stack>
-                  </Stack>
-                  <KpiGrid sx={{mb: 2}}>
+                  <KpiGrid sx={{ ...fourCardGridSx, mb: 2 }}>
                     <KpiCard title="Com serviço específico" value={data.serviceAnalytics.specificServices} subtitle="Atendimentos abertos · clique para ver serviços" info="Tickets da equipe com Serviço de 2º nível informado no Movidesk. O 1º nível é apenas agrupador e o 3º nível permanece disponível no detalhamento." onClick={() => void openDetails("service", "Atendimentos com serviço específico")} accent={aliareColors.green} />
                     <KpiCard title="Sem serviço" value={data.serviceAnalytics.withoutService} subtitle="Requer classificação" info="Atendimentos da equipe sem Serviço de 2º nível informado." onClick={() => navigate("/qualidade-dados?issue=withoutService")} accent={aliareColors.error} />
                     <KpiCard title="SIMER genérico" value={data.serviceAnalytics.genericService} subtitle="Requer revisão" info="Tickets cujo Serviço de 2º nível ainda é genérico (por exemplo SIMER), exigindo refinamento da classificação." onClick={() => navigate("/qualidade-dados?issue=genericSimerService")} accent={aliareColors.warning} />
@@ -665,10 +739,16 @@ export function Coordination() {
                   {data.serviceAnalytics.ranking.length ? (
                     <Box sx={{ width: "100%", height: Math.max(210, Math.min(360, data.serviceAnalytics.ranking.length * 38 + 28)) }}>
                       <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={data.serviceAnalytics.ranking} layout="vertical" margin={{ top: 4, right: 52, left: 8, bottom: 4 }}>
+                        <BarChart data={data.serviceAnalytics.ranking} layout="vertical" margin={{ top: 4, right: compactChart ? 24 : 52, left: 8, bottom: 4 }}>
                           <CartesianGrid stroke={theme.palette.divider} strokeDasharray="4 4" horizontal={false} opacity={0.55} />
                           <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false} />
-                          <YAxis type="category" dataKey="service" width={210} tick={{ fontSize: 10, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false} tickFormatter={(value: string) => { const label = value.split("»").at(-1)?.trim() ?? value; return label.length > 28 ? `${label.slice(0, 27)}…` : label; }} />
+                          <YAxis type="category" dataKey="service" width={compactChart ? 96 : 210}
+                            tick={{ fontSize: 10, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false}
+                            tickFormatter={(value: string) => {
+                              const label = value.split("»").at(-1)?.trim() ?? value;
+                              const limit = compactChart ? 15 : 28;
+                              return label.length > limit ? label.slice(0, limit - 1) + "…" : label;
+                            }} />
                           <ChartTooltip contentStyle={{ borderRadius: 12, border: `1px solid ${theme.palette.divider}`, backgroundColor: theme.palette.background.paper, color: theme.palette.text.primary, boxShadow: "0 14px 36px rgba(0,0,0,.24)" }} wrapperStyle={{ outline: "none" }} cursor={{ fill: theme.palette.action.hover }} formatter={(value) => [value, "Atendimentos"]} labelFormatter={(value) => String(value)} />
                           <Bar dataKey="count" name="Atendimentos" radius={[0, 6, 6, 0]} maxBarSize={28} label={{position:"right",fill:theme.palette.text.secondary,fontSize:11,fontWeight:800}} cursor="pointer" onClick={(_, index) => { const service = data.serviceAnalytics.ranking[index]?.service; if (service) void openDetails("service", `Serviço · ${service.split("»").at(-1)?.trim() ?? service}`, undefined, undefined, undefined, service); }}>{data.serviceAnalytics.ranking.map((item,index)=><Cell key={`${item.service}-${index}`} fill={chartColors[index % chartColors.length]}/>)}</Bar>
                         </BarChart>
@@ -677,7 +757,7 @@ export function Coordination() {
                   ) : <Alert severity="info">Ainda não há Serviços suficientes no histórico sincronizado para montar o ranking.</Alert>}
 
                   <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "repeat(2,minmax(0,1fr))" }, gap: 1.5, mt: 2 }}>
-                    <Box sx={{ ...analyticsPanelSx, p: 1.75 }}>
+                    <Box sx={{ ...analyticalPanelSx, p: 1.75 }}>
                       <Stack direction="row" sx={{justifyContent:"space-between",alignItems:"flex-start",mb:1}}>
                         <Box><Typography sx={{ fontWeight: 850 }}>Qualidade da classificação · 3º nível</Typography><Typography variant="caption" color="text.secondary">Cobertura das rotinas detalhadas do Serviço no Movidesk.</Typography></Box>
                         <Chip size="small" label={`${data.serviceAnalytics.thirdLevel.rate}% classificados`} color={data.serviceAnalytics.thirdLevel.rate >= 90 ? "success" : data.serviceAnalytics.thirdLevel.rate >= 75 ? "warning" : "error"} variant="outlined"/>
@@ -691,7 +771,7 @@ export function Coordination() {
                         <Stack spacing={.55}>{data.serviceAnalytics.thirdLevel.ranking.slice(0,5).map((item,index)=><Button key={`${item.service}-${index}`} onClick={()=>void openDetails("serviceThirdLevel",`3º nível · ${item.service}`,undefined,undefined,undefined,item.service)} sx={{justifyContent:"space-between",textTransform:"none",color:"text.primary",px:.5,minWidth:0}}><Typography variant="body2" noWrap title={item.service} sx={{maxWidth:"75%"}}>{item.service}</Typography><Chip size="small" label={item.count} variant="outlined"/></Button>)}</Stack>
                       </Box>
                     </Box>
-                    <Box sx={{ ...analyticsPanelSx, p: 1.75, minHeight:220 }}>
+                    <Box sx={{ ...analyticalPanelSx, p: 1.75, minHeight:220 }}>
                       <Typography sx={{ fontWeight: 850 }}>Top Serviços · 3º nível</Typography>
                       <Typography variant="caption" color="text.secondary">Clique em uma barra para abrir os atendimentos classificados naquela rotina.</Typography>
                       <Box sx={{height:180,mt:1}}>
@@ -701,7 +781,7 @@ export function Coordination() {
                   </Box>
 
                   <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "repeat(3,minmax(0,1fr))" }, gap: 1.5, mt: 2 }}>
-                    <Box sx={{ ...analyticsPanelSx, p: 1.75 }}>
+                    <Box sx={{ ...analyticalPanelSx, p: 1.75 }}>
                       <Typography sx={{ fontWeight: 850 }}>Módulos mais demandados</Typography>
                       <Typography variant="caption" color="text.secondary">Distribuição dos atendimentos abertos pelos módulos derivados do Serviço.</Typography>
                       <Stack spacing={.75} sx={{ mt: 1.25 }}>
@@ -716,7 +796,7 @@ export function Coordination() {
                       </Stack>
                     </Box>
 
-                    <Box sx={{ ...analyticsPanelSx, p: 1.75 }}>
+                    <Box sx={{ ...analyticalPanelSx, p: 1.75 }}>
                       <Typography sx={{ fontWeight: 850 }}>Qualidade por cliente</Typography>
                       <Typography variant="caption" color="text.secondary">Clientes com maior quantidade de ausências, classificações genéricas ou divergências sugeridas.</Typography>
                       <Stack spacing={.75} sx={{ mt: 1.25 }}>
@@ -730,7 +810,7 @@ export function Coordination() {
                       </Stack>
                     </Box>
 
-                    <Box sx={{ ...analyticsPanelSx, p: 1.75 }}>
+                    <Box sx={{ ...analyticalPanelSx, p: 1.75 }}>
                       <Typography sx={{ fontWeight: 850 }}>Qualidade por analista</Typography>
                       <Typography variant="caption" color="text.secondary">Indicador de apoio à revisão de classificação, sem avaliação individual automática.</Typography>
                       <Stack spacing={.75} sx={{ mt: 1.25 }}>
@@ -747,10 +827,10 @@ export function Coordination() {
                 </CardContent>
               </Card>
 
-              {capacity && <Card variant="outlined">
+              {capacity && <Card variant="outlined" sx={analyticalPanelSx}>
                 <CardContent>
                   <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" } }}>
-                    <Box><Typography variant="h6" sx={{ fontWeight: 850 }}>Capacidade e horas registradas</Typography><Typography variant="body2" color="text.secondary">{capacity.days > 0 ? `Últimos ${capacity.days} dias` : "Desde 01/01/2026"}. A cobertura usa os apontamentos estruturados do Movidesk já enriquecidos e deve ser lida junto com volume, SLA, complexidade e cobertura atual do enriquecimento.</Typography></Box>
+                    <Box><Typography variant="h6" sx={{ fontWeight: 850 }}>Capacidade e horas registradas</Typography><Typography variant="body2" color="text.secondary">Apontamentos estruturados do Movidesk e horas úteis previstas no período.</Typography></Box>
                     <Button variant="outlined" onClick={() => navigate("/analistas")}>Abrir análise completa</Button>
                   </Stack>
                   {capacity.hasRegisteredTimeData === false && <Alert severity="warning" variant="outlined" sx={{mt:1.5}}>A API/snapshot atual não contém apontamentos de tempo utilizáveis para este período. As horas previstas são capacidade teórica; horas registradas não serão inferidas a partir de duração do ticket.</Alert>}
@@ -763,12 +843,12 @@ export function Coordination() {
                 </CardContent>
               </Card>}
 
-              <Card variant="outlined" sx={{ overflow: "hidden" }}>
+              <Card variant="outlined" sx={analyticalPanelSx}>
                 <CardContent>
                   <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.5 }}>
                     <Box>
                       <Typography variant="h6" sx={{ fontWeight: 850 }}>Distribuição da carga operacional</Typography>
-                      <Typography variant="body2" color="text.secondary">Backlog Movidesk + Work Items Azure atribuídos atualmente a cada analista · {analyticPeriodLabel}.</Typography>
+                      <Typography variant="body2" color="text.secondary">Backlog Movidesk + Work Items Azure atribuídos atualmente a cada analista · {periodLabel}.</Typography>
                     </Box>
                     <Stack direction="row" spacing={.75} useFlexGap sx={{flexWrap:"wrap"}}><Chip size="small" label={`${workloadSummary.total} itens`} variant="outlined" /><Chip size="small" label={`Média ${workloadSummary.average}/analista`} variant="outlined" /></Stack>
                   </Stack>
@@ -787,7 +867,7 @@ export function Coordination() {
                 </CardContent>
               </Card>
 
-              <Card variant="outlined">
+              <Card variant="outlined" sx={analyticalPanelSx}>
                 <CardContent>
                   <Stack
                     direction={{ xs: "column", md: "row" }}
@@ -845,11 +925,15 @@ export function Coordination() {
 
             </Stack>
           )}
-        </CardContent>
-      </Card>
-      <Drawer anchor="right" open={integrationDrawerOpen} onClose={()=>setIntegrationDrawerOpen(false)} slotProps={{paper:{sx:detailDrawerPaperSx}}}>
-        <DetailPanelHeader eyebrow="Observabilidade" title={({tickets:"Tickets Movidesk",links:"Vínculos Movidesk → Azure",azure:"Work Items Azure DevOps",services:"Catálogo de serviços"} as const)[integrationDetailKey]} identifier={integrationHealth ? `${Object.keys(integrationHealth.sources).length} fonte(s)` : undefined} onClose={()=>setIntegrationDrawerOpen(false)}/>
-        <Stack spacing={1.25} sx={{p:2}}>
+      </Stack>
+      <DetailDrawer
+        open={integrationDrawerOpen}
+        onClose={()=>setIntegrationDrawerOpen(false)}
+        eyebrow="Observabilidade"
+        title={({tickets:"Tickets Movidesk",links:"Vínculos Movidesk → Azure",azure:"Work Items Azure DevOps",services:"Catálogo de serviços"} as const)[integrationDetailKey]}
+        subtitle={integrationHealth ? `${Object.keys(integrationHealth.sources).length} fonte(s)` : undefined}
+      >
+        <Stack spacing={1.25}>
           <Typography variant="body2" color="text.secondary">{({tickets:"Tickets Movidesk no escopo operacional.",links:"Vínculos entre tickets Movidesk e Tasks do Azure DevOps.",azure:"Work Items encontrados no recorte operacional.",services:"Metadados de serviços usados para classificar os atendimentos."} as const)[integrationDetailKey]}</Typography>
           {integrationHealth&&(() => {
             const selected = {
@@ -869,7 +953,15 @@ export function Coordination() {
             : integrationRecordsError ? <Alert severity="error">{integrationRecordsError}</Alert>
             : integrationRecords ? <>
               <Typography variant="caption" color="text.secondary" sx={{display:"block",mb:1}}>{integrationRecords.total} registro(s) encontrado(s) · {integrationRecords.loaded} exibido(s)</Typography>
-              {integrationDetailKey!=="services" && integrationDetailKey!=="azure" && integrationRecords.tickets.map(ticket=><Button key={ticket.movideskId} fullWidth variant="outlined" onClick={()=>navigate(`/tickets?movidesk=${ticket.movideskId}`)} sx={{justifyContent:"flex-start",textAlign:"left",textTransform:"none",mb:.75,p:1.2}}><Box sx={{minWidth:0,width:"100%"}}><Typography sx={{fontWeight:800}}>#{ticket.movideskId} · {ticket.subject}</Typography><Typography variant="caption" color="text.secondary">{[ticket.status,ticket.client,ticket.owner].filter(Boolean).join(" · ")}</Typography>{integrationDetailKey==="links"&&<Typography variant="caption" sx={{display:"block",mt:.3,color:"primary.main"}}>{ticket.taskNumber ? `Task #${ticket.taskNumber} · ${ticket.workItem?.title ?? ticket.taskTitle ?? "Work Item não localizado no Azure"} · ${ticket.workItem?.state ?? ticket.taskStatus ?? "Estado não informado"}` : "Sem Task vinculada"}</Typography>}</Box></Button>)}
+              {integrationRecords.tickets.length > 0 && (integrationDetailKey === "tickets" || integrationDetailKey === "links") &&
+                <TicketDrilldownExplorer key={integrationDetailKey} initialVisible={30}
+                  tickets={integrationRecords.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
+                  extra={ticket => integrationDetailKey === "links" && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .65 }}>
+                    {ticket.taskNumber
+                      ? ["Task #" + ticket.taskNumber, ticket.workItem?.title ?? ticket.taskTitle ?? "Work Item não localizado no Azure",
+                        ticket.workItem?.state ?? ticket.taskStatus ?? "Estado não informado"].join(" · ")
+                      : "Sem Task vinculada"}
+                  </Typography>} />}
               {(integrationDetailKey==="azure" || integrationDetailKey==="links") && integrationRecords.workItems.map(item=><Button key={item.id} fullWidth variant="outlined" onClick={()=>item.remoteUrl ? window.open(item.remoteUrl,"_blank","noopener,noreferrer") : undefined} sx={{justifyContent:"flex-start",textAlign:"left",textTransform:"none",mb:.75,p:1.2}}><Box sx={{minWidth:0,width:"100%"}}><Typography sx={{fontWeight:800}}>#{item.id} · {item.title}</Typography><Typography variant="caption" color="text.secondary">{[item.workItemType,item.state,item.client,item.assignedToName].filter(Boolean).join(" · ")}</Typography></Box></Button>)}
               {integrationDetailKey==="services" && integrationRecords.services.map(service=><Box key={service.id} sx={{border:"1px solid",borderColor:"divider",borderRadius:2,p:1.2,mb:.75}}><Typography sx={{fontWeight:800}}>{service.name}</Typography><Typography variant="caption" color="text.secondary">{[`ID ${service.id}`,service.defaultCategory,service.defaultUrgency,`${service.ticketCount} ocorrência(s) em campos de serviço no período`].filter(Boolean).join(" · ")}</Typography></Box>)}
               {integrationRecords.total===0 && <Typography variant="body2" color="text.secondary">Nenhum registro encontrado para o período e escopo selecionados.</Typography>}
@@ -877,45 +969,88 @@ export function Coordination() {
             </> : <Typography variant="body2" color="text.secondary">Abra o card para carregar os registros.</Typography>}
           </DetailSection>
         </Stack>
-      </Drawer>
-      <Drawer anchor="right" open={Boolean(slaComponentDetail)} onClose={()=>setSlaComponentDetail(null)} slotProps={{paper:{sx:detailDrawerPaperSx}}}>
-        <DetailPanelHeader eyebrow="Saúde SLA × OLA" title={slaComponentDetail?.label ?? "Componente"} onClose={()=>setSlaComponentDetail(null)}/>
-        <Stack spacing={1.5} sx={{p:2}}>
+      </DetailDrawer>
+      <DetailDrawer
+        open={Boolean(slaComponentDetail)}
+        onClose={()=>setSlaComponentDetail(null)}
+        eyebrow="Saúde SLA × OLA"
+        title={slaComponentDetail?.label ?? "Componente"}
+      >
+        <Stack spacing={1.5}>
           {slaComponentDetail&&<Card variant="outlined" sx={{borderRadius:2.5}}><CardContent><Typography variant="overline" color="text.secondary">Pontuação do componente selecionado</Typography><Typography sx={{fontWeight:900,fontSize:"2rem",color:"primary.main"}}>{slaComponentDetail.score}%</Typography><LinearProgress variant="determinate" value={Math.max(0,Math.min(100,slaComponentDetail.score))} sx={{height:8,borderRadius:5,mt:1}}/><Typography variant="body2" sx={{mt:1}}>{slaComponentDetail.detail}</Typography><Typography variant="body2" sx={{mt:1}}>Peso no índice: {slaComponentDetail.weight}% · contribuição ponderada: {(slaComponentDetail.score*slaComponentDetail.weight/100).toLocaleString("pt-BR",{maximumFractionDigits:2})} pontos.</Typography></CardContent></Card>}
           <Typography variant="body2" color="text.secondary">Este painel detalha somente o componente selecionado. Para consultar as regras gerais de cálculo, abra a metodologia.</Typography>
           <Button variant="outlined" onClick={()=>{setSlaComponentDetail(null);setSlaInfoDrawerOpen(true)}}>Ver metodologia completa</Button>
         </Stack>
-      </Drawer>
-      <Drawer anchor="right" open={slaInfoDrawerOpen} onClose={()=>setSlaInfoDrawerOpen(false)} slotProps={{paper:{sx:detailDrawerPaperSx}}}>
-        <DetailPanelHeader eyebrow="Metodologia" title="SLA × OLA · Suporte x Desenvolvimento" onClose={()=>setSlaInfoDrawerOpen(false)}/>
-        <Stack spacing={1.5} sx={{p:2}}>
+      </DetailDrawer>
+      <DetailDrawer
+        open={slaInfoDrawerOpen}
+        onClose={()=>setSlaInfoDrawerOpen(false)}
+        eyebrow="Metodologia"
+        title="SLA × OLA · Suporte x Desenvolvimento"
+      >
+        <Stack spacing={1.5}>
           <Alert severity="info" variant="outlined">Análise preliminar, dependente da qualidade dos vínculos e timestamps disponíveis.</Alert>
-          <DetailSection title="Etapas da linha do tempo"><DetailFieldGrid fields={[["OLA Suporte","Abertura do ticket Movidesk → abertura da Task no Azure"],["OLA Desenvolvimento","Abertura da Task → conclusão no Azure"],["SLA final","Tempo total; calculado apenas para Tasks concluídas"],["Tasks abertas","Consumo acumulado até o fim do recorte para identificar risco"]]}/></DetailSection>
-          {slaDevelopment&&<DetailSection title="Qualidade dos dados"><DetailFieldGrid fields={[["Correções no período",slaDevelopment.dataQuality.bugsInPeriod],["Vinculadas",slaDevelopment.dataQuality.linked],["Sem Azure",slaDevelopment.dataQuality.missingAzure],["Sem abertura da Task",slaDevelopment.dataQuality.missingTaskCreatedAt],["Sem prioridade",slaDevelopment.dataQuality.missingPriority],["Linha temporal inválida",slaDevelopment.dataQuality.invalidTimeline??0],["Calendário",slaDevelopment.rule.schedule],["Estado de conclusão",slaDevelopment.rule.taskEndState]]}/></DetailSection>}
+          <DetailSection title="Etapas da linha do tempo">
+            <DetailFieldGrid fields={[
+              ["OLA Suporte", "Abertura do ticket Movidesk → abertura da Task no Azure"],
+              ["OLA Desenvolvimento", "Tasks com medição dentro do limite ÷ Tasks com medição, incluindo abertas"],
+              ["SLA final", "Tempo total das Tasks concluídas"],
+              ["Tasks abertas", "Tempo de desenvolvimento acumulado até o fim do recorte"],
+            ]} />
+          </DetailSection>
+          {slaDevelopment && <DetailSection title="Qualidade dos dados">
+            <DetailFieldGrid fields={[
+              ["Bugs no período", slaDevelopment.dataQuality.bugsInPeriod],
+              ["Bugs com medição", slaDevelopment.dataQuality.linked],
+              ["Sem Task Azure elegível", slaDevelopment.dataQuality.missingAzure],
+              ["Sem abertura da Task", slaDevelopment.dataQuality.missingTaskCreatedAt],
+              ["Sem prioridade", slaDevelopment.dataQuality.missingPriority],
+              ["Linha temporal inválida", slaDevelopment.dataQuality.invalidTimeline ?? 0],
+              ["Calendário", slaDevelopment.rule.schedule],
+              ["Estado de conclusão", slaDevelopment.rule.taskEndState],
+            ]} />
+          </DetailSection>}
           <Typography variant="body2" color="text.secondary">Feriados, pausas e exceções precisam ser validados antes de tratar os resultados como SLA oficial.</Typography>
         </Stack>
-      </Drawer>
-      <Drawer anchor="right" open={Boolean(slaDetail)} onClose={()=>setSlaDetail(null)} slotProps={{ paper:{ sx:detailDrawerPaperSx } }}>
-        <DetailPanelHeader eyebrow="SLA × OLA" title={slaDetail?.title ?? "Detalhes"} identifier={slaDetail ? `${slaDetail.rows.length} item(ns)` : undefined} onClose={()=>setSlaDetail(null)} />
-        <Stack spacing={1.2} sx={{ p:2 }}>{slaDetail?.rows.map((row)=><Button key={row.movideskId} variant="outlined" onClick={()=>navigate(`/tickets?movidesk=${row.movideskId}`)} sx={{ textTransform:"none", textAlign:"left", justifyContent:"flex-start", p:1.25 }}><Box><Typography sx={{fontWeight:800}}>#{row.movideskId} · {row.subject}</Typography><Typography variant="caption" color="text.secondary">{[row.client,row.owner,row.urgency,`Task #${row.taskNumber}`].filter(Boolean).join(" · ")}</Typography><Typography variant="caption" sx={{display:"block",mt:.35}}>Suporte {formatHours(row.supportMinutes)} · Desenvolvimento {formatHours(row.factoryMinutes ?? 0)} · Total {formatHours(row.totalMinutes ?? 0)}</Typography></Box></Button>)}</Stack>
-      </Drawer>
-      <Drawer anchor="right" open={Boolean(csatDetailTitle)} onClose={()=>{setCsatDetailTitle("");setCsatDetail(null)}} slotProps={{ paper:{ sx:detailDrawerPaperSx } }}>
-        <DetailPanelHeader eyebrow="CSAT" title={csatDetailTitle || "Avaliações"} identifier={csatDetail ? `${csatDetail.total} resposta(s)` : undefined} onClose={()=>{setCsatDetailTitle("");setCsatDetail(null)}} />
-        {csatDetailLoading ? <Box sx={{py:8,display:"grid",placeItems:"center"}}><CircularProgress/></Box> : <Stack spacing={1.2} sx={{p:2}}>{csatDetail?.items.map((item)=><Button key={item.id} variant="outlined" onClick={()=>item.ticketId&&navigate(`/tickets?movidesk=${item.ticketId}`)} sx={{textTransform:"none",textAlign:"left",justifyContent:"flex-start",p:1.25}}><Box><Stack direction="row" spacing={1} sx={{alignItems:"center"}}><Typography sx={{fontWeight:800}}>#{item.ticketId} · {item.subject}</Typography><Chip size="small" label={item.value ?? "—"}/></Stack><Typography variant="caption" color="text.secondary">{[item.client,item.owner,item.service].filter(Boolean).join(" · ")}</Typography>{item.commentary&&<Typography variant="body2" sx={{mt:.65}}>{item.commentary}</Typography>}</Box></Button>)}{csatDetail?.truncated&&<Alert severity="info">Recorte limitado aos 500 registros mais recentes.</Alert>}</Stack>}
-      </Drawer>
-      <Drawer anchor="right" open={Boolean(detailTitle)} onClose={() => { setDetailTitle(""); setDetails(null); setDetailError(""); }} slotProps={{ paper: { sx: detailDrawerPaperSx } }}>
-        <DetailPanelHeader eyebrow="Coordenação" title={detailTitle || "Detalhes"} identifier={details ? `${details.total} item(ns) no recorte · ${details.loaded ?? (details.tickets.length + details.workItems.length)} carregado(s)` : undefined} onClose={() => { setDetailTitle(""); setDetails(null); setDetailError(""); }} />
-        {detailLoading ? <Box sx={{ py: 8, display: "grid", placeItems: "center" }}><CircularProgress /></Box> : detailError ? <Alert severity="error" sx={{m:2}}>{detailError}</Alert> : details ? (
+      </DetailDrawer>
+      <DetailDrawer
+        open={Boolean(slaDetail)}
+        onClose={()=>setSlaDetail(null)}
+        eyebrow="SLA × OLA"
+        title={slaDetail?.title ?? "Detalhes"}
+        subtitle={slaDetail ? `${slaDetail.rows.length} item(ns)` : undefined}
+      >
+        <Stack spacing={1.2}>{slaDetail?.rows.map((row)=><Button key={row.movideskId} variant="outlined" onClick={()=>navigate(`/tickets?movidesk=${row.movideskId}`)} sx={{ textTransform:"none", textAlign:"left", justifyContent:"flex-start", p:1.25 }}><Box><Typography sx={{fontWeight:800}}>#{row.movideskId} · {row.subject}</Typography><Typography variant="caption" color="text.secondary">{[row.client,row.owner,row.urgency,`Task #${row.taskNumber}`].filter(Boolean).join(" · ")}</Typography><Typography variant="caption" sx={{display:"block",mt:.35}}>Suporte {formatHours(row.supportMinutes)} · Desenvolvimento {formatHours(row.factoryMinutes ?? 0)} · Total {formatHours(row.totalMinutes ?? 0)}</Typography></Box></Button>)}</Stack>
+      </DetailDrawer>
+      <DetailDrawer
+        open={Boolean(csatDetailTitle)}
+        onClose={closeCsatDetails}
+        eyebrow="CSAT"
+        title={csatDetailTitle || "Avaliações"}
+        subtitle={csatDetail ? `${csatDetail.total} resposta(s)` : undefined}
+      >
+        {csatDetailError && <Alert severity="error">{csatDetailError}</Alert>}
+        {csatDetail && !csatDetail.items.length && <Alert severity="info">Nenhuma avaliação no recorte.</Alert>}
+        {csatDetailLoading ? <Box sx={{py:8,display:"grid",placeItems:"center"}}><CircularProgress/></Box> : <Stack spacing={1.2}>{csatDetail?.items.map((item)=><Button key={item.id} variant="outlined" onClick={()=>item.ticketId&&navigate(`/tickets?movidesk=${item.ticketId}`)} sx={{textTransform:"none",textAlign:"left",justifyContent:"flex-start",p:1.25}}><Box><Stack direction="row" spacing={1} sx={{alignItems:"center"}}><Typography sx={{fontWeight:800}}>#{item.ticketId} · {item.subject}</Typography><Chip size="small" label={item.value ?? "—"}/></Stack><Typography variant="caption" color="text.secondary">{[item.client,item.owner,item.service].filter(Boolean).join(" · ")}</Typography>{item.commentary&&<Typography variant="body2" sx={{mt:.65}}>{item.commentary}</Typography>}</Box></Button>)}{csatDetail?.truncated&&<Alert severity="info">Recorte limitado aos 500 registros mais recentes.</Alert>}</Stack>}
+      </DetailDrawer>
+      <DetailDrawer
+        open={Boolean(detailTitle)}
+        onClose={closeDetails}
+        eyebrow="Coordenação"
+        title={detailTitle || "Detalhes"}
+        subtitle={details ? `${details.total} item(ns) no recorte · ${details.loaded ?? (details.tickets.length + details.workItems.length)} carregado(s)` : undefined}
+      >
+        {detailLoading ? <Box sx={{ py: 8, display: "grid", placeItems: "center" }}><CircularProgress /></Box> : detailError ? <Alert severity="error">{detailError}</Alert> : details ? (
           <Stack spacing={2}>
             {details.truncated && <Alert severity="info">Este recorte possui {details.total} item(ns). Exibindo {details.loaded ?? (details.tickets.length + details.workItems.length)} registro(s) carregado(s).</Alert>}
-            {details.tickets.length > 0 && <ExportTicketsButton tickets={details.tickets.map((ticket) => ({ ...ticket, service: [ticket.serviceFirstLevel, ticket.serviceSecondLevel, ticket.serviceThirdLevel].filter(Boolean).join(" » ") || ticket.service }))} title={detailTitle || "Recorte operacional"} subtitle="Central da Coordenação · recorte para análise" />}
-            {details.tickets.length > 0 && <DetailSection title="Atendimentos Movidesk"><Stack spacing={1}>{details.tickets.map((ticket) => (
-              <Button key={ticket.movideskId} variant="outlined" onClick={() => navigate(`/tickets?movidesk=${ticket.movideskId}`)} sx={{ justifyContent: "flex-start", textTransform: "none", textAlign: "left", p: 1.25 }}>
-                <Box sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 800 }}>#{ticket.movideskId} · {ticket.subject}</Typography><Typography variant="caption" color="text.secondary">{[ticket.status, ticket.urgency, ticket.client, ticket.owner].filter(Boolean).join(" · ")}</Typography>
-                {(ticket.serviceThirdLevel || ticket.serviceSecondLevel || ticket.serviceFirstLevel || ticket.service) && <Typography variant="caption" color="primary.main" sx={{ display: "block", mt: .35 }}>{[ticket.serviceFirstLevel, ticket.serviceSecondLevel, ticket.serviceThirdLevel].filter(Boolean).join(" » ") || ticket.service}</Typography>}
-                {(ticket.category || ticket.cause) && <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{[ticket.category, ticket.cause].filter(Boolean).join(" · ")}</Typography>}</Box>
-              </Button>
-            ))}</Stack></DetailSection>}
+            {details.tickets.length > 0 && <DetailSection title="Atendimentos Movidesk">
+              <TicketDrilldownExplorer key={detailTitle} initialVisible={30}
+                tickets={details.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
+                actions={() => <ExportTicketsButton
+                  tickets={details.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
+                  title={detailTitle || "Recorte operacional"} subtitle="Central da Coordenação · recorte para análise" />}
+                extra={ticket => ticket.cause && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .65 }}>{ticket.cause}</Typography>} />
+            </DetailSection>}
             {details.workItems.length > 0 && <DetailSection title="Work Items Azure"><Stack spacing={1}>{details.workItems.map((item) => (
               <Button key={item.id} variant="outlined" onClick={() => navigate(item.workItemType.toLocaleLowerCase("pt-BR").includes("apoio") ? `/apoios?task=${item.id}` : item.workItemType.toLocaleLowerCase("pt-BR").includes("evolu") ? `/evolucoes?task=${item.id}` : `/correcoes?task=${item.id}`)} sx={{ justifyContent: "flex-start", textTransform: "none", textAlign: "left", p: 1.25 }}>
                 <Box sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 800 }}>#{item.id} · {item.title}</Typography><Typography variant="caption" color="text.secondary">{[item.workItemType, item.state, item.client, item.assignedToName ?? "Sem responsável"].filter(Boolean).join(" · ")}</Typography></Box>
@@ -925,7 +1060,7 @@ export function Coordination() {
             {details.analyst && <DetailSection title="Escopo do analista"><DetailFieldGrid fields={[["Analista", details.analyst], ["Total carregado", details.total]]} /></DetailSection>}
           </Stack>
         ) : null}
-      </Drawer>
+      </DetailDrawer>
     </Box>
   );
 }
