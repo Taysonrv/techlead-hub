@@ -612,7 +612,7 @@ export function CorrectionMonthlyPanel() {
     </Alert>}
     {report?.quality&&(!report.quality.historicalMetricsReliable||!!report.quality.historicalScopeError||connectionBlocked)&&
       <Alert severity={connectionBlocked?"error":"warning"}
-        action={connectionBlocked&&user?.role==="ADMIN"?<Button color="inherit" size="small" onClick={()=>navigate(`/configuracoes?reportMonth=${month}`)}>Validar integração</Button>:undefined}>
+        action={connectionBlocked&&user?.role==="ADMIN"?<Button color="inherit" size="small" onClick={()=>navigate(`/configuracoes?reportMonth=${month}#integracoes`)}>Validar integração</Button>:undefined}>
         <b>{report.quality.refreshing?"Conferindo histórico no Azure.":connectionBlocked?"Conexão Azure bloqueada.":"Prévia mensal · histórico incompleto."}</b>{" "}
         {report.quality.refreshing
           ?"A última apuração permanece disponível enquanto a consulta termina."

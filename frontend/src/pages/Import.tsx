@@ -784,15 +784,12 @@ export function Import({ embedded = false }: { embedded?: boolean }) {
 
       {!embedded && <PageHeader eyebrow="Gestão" title="Dados e Sincronizações" description="Central operacional das integrações Movidesk e Azure DevOps, com cargas automáticas, importações manuais e histórico de processamento." />}
 
-      <IntegrationDiagnosticsPanel />
-
       {syncHealth && (
         <Card elevation={0} sx={{ mb: 3, border: "1px solid", borderColor: syncHealth.health === "critical" ? "error.main" : syncHealth.health === "attention" ? "warning.main" : "divider", borderRadius: 2.5 }}>
           <CardContent sx={{ p: { xs: 2, md: 2.5 }, "&:last-child": { pb: { xs: 2, md: 2.5 } } }}>
             <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ justifyContent: "space-between", alignItems: { md: "center" } }}>
               <Box>
-                <Typography sx={{ fontWeight: 800, fontSize: "1rem", letterSpacing: "-0.01em" }}>Visão geral das integrações</Typography>
-                <Typography variant="body2" color="text.secondary">Leitura consolidada de disponibilidade e atualização dos dados operacionais.</Typography>
+                <Typography component="h2" sx={{ fontWeight: 800, fontSize: "1rem", letterSpacing: "-0.01em" }}>Estado das sincronizações</Typography>
               </Box>
               <Chip
                 size="small"
@@ -812,6 +809,11 @@ export function Import({ embedded = false }: { embedded?: boolean }) {
           </CardContent>
         </Card>
       )}
+
+      <Box component="details" sx={{ mb: 2, "& summary": { cursor: "pointer", fontWeight: 750, mb: 1.25 } }}>
+        <Typography component="summary" variant="body2">Consultar diagnóstico dos conectores</Typography>
+        <IntegrationDiagnosticsPanel />
+      </Box>
 
       <SectionHeader
         title="Movidesk"
@@ -2097,10 +2099,7 @@ export function Import({ embedded = false }: { embedded?: boolean }) {
         </>
       )}
 
-      <Box sx={{ mt: 3 }}>
-        <SectionHeader title="Configuração auxiliar" description="Recursos administrativos que não fazem parte do fluxo de sincronização de dados." />
-        <EmailRecoveryConfiguration />
-      </Box>
+      {!embedded && window.techLeadHub && <EmailRecoveryConfiguration />}
     </>
   );
 }
@@ -2260,7 +2259,7 @@ const EMPTY_EMAIL_CONFIGURATION:
   smtpFrom: "",
 };
 
-function EmailRecoveryConfiguration() {
+export function EmailRecoveryConfiguration() {
   const {
     user,
   } =
@@ -2510,7 +2509,7 @@ function EmailRecoveryConfiguration() {
               variant="body2"
               color="text.secondary"
             >
-              Configuração exclusiva para administradores. A senha é protegida pelo Windows.
+              Envio de links de recuperação pelo aplicativo Desktop.
             </Typography>
           </Box>
 

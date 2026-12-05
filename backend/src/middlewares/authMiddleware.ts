@@ -30,6 +30,8 @@ export type AuthenticatedRequest =
       userId: number;
 
       sessionToken: string;
+      sessionId: number;
+      clientType: string;
 
       username: string;
 
@@ -305,6 +307,8 @@ export async function authMiddleware(
 
       sessionToken:
         payload.sid,
+      sessionId: session.id,
+      clientType: session.clientType,
 
       username:
         session.user

@@ -404,7 +404,10 @@ export function Users({ embedded = false }: { embedded?: boolean } = {}) {
       {/* HEADER */}
 
       {!embedded && <PageHeader eyebrow="Sistema" title="Usuários" description="Gerencie perfis de acesso e funções organizacionais." action={<Button variant="outlined" startIcon={<RefreshOutlined />} disabled={loading} onClick={()=>void loadUsers()}>Atualizar</Button>} />}
-      {embedded && <Stack direction="row" sx={{justifyContent:"space-between",alignItems:"center"}}><Box><Typography variant="h6" sx={{fontWeight:850}}>Equipe e funções</Typography><Typography variant="body2" color="text.secondary">Gerencie perfis, funções e vínculos com responsáveis Movidesk.</Typography></Box><Button size="small" variant="outlined" startIcon={<RefreshOutlined/>} disabled={loading} onClick={()=>void loadUsers()}>Atualizar</Button></Stack>}
+      {embedded && <Stack direction="row" spacing={1} sx={{ justifyContent: "space-between", alignItems: "center" }}>
+        <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>Contas da equipe</Typography>
+        <Button size="small" variant="outlined" startIcon={<RefreshOutlined />} disabled={loading} onClick={() => void loadUsers()}>Atualizar</Button>
+      </Stack>}
 
       {/* ALERTAS */}
 
@@ -454,7 +457,7 @@ export function Users({ embedded = false }: { embedded?: boolean } = {}) {
         />
 
         <SummaryCard
-          label="Ativos"
+          label="Contas habilitadas"
           value={
             activeCount
           }

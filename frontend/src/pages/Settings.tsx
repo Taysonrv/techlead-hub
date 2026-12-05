@@ -2,8 +2,6 @@ import {
   Alert,
   Box,
   Button,
-  Card,
-  CardContent,
   Chip,
   CircularProgress,
   Divider,
@@ -20,10 +18,12 @@ import {
 } from "@mui/material";
 
 import {
-  CloudDoneOutlined,
-  CloudOffOutlined,
   FileUploadOutlined,
+  GroupsOutlined,
+  HubOutlined,
+  QueryStatsOutlined,
   SaveOutlined,
+  SettingsOutlined,
   SyncOutlined,
   StorageOutlined,
 } from "@mui/icons-material";
@@ -33,9 +33,13 @@ import {
   useCallback,
   useState,
 } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { ContentState } from "../components/ContentState";
-import { Import } from "./Import";
+import { ExecutiveSection } from "../components/ExecutiveSection";
+import { HubNavigation, type HubNavigationItem } from "../components/HubNavigation";
+import { HubUsagePanel } from "../components/HubUsagePanel";
+import { EmailRecoveryConfiguration, Import } from "./Import";
 import { Users } from "./Users";
 import { api, getApiErrorMessage } from "../services/api";
 import { useAuth } from "../context/AuthContext";
@@ -102,7 +106,7 @@ type AzureHistoricalTest = {
   fieldMapping: Record<string, string>;
 };
 
-type ActiveSession = { id: number; clientType: string; deviceName: string | null; appVersion: string | null; ipAddress: string | null; createdAt: string; lastActivityAt: string; user: { id: number; name: string; username: string } };
+type ActiveSession = { id: number; clientType: string; deviceName: string | null; user: { id: number; name: string; username: string } };
 type PermissionUser = { id:number; name:string; username:string; role:"ADMIN"|"COORDENADOR"|"ANALISTA"; permissions?: string[] | null };
 const ROUTINE_PERMISSIONS = [
   ["dashboard","Dashboard"],["tickets","Tickets"],["my-operation","Minha Operação"],["known-problems","Problemas Conhecidos"],
@@ -111,6 +115,42 @@ const ROUTINE_PERMISSIONS = [
   ["evolutions","Evoluções"],["support","Apoios"],["versions","Versões"],["knowledge","Base de Conhecimento"],
   ["services","Serviços SIMER"],["technical-leadership","Central de Liderança"],["coordination","Central da Coordenação"],["imports","Dados e Sincronizações"],
 ] as const;
+const restrictedRoutines = ["coordination", "technical-leadership"];
+const defaultAnalystPermissions = ["dashboard", "tickets", "known-problems", "attention", "clients", "reports", "corrections", "evolutions", "support", "versions", "knowledge"];
+
+type SettingsSection = "" | "#integracoes" | "#dados" | "#equipe" | "#uso";
+const sections: Array<HubNavigationItem<SettingsSection> & { adminOnly?: boolean }> = [
+  { value: "", label: "Geral", icon: <SettingsOutlined /> },
+  { value: "#integracoes", label: "Integrações", icon: <HubOutlined /> },
+  { value: "#dados", label: "Sincronizações", icon: <SyncOutlined />, adminOnly: true },
+  { value: "#equipe", label: "Equipe e acessos", icon: <GroupsOutlined />, adminOnly: true },
+  { value: "#uso", label: "Uso do Hub", icon: <QueryStatsOutlined />, adminOnly: true },
+];
+
+const teamsWorkflowFields = [
+  {
+    enabled: "supportTicketsEnabled", url: "supportTicketsWebhookUrl", configured: "supportTicketsWebhookConfigured",
+    title: "Novo ticket da carteira SIMER", group: "Suporte SIMER | Cooperativa", label: "URL do fluxo de tickets",
+  },
+  {
+    enabled: "taskCreatedEnabled", url: "taskCreatedWebhookUrl", configured: "taskCreatedWebhookConfigured",
+    title: "Apoio ou correção criada no Azure", group: "Tayson, Renan, Alan e Luiz Antônio · com vínculo Movidesk", label: "URL do fluxo de novas tarefas",
+  },
+  {
+    enabled: "taskRegistroEnabled", url: "taskRegistroWebhookUrl", configured: "taskRegistroWebhookConfigured",
+    title: "Apoio ou correção retornou para Registro", group: "Grupo N3", label: "URL do fluxo de Registro",
+  },
+] as const;
+
+const notificationOptions: Array<[keyof LocalNotificationPreferences, string]> = [
+  ["sound", "Som das notificações"],
+  ["chat", "Chat e menções"],
+  ["operation", "Alertas operacionais e problemas conhecidos"],
+  ["appVersion", "Novas versões do Hub"],
+  ["simerVersion", "Novas versões do SIMER"],
+  ["azureCompleted", "Correções, Evoluções e Apoios concluídos"],
+  ["azureUpdated", "Alterações em Correções, Evoluções e Apoios"],
+];
 type CredentialHealth = { status: "readable" | "incompatible" | "unavailable"; keySource: "dedicated" | "legacy-jwt" | "missing"; database: string; message?: string };
 type Diagnostics = { status: string; appVersion: string; runtime: string; nodeVersion: string; database: { status: string; latencyMs: number }; sessionPolicy: { exclusiveAcrossPlatforms: boolean; idleTimeoutMinutes: number }; checkedAt: string };
 type MovideskPreview = { readOnly: boolean; sampleSize: number; requested: number; validForImport: boolean; requiredFields: string[]; coverage: Record<string, number>; issues: Array<{ row: number; id: unknown; fields: string[] }>; examples: Array<{ id: unknown; subject: unknown; createdDate: unknown; lastUpdate: unknown; status: unknown; ownerTeam: unknown; serviceFirstLevel: unknown; serviceSecondLevel: unknown }> };
@@ -177,9 +217,20 @@ const EMPTY_FORM: ConfigurationForm = {
   movideskUrl: "https://api.movidesk.com/public/v1",
 };
 
+function IntegrationStatus({ configured }: { configured?: boolean }) {
+  return <Chip size="small" variant="outlined" color={configured ? "success" : "default"}
+    label={configured === undefined ? "Estado indisponível" : configured ? "Configurado" : "Não configurado"} />;
+}
+
 export function Settings() {
   const { isAdmin } = useAuth();
-  const [section, setSection] = useState<"general" | "data" | "team">(() => window.location.hash === "#dados" ? "data" : window.location.hash === "#equipe" ? "team" : "general");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const availableSections = sections.filter(item => isAdmin || !item.adminOnly);
+  const reportMonth = new URLSearchParams(location.search).get("reportMonth");
+  const requestedSection = location.hash || (reportMonth ? "#integracoes" : "");
+  const section = availableSections.find(item => item.value === requestedSection)?.value ?? "";
+  const showPlatform = section === "" || section === "#integracoes";
   const [configuration, setConfiguration] =
     useState<ConfigurationState | null>(null);
   const [form, setForm] =
@@ -193,8 +244,7 @@ export function Settings() {
   const [testingAzure, setTestingAzure] = useState(false);
   const [azureHistoricalTest, setAzureHistoricalTest] = useState<AzureHistoricalTest | null>(null);
   const [azureHistoryMonth, setAzureHistoryMonth] = useState(() => {
-    const selected = new URLSearchParams(window.location.search).get("reportMonth");
-    if (selected && /^\d{4}-(0[1-9]|1[0-2])$/.test(selected)) return selected;
+    if (reportMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(reportMonth)) return reportMonth;
     const parts = new Intl.DateTimeFormat("en", { year: "numeric", month: "2-digit", timeZone: "America/Sao_Paulo" }).formatToParts(new Date());
     return `${parts.find(part => part.type === "year")?.value}-${parts.find(part => part.type === "month")?.value}`;
   });
@@ -203,7 +253,8 @@ export function Settings() {
     useState<string | null>(null);
   const [success, setSuccess] =
     useState<string | null>(null);
-  const [sessions, setSessions] = useState<ActiveSession[]>([]);
+  const [sessions, setSessions] = useState<ActiveSession[] | null>(null);
+  const [sessionsUnavailable, setSessionsUnavailable] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [credentialHealth, setCredentialHealth] = useState<CredentialHealth | null>(null);
   const [credentialHealthBusy, setCredentialHealthBusy] = useState(false);
@@ -225,6 +276,10 @@ export function Settings() {
   const [causeBackfillBusy, setCauseBackfillBusy] = useState(false);
   const [recentEnrichments, setRecentEnrichments] = useState<RecentEnrichment[]>([]);
   const [classificationCoverage, setClassificationCoverage] = useState<ClassificationCoverage | null>(null);
+  const selectedUser = permissionUsers.find(user => user.id === permissionUserId);
+  const selectedPermissions = selectedUser?.permissions ?? (selectedUser?.role === "COORDENADOR"
+    ? ROUTINE_PERMISSIONS.map(([key]) => key).filter(key => !restrictedRoutines.includes(key))
+    : defaultAnalystPermissions);
 
   const loadConfiguration = useCallback(async () => {
     try {
@@ -236,15 +291,9 @@ export function Settings() {
         api.get<Diagnostics>("/system-settings/diagnostics"),
       ]);
       if (diagnosticsResult.status === "fulfilled") setDiagnostics(diagnosticsResult.value.data);
-      if (isAdmin) {
-        try {
-          const sessionsResult = await api.get<{ sessions: ActiveSession[] }>("/sessions");
-          setSessions(sessionsResult.data.sessions);
-        } catch { setSessions([]); }
-      }
       if (configResult.status === "rejected") {
         setConfiguration(null);
-        throw new Error("Não foi possível verificar as configurações das integrações. Nenhuma credencial foi alterada. Confira o diagnóstico do backend.");
+        throw new Error("Não foi possível carregar as configurações das integrações.");
       }
       const current = configResult.value.data;
       setConfiguration(current);
@@ -263,7 +312,7 @@ export function Settings() {
         movideskUrl: current.movideskUrl ?? "https://api.movidesk.com/public/v1",
       }));
       if (diagnosticsResult.status === "rejected") {
-        setError("As configurações foram carregadas, mas o diagnóstico da plataforma está temporariamente indisponível.");
+        setError("Diagnóstico da plataforma temporariamente indisponível.");
       }
     } catch (loadError) {
       setError(
@@ -274,26 +323,46 @@ export function Settings() {
     } finally {
       setLoading(false);
     }
-  }, [isAdmin]);
+  }, []);
 
   useEffect(() => { setAzureHistoricalTest(null); }, [form.organization, form.project, form.pat, azureHistoryMonth]);
 
   useEffect(() => {
-    void loadConfiguration();
-    if (isAdmin) void api.get<{users:PermissionUser[]}>("/users").then(r=>setPermissionUsers(r.data.users)).catch(()=>setPermissionUsers([]));
-    if (window.techLeadHub?.platform === "win32" && window.techLeadHub.startup) void window.techLeadHub.startup.get().then((state) => setStartupEnabled(state.enabled)).catch(() => undefined);
-  }, [isAdmin, loadConfiguration]);
+    if (showPlatform && loading) void loadConfiguration();
+  }, [showPlatform, loading, loadConfiguration]);
 
   useEffect(() => {
-    if (!configuration?.movideskConfigured) return;
+    if (!isAdmin || section !== "#equipe") return;
+    const controller = new AbortController();
+    void api.get<{ users: PermissionUser[] }>("/users", { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setPermissionUsers(data.users); })
+      .catch(() => { if (!controller.signal.aborted) setPermissionUsers([]); });
+    void api.get<{ sessions: ActiveSession[] }>("/sessions", { signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        setSessions(data.sessions);
+        setSessionsUnavailable(false);
+      })
+      .catch(() => { if (!controller.signal.aborted) setSessionsUnavailable(true); });
+    return () => controller.abort();
+  }, [isAdmin, section]);
+
+  useEffect(() => {
+    if (isAdmin && section === "" && window.techLeadHub?.platform === "win32" && window.techLeadHub.startup) {
+      void window.techLeadHub.startup.get().then(state => setStartupEnabled(state.enabled)).catch(() => undefined);
+    }
+  }, [isAdmin, section]);
+
+  useEffect(() => {
+    if (section !== "#integracoes" || !configuration?.movideskConfigured) return;
     void refreshMovideskBaseline();
-  }, [configuration?.movideskConfigured]);
+  }, [section, configuration?.movideskConfigured]);
 
   useEffect(() => {
-    if (movideskBaseline?.status !== "RUNNING") return;
+    if (section !== "#integracoes" || movideskBaseline?.status !== "RUNNING") return;
     const timer = window.setInterval(() => { void refreshMovideskBaseline(); }, 5000);
     return () => window.clearInterval(timer);
-  }, [movideskBaseline?.status]);
+  }, [section, movideskBaseline?.status]);
 
   async function recoverDesktopKey() {
     if (!isAdmin || !window.techLeadHub?.configuration?.recoverKey || recoveryKey.length < 32) return;
@@ -370,7 +439,7 @@ export function Settings() {
   async function revokeSession(sessionId: number) {
     try {
       await api.delete(`/sessions/${sessionId}`);
-      setSessions((current) => current.filter((session) => session.id !== sessionId));
+      setSessions(current => current?.filter(session => session.id !== sessionId) ?? null);
       setSuccess("Sessão encerrada com sucesso.");
     } catch {
       setError("Não foi possível encerrar a sessão.");
@@ -655,550 +724,387 @@ export function Settings() {
     }
   }
 
-  if (loading) {
-    return <ContentState kind="loading" title="Carregando configurações" minHeight={360} />;
+  function openSection(hash: SettingsSection) {
+    const search = new URLSearchParams(location.search);
+    if (!hash) search.delete("reportMonth");
+    void navigate({ pathname: location.pathname, search: search.toString(), hash }, { replace: true });
   }
 
   return (
     <Box>
-      <PageHeader eyebrow="Administração" title="Configurações" description={isAdmin ? "Administração central do TechLead Hub: integrações, sincronizações, acesso e saúde das fontes de dados." : "Consulte o estado das integrações e configurações do TechLead Hub. Alterações são realizadas pelo administrador."} />
-      {!isAdmin && <Alert severity="info" sx={{ mb: 2 }}>Visualização somente leitura. Solicite ao administrador qualquer alteração nas integrações ou configurações.</Alert>}
-      <Card variant="outlined" sx={{ mb: 2, borderRadius: 3 }}>
-        <CardContent sx={{ py: 1.25, "&:last-child": { pb: 1.25 } }}>
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-            <Button startIcon={<StorageOutlined />} variant={section === "general" ? "contained" : "text"} onClick={() => { setSection("general"); window.history.replaceState(null, "", "/configuracoes"); }}>Geral</Button>
-            {isAdmin && <Button variant={section === "team" ? "contained" : "text"} onClick={() => { setSection("team"); window.history.replaceState(null, "", "/configuracoes#equipe"); }}>Equipe & Permissões</Button>}
-            {isAdmin && <Button startIcon={<SyncOutlined />} variant={section === "data" ? "contained" : "text"} onClick={() => { setSection("data"); window.history.replaceState(null, "", "/configuracoes#dados"); }}>Dados & Sincronizações</Button>}
-          </Stack>
-        </CardContent>
-      </Card>
-      {isAdmin && section === "data" ? <Import embedded /> : <>
-      {isAdmin && section === "team" && <Users embedded />}
-      {isAdmin && section === "team" && <Card variant="outlined" sx={{ mb: 2, mt: 2 }}><CardContent>
-        <Typography sx={{fontWeight:850}}>Permissões por usuário</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{mt:.4,mb:1.5}}>Defina exatamente quais rotinas cada usuário pode acessar. Administradores permanecem com acesso integral.</Typography>
-        <FormControl fullWidth size="small" sx={{mb:1.5}}><InputLabel shrink id="settings-select-1-label">Usuário</InputLabel><Select labelId="settings-select-1-label" inputProps={{ id: "settings-select-1", "aria-labelledby": "settings-select-1-label" }} label="Usuário" value={permissionUserId} onChange={e=>setPermissionUserId(Number(e.target.value))} displayEmpty><MenuItem value=""><em>Selecione um usuário</em></MenuItem>{permissionUsers.map(user=><MenuItem key={user.id} value={user.id}>{user.name} · {user.role}</MenuItem>)}</Select></FormControl>
-        {permissionUserId!=="" && (()=>{const selected=permissionUsers.find(user=>user.id===permissionUserId);if(!selected)return null;if(selected.role==="ADMIN")return <Alert severity="info">Administradores possuem acesso integral a todas as rotinas.</Alert>;const explicit=Array.isArray(selected.permissions);const defaults=selected.role==="COORDENADOR"?ROUTINE_PERMISSIONS.map(([key])=>key).filter(key=>!["coordination","technical-leadership"].includes(key)):["dashboard","tickets","known-problems","attention","clients","reports","corrections","evolutions","support","versions","knowledge"];const active=explicit?selected.permissions!:defaults;return <Stack spacing={1.5}>
-          <Alert severity="info" variant="outlined">Acesso restrito: Central da Coordenação e Liderança Técnica são liberadas individualmente. Por padrão, somente administradores acessam essas telas. Conceda as duas permissões apenas ao usuário autorizado.</Alert>
-          <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",md:"repeat(2,minmax(0,1fr))"},gap:1}}>
-            {ROUTINE_PERMISSIONS.map(([key,label])=>{const restricted=["coordination","technical-leadership"].includes(key);return <Stack key={key} direction="row" spacing={1} sx={{alignItems:"center",justifyContent:"space-between",border:"1px solid",borderColor:restricted?"warning.main":"divider",borderRadius:2,px:1.5,py:1.1,bgcolor:restricted?"action.hover":"background.paper",transition:"border-color .2s, background-color .2s","&:hover":{borderColor:"primary.main"}}}>
-              <Box sx={{minWidth:0}}><Typography variant="body2" sx={{fontWeight:restricted?800:600}}>{label}</Typography>{restricted&&<Typography variant="caption" color="warning.main">Acesso sensível · liberação individual</Typography>}</Box>
-              <Switch size="small" slotProps={{input: {"aria-label":`Permitir ${label} para ${selected.name}`}}} disabled={permissionSaving} checked={active.includes(key)} onChange={(_,checked)=>{const next=checked?[...active,key]:active.filter(item=>item!==key);void saveUserPermissions(selected.id,next)}}/>
-            </Stack>})}
-          </Box>
-          <Typography variant="caption" color="text.secondary">As alterações são salvas no servidor e passam a valer nas APIs imediatamente. Ao mudar o perfil de um usuário, as permissões específicas anteriores são redefinidas.</Typography>
-        </Stack>})()}
-      </CardContent></Card>}
+      <PageHeader eyebrow="Administração" title="Configurações"
+        description={isAdmin ? "Preferências do dispositivo, integrações e administração da equipe." : "Gerencie suas notificações e consulte a situação das integrações."} />
+      <Box sx={{ display: { xs: "none", md: "block" } }}>
+        <HubNavigation<SettingsSection> value={section} items={availableSections} onChange={openSection}
+          ariaLabel="Seções de configurações" />
+      </Box>
+      <TextField id="settings-section" select fullWidth size="small" label="Seção" value={section}
+        slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}
+        sx={{ display: { md: "none" }, mb: 1.5, "& .MuiInputBase-root": { bgcolor: "background.paper" } }}
+        onChange={event => openSection(event.target.value as SettingsSection)}>
+        {availableSections.map(item => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}
+      </TextField>
 
-      {section === "general" && <>
-      <Card variant="outlined" sx={{ mb: 2 }}><CardContent>
-        <Typography sx={{fontWeight:850}}>Notificações</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{mt:.4,mb:1.5}}>Escolha quais eventos ficam visíveis neste dispositivo e quais sons são reproduzidos. No sino, você também pode configurar preferências da conta, sincronizadas entre dispositivos.</Typography>
-        <Stack>{([["sound","Som das notificações"],["chat","Chat e menções"],["operation","Alertas operacionais e problemas conhecidos"],["appVersion","Novas versões do Hub Suporte Simer"],["simerVersion","Novas versões do SIMER"],["azureCompleted","Correções, Evoluções e APOIOs concluídos"],["azureUpdated","Alterações em Correções, Evoluções e APOIOs"]] as Array<[keyof LocalNotificationPreferences,string]>).map(([key,label])=><Stack key={key} direction="row" sx={{py:.75,alignItems:"center",justifyContent:"space-between",borderBottom:"1px solid",borderColor:"divider"}}><Typography variant="body2">{label}</Typography><Switch size="small" checked={notificationPreferences[key]} onChange={(_,enabled)=>changeNotificationPreference(key,enabled)}/></Stack>)}</Stack>
-      </CardContent></Card>
+      {section === "#uso" && isAdmin && <HubUsagePanel />}
+      {section === "#dados" && isAdmin && <Import embedded />}
+      {section !== "#uso" && section !== "#dados" && <Stack spacing={2}>
+        {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
+        {success && <Alert severity="success" onClose={() => setSuccess(null)}>{success}</Alert>}
 
+        {section === "#equipe" && isAdmin && <>
+          <Users embedded />
+          <ExecutiveSection title="Permissões por usuário" appearance="neutral">
+            <FormControl fullWidth size="small" sx={{ maxWidth: 500 }}>
+              <InputLabel shrink id="settings-permission-user-label">Usuário</InputLabel>
+              <Select labelId="settings-permission-user-label" inputProps={{ id: "settings-permission-user" }}
+                label="Usuário" value={permissionUserId} onChange={event => setPermissionUserId(event.target.value)}
+                displayEmpty>
+                <MenuItem value="">Selecione um usuário</MenuItem>
+                {permissionUsers.map(user => <MenuItem key={user.id} value={user.id}>{user.name} · {user.username}</MenuItem>)}
+              </Select>
+            </FormControl>
+            {selectedUser?.role === "ADMIN" && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              Administradores possuem acesso a todas as rotinas.
+            </Typography>}
+            {selectedUser && selectedUser.role !== "ADMIN" && <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+              <Typography variant="body2" color="text.secondary">As permissões são salvas ao alterar cada opção. A troca de perfil redefine as permissões individuais.</Typography>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" }, gap: .75 }}>
+                {ROUTINE_PERMISSIONS.map(([key, label]) => <Box key={key} sx={{ p: .5, px: 1, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
+                  <FormControlLabel labelPlacement="start" sx={{ m: 0, width: "100%", justifyContent: "space-between", gap: 1 }}
+                    label={<Box>
+                      <Typography variant="body2">{label}</Typography>
+                      {restrictedRoutines.includes(key) && <Typography variant="caption" color="text.secondary">Liberação individual</Typography>}
+                    </Box>}
+                    control={<Switch size="small" disabled={permissionSaving} checked={selectedPermissions.includes(key)}
+                      onChange={(_, enabled) => void saveUserPermissions(selectedUser.id, enabled
+                        ? [...selectedPermissions, key] : selectedPermissions.filter(item => item !== key))} />} />
+                </Box>)}
+              </Box>
+            </Stack>}
+          </ExecutiveSection>
+          <ExecutiveSection title="Sessões autenticadas" subtitle="Encerre o acesso de um dispositivo quando necessário." appearance="neutral">
+            {sessionsUnavailable ? <Alert severity="warning">Não foi possível consultar as sessões.</Alert>
+              : !sessions ? <ContentState kind="loading" title="Consultando sessões" minHeight={110} />
+              : !sessions.length ? <Typography variant="body2" color="text.secondary">Nenhuma sessão listada.</Typography>
+              : <Stack divider={<Divider />} spacing={1}>
+                {sessions.map(session => <Stack key={session.id} direction="row" spacing={1.25}
+                  sx={{ alignItems: "center", justifyContent: "space-between", minWidth: 0 }}>
+                  <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                    <Typography variant="body2" sx={{ fontWeight: 750 }}>{session.user.name}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {session.clientType === "DESKTOP" ? "Desktop" : "Web"} · {session.deviceName || session.user.username}
+                    </Typography>
+                  </Box>
+                  <Button size="small" color="error" onClick={() => void revokeSession(session.id)}>Encerrar</Button>
+                </Stack>)}
+              </Stack>}
+          </ExecutiveSection>
+        </>}
 
-      {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
-      )}
-
-      {success && (
-        <Alert severity="success" sx={{ mb: 2 }}>
-          {success}
-        </Alert>
-      )}
-
-      <Stack spacing={2.5}>
-        <Card elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}>
-          <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-            <Stack direction={{ xs: "column", sm: "row" }} sx={{ alignItems: { sm: "center" }, justifyContent: "space-between" }} spacing={1}>
-              <Typography sx={{ fontWeight: 800 }}>Diagnóstico da plataforma</Typography>
-              {isAdmin && <Button size="small" variant="outlined" disabled={credentialHealthBusy} startIcon={credentialHealthBusy ? <CircularProgress size={15} /> : <StorageOutlined />} onClick={() => void diagnoseCredentials()}>
-                {credentialHealthBusy ? "Verificando..." : "Diagnosticar credenciais"}
-              </Button>}
-            </Stack>
-            {isAdmin && window.techLeadHub?.configuration?.recoverKey && (
-              <Stack spacing={1.25} sx={{ mt: 2 }}>
-                <Typography sx={{ fontWeight: 750 }}>Recuperar integrações neste computador</Typography>
-                <Typography variant="body2" color="text.secondary">
-                  Se Azure ou Movidesk não carregarem após instalar ou atualizar, importe a SYSTEM_CONFIG_KEY original do arquivo .env. A chave será validada com os registros do banco antes de ser armazenada com proteção do Windows. Não use uma chave nova.
-                </Typography>
-                <Button variant="outlined" startIcon={<FileUploadOutlined />} onClick={() => void importRecoveryKey()} disabled={recoveringKey}>
-                  Importar chave do arquivo .env
-                </Button>
-                <TextField
-                  size="small"
-                  type="password"
-                  fullWidth
-                  autoComplete="off"
-                  label="SYSTEM_CONFIG_KEY original"
-                  value={recoveryKey}
-                  onChange={(event) => setRecoveryKey(event.target.value)}
-                />
-                <Button variant="contained" disabled={recoveringKey || recoveryKey.length < 32} onClick={() => void recoverDesktopKey()}>
-                  {recoveringKey ? "Validando..." : "Validar e recuperar neste computador"}
-                </Button>
-                {recoveryMessage && <Alert severity="info">{recoveryMessage}</Alert>}
-              </Stack>
-            )}
-            {credentialHealth && (
-              <Alert severity={credentialHealth.status === "readable" ? "success" : credentialHealth.status === "incompatible" ? "warning" : "error"} sx={{ mt: 1.5 }}>
-                <Typography sx={{ fontWeight: 700 }}>{credentialHealth.status === "readable" ? "Credenciais legíveis nesta instância" : credentialHealth.status === "incompatible" ? "Chave incompatível com os registros salvos" : "Diagnóstico indisponível"}</Typography>
-                <Typography variant="body2">Origem da chave: {credentialHealth.keySource === "dedicated" ? "SYSTEM_CONFIG_KEY dedicada" : credentialHealth.keySource === "legacy-jwt" ? "JWT_SECRET (legado)" : "não identificada"} · Banco: {credentialHealth.database}</Typography>
+        {section === "" && <>
+          <ExecutiveSection title="Notificações neste dispositivo" appearance="neutral"
+            subtitle="Para preferências da conta, abra o sino de notificações.">
+            <Box sx={{ display: "grid", gap: .5, columnGap: 3, gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" } }}>
+              {notificationOptions.map(([key, label]) => <FormControlLabel key={key} label={label} labelPlacement="start"
+                sx={{ mx: 0, py: .35, justifyContent: "space-between", gap: 1 }}
+                control={<Switch size="small" checked={notificationPreferences[key]}
+                  onChange={(_, enabled) => changeNotificationPreference(key, enabled)} />} />)}
+            </Box>
+          </ExecutiveSection>
+          {isAdmin && window.techLeadHub?.platform === "win32" && window.techLeadHub.startup && (
+            <ExecutiveSection title="Inicialização com o Windows" appearance="neutral">
+              <FormControlLabel label="Abrir o Hub ao entrar no Windows"
+                control={<Switch checked={startupEnabled} disabled={startupSaving}
+                  onChange={(_, enabled) => void changeStartup(enabled)} />} />
+            </ExecutiveSection>
+          )}
+          {loading ? <ContentState kind="loading" title="Carregando diagnóstico" minHeight={160} /> : (
+            <ExecutiveSection title="Estado da plataforma" appearance="neutral"
+              action={isAdmin ? <Button size="small" variant="outlined" disabled={credentialHealthBusy}
+                startIcon={credentialHealthBusy ? <CircularProgress size={15} /> : <StorageOutlined />}
+                onClick={() => void diagnoseCredentials()}>{credentialHealthBusy ? "Verificando..." : "Verificar credenciais"}</Button> : undefined}>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", md: "repeat(4, minmax(0, 1fr))" }, gap: 1.25 }}>
+                {[
+                  ["Versão", diagnostics?.appVersion],
+                  ["Ambiente", diagnostics?.runtime],
+                  ["Banco", diagnostics?.database?.status],
+                  ["Latência do banco", diagnostics?.database?.latencyMs == null ? null : `${diagnostics.database.latencyMs} ms`],
+                ].map(([label, value]) => <Box key={label}>
+                  <Typography variant="caption" color="text.secondary">{label}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 750, overflowWrap: "anywhere" }}>{value ?? "—"}</Typography>
+                </Box>)}
+              </Box>
+              {credentialHealth && <Alert severity={credentialHealth.status === "readable" ? "success" : credentialHealth.status === "incompatible" ? "warning" : "error"} sx={{ mt: 1.5 }}>
+                {credentialHealth.status === "readable" ? "Credenciais legíveis nesta instância."
+                  : credentialHealth.status === "incompatible" ? "Chave incompatível com os registros salvos." : "Diagnóstico indisponível."}
                 {credentialHealth.message && <Typography variant="body2">{credentialHealth.message}</Typography>}
-              </Alert>
+                <Typography variant="caption">
+                  Origem da chave · {credentialHealth.keySource === "dedicated" ? "SYSTEM_CONFIG_KEY" : credentialHealth.keySource === "legacy-jwt" ? "JWT_SECRET legado" : "Não identificada"}
+                </Typography>
+              </Alert>}
+              {isAdmin && window.techLeadHub?.configuration?.recoverKey && (
+                <Box component="details" sx={{ mt: 1.5, "& summary": { cursor: "pointer", fontWeight: 750 } }}>
+                  <Typography component="summary" variant="body2">Recuperar credenciais neste computador</Typography>
+                  <Stack spacing={1.25} sx={{ mt: 1.25 }}>
+                    <Typography variant="body2" color="text.secondary">Use a SYSTEM_CONFIG_KEY original da instalação. A chave será validada com os registros do banco.</Typography>
+                    <TextField size="small" type="password" fullWidth autoComplete="off" label="SYSTEM_CONFIG_KEY original"
+                      value={recoveryKey} onChange={event => setRecoveryKey(event.target.value)} />
+                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+                      <Button variant="outlined" startIcon={<FileUploadOutlined />} onClick={() => void importRecoveryKey()} disabled={recoveringKey}>
+                        Importar chave do .env
+                      </Button>
+                      <Button variant="contained" disabled={recoveringKey || recoveryKey.length < 32} onClick={() => void recoverDesktopKey()}>
+                        {recoveringKey ? "Validando..." : "Validar e recuperar"}
+                      </Button>
+                    </Stack>
+                    {recoveryMessage && <Alert severity="info">{recoveryMessage}</Alert>}
+                  </Stack>
+                </Box>
+              )}
+            </ExecutiveSection>
+          )}
+        </>}
+
+        {section === "#integracoes" && <>
+          {!isAdmin && <Alert severity="info" variant="outlined">A configuração das integrações é feita por administradores.</Alert>}
+          {loading ? <ContentState kind="loading" title="Carregando integrações" minHeight={200} /> : <Stack spacing={2}>
+            {window.techLeadHub && configuration?.runtime !== "web" && (
+              <ExecutiveSection title="Banco de dados do Desktop" appearance="neutral"
+                action={<IntegrationStatus configured={configuration?.databaseConfigured} />}>
+                <TextField fullWidth type="password" label="Nova DATABASE_URL" value={form.databaseUrl}
+                  onChange={event => updateField("databaseUrl", event.target.value)} disabled={!isAdmin} autoComplete="new-password"
+                  helperText="Preencha para trocar a conexão neste computador." />
+              </ExecutiveSection>
             )}
-            <Typography variant="body2" color="text.secondary">Versões e disponibilidade do ambiente compartilhado entre Web e Desktop.</Typography>
-            <Divider sx={{ my: 2 }} />
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", md: "repeat(5, minmax(0, 1fr))" }, gap: 1.5 }}>
-              {[
-                ["Aplicação", diagnostics?.status],
-                ["Versão", diagnostics?.appVersion],
-                ["Ambiente", diagnostics?.runtime],
-                ["Banco", diagnostics?.database?.status],
-                ["Latência", diagnostics?.database?.latencyMs == null ? null : `${diagnostics.database.latencyMs} ms`],
-              ].map(([label, value]) => <Box key={label}>
-                <Typography variant="caption" color="text.secondary">{label}</Typography>
-                <Typography sx={{ fontWeight: 750, overflowWrap: "anywhere" }}>{value ?? "—"}</Typography>
-              </Box>)}
-            </Box>
-          </CardContent>
-        </Card>
 
-        {isAdmin && <Box component="details" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5, overflow: "hidden", "& summary": { cursor: "pointer", px: 2.5, py: 1.5, fontWeight: 750, bgcolor: "background.paper" } }}>
-          <Box component="summary">Sessões e dispositivos · {sessions.length} {sessions.length === 1 ? "sessão ativa" : "sessões ativas"}</Box>
-        <Card elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}>
-          <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-            <Stack direction={{ xs: "column", sm: "row" }} sx={{ justifyContent: "space-between", gap: 1 }}><Box><Typography sx={{ fontWeight: 800 }}>Sessões ativas</Typography><Typography variant="body2" color="text.secondary">Um usuário não pode utilizar Web e Desktop simultaneamente. Sessões inativas expiram conforme a política do servidor.</Typography></Box><Stack direction="row" spacing={1} useFlexGap sx={{flexWrap:"wrap"}}><Chip label={`${sessions.length} ativa(s)`} color="success" variant="outlined" />{diagnostics?.sessionPolicy?.idleTimeoutMinutes ? <Chip label={`Expiração · ${diagnostics.sessionPolicy.idleTimeoutMinutes} min`} variant="outlined" /> : null}</Stack></Stack>
-            <Divider sx={{ my: 2 }} />
-            <Stack spacing={1}>{sessions.map((session) => <Box key={session.id} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2, p: 1.25, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}><Box sx={{ minWidth: 0 }}><Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}><Typography sx={{ fontWeight: 800 }}>{session.user.name}</Typography><Chip size="small" label={session.clientType === "DESKTOP" ? "Desktop" : "Web"} /><Chip size="small" variant="outlined" label={session.appVersion || "Versão não informada"} /></Stack><Typography variant="caption" color="text.secondary">{session.deviceName || session.user.username} · atividade {new Date(session.lastActivityAt).toLocaleString("pt-BR")}</Typography></Box><Button size="small" color="error" onClick={() => void revokeSession(session.id)}>Encerrar</Button></Box>)}{!sessions.length && <Typography variant="body2" color="text.secondary">Nenhuma sessão ativa.</Typography>}</Stack>
-          </CardContent>
-        </Card>
+            <ExecutiveSection title="Previsão do tempo" appearance="neutral"
+              subtitle="A chave é compartilhada. A cidade é escolhida por usuário no calendário."
+              action={<IntegrationStatus configured={configuration?.weatherConfigured} />}>
+              <TextField fullWidth type="password" label="Nova chave WeatherAPI" value={form.weatherApiKey} disabled={!isAdmin}
+                onChange={event => updateField("weatherApiKey", event.target.value)} autoComplete="new-password"
+                helperText={configuration?.weatherCredentialSource === "environment" ? "A chave atual vem do ambiente do backend." : undefined} />
+            </ExecutiveSection>
 
-
-        </Box>}
-
-        {isAdmin && window.techLeadHub?.platform === "win32" && window.techLeadHub.startup && <Card elevation={0} sx={{ border: "1px solid", borderColor: startupEnabled ? "rgba(24,199,122,.28)" : "divider", borderRadius: 2.5, background: startupEnabled ? "linear-gradient(120deg,rgba(24,199,122,.055),transparent)" : undefined }}>
-          <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-            <Stack direction={{xs:"column",sm:"row"}} spacing={2} sx={{alignItems:{sm:"center"},justifyContent:"space-between"}}>
-              <Box><Typography sx={{fontWeight:850}}>Inicialização com o Windows</Typography><Typography variant="body2" color="text.secondary">Mantenha o Hub Suporte Simer disponível desde o início da sessão para receber atualizações e avisos operacionais.</Typography></Box>
-              <Stack direction="row" spacing={1} sx={{alignItems:"center"}}><Chip size="small" color={startupEnabled?"success":"default"} variant="outlined" label={startupEnabled?"Automático":"Manual"}/><Switch checked={startupEnabled} disabled={startupSaving} onChange={(_,checked)=>void changeStartup(checked)} slotProps={{input:{"aria-label":"Iniciar Hub Suporte Simer com o Windows"}}}/></Stack>
-            </Stack>
-          </CardContent>
-        </Card>}
-
-        {window.techLeadHub && configuration?.runtime !== "web" && <Card
-          elevation={0}
-          sx={{
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: 2.5,
-          }}
-        >
-          <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              spacing={1.5}
-              sx={{
-                alignItems: { xs: "flex-start", sm: "center" },
-                justifyContent: "space-between",
-              }}
-            >
-              <Box>
-                <Typography sx={{ fontWeight: 800 }}>
-                  Banco de dados
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  Informe uma nova URL somente quando precisar trocar a conexão.
-                </Typography>
+            <ExecutiveSection title="Azure DevOps" appearance="neutral" subtitle="Correções, Evoluções e Apoios"
+              action={<IntegrationStatus configured={configuration?.patConfigured} />}>
+              <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" } }}>
+                <TextField label="Organização" value={form.organization} disabled={!isAdmin}
+                  onChange={event => updateField("organization", event.target.value)} />
+                <TextField label="Projeto" value={form.project} disabled={!isAdmin}
+                  onChange={event => updateField("project", event.target.value)} />
+                <TextField label="Wiki" value={form.wiki} disabled={!isAdmin}
+                  onChange={event => updateField("wiki", event.target.value)} />
+                <TextField type="password" label="Novo PAT" value={form.pat} disabled={!isAdmin} autoComplete="new-password"
+                  onChange={event => updateField("pat", event.target.value)}
+                  helperText={configuration?.azureCredentialSource === "environment" ? "O PAT atual vem do ambiente do backend." : undefined} />
               </Box>
-
-              <Chip
-                icon={
-                  configuration?.databaseConfigured
-                    ? <StorageOutlined />
-                    : <CloudOffOutlined />
-                }
-                label={
-                  configuration?.databaseConfigured
-                    ? "Configurado"
-                    : configuration === null ? "Não foi possível verificar" : "Não configurado"
-                }
-                color={
-                  configuration?.databaseConfigured
-                    ? "success"
-                    : "warning"
-                }
-                variant="outlined"
-              />
-            </Stack>
-
-            <Divider sx={{ my: 2 }} />
-
-            <TextField
-              fullWidth
-              type="password"
-              label="Nova DATABASE_URL"
-              value={form.databaseUrl}
-              onChange={(event) =>
-                updateField("databaseUrl", event.target.value)
-              }
-              placeholder={
-                configuration?.databaseConfigured
-                  ? "Banco configurado · endereço oculto"
-                  : "Não configurado"
-              }
-              disabled={!isAdmin}
-              autoComplete="new-password"
-              helperText="A conexão atual não é exibida por segurança."
-            />
-          </CardContent>
-        </Card>}
-
-        <Card variant="outlined" sx={{borderRadius:2.5}}><CardContent sx={{p:{xs:2,md:2.5}}}>
-          <Typography sx={{fontWeight:800}}>Previsão do tempo</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{mb:2}}>Chave compartilhada entre Web e Desktop. A cidade continua individual, no calendário de cada usuário.</Typography>
-          <TextField fullWidth type="password" label="Nova chave WeatherAPI" value={form.weatherApiKey} disabled={!isAdmin}
-            onChange={event=>updateField("weatherApiKey",event.target.value)} autoComplete="new-password"
-            placeholder={configuration?.weatherConfigured?"Chave configurada · valor oculto":"Não configurada"}
-            helperText={configuration?.weatherCredentialSource==="environment"?"O backend tenta compartilhar a chave deste ambiente ao iniciar. O Desktop precisa acessar o mesmo banco e usar a chave de configuração do Hub.":"A chave é validada ao salvar e fica criptografada no banco compartilhado."}/>
-        </CardContent></Card>
-        <Card
-          elevation={0}
-          sx={{
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: 2.5,
-          }}
-        >
-          <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              spacing={1.5}
-              sx={{
-                alignItems: { xs: "flex-start", sm: "center" },
-                justifyContent: "space-between",
-              }}
-            >
-              <Box>
-                <Typography sx={{ fontWeight: 800 }}>
-                  Azure DevOps
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  Configure a leitura de Correções, Evoluções e APOIOs.
-                </Typography>
-              </Box>
-
-              <Chip
-                icon={
-                  configuration?.patConfigured
-                    ? <CloudDoneOutlined />
-                    : <CloudOffOutlined />
-                }
-                label={
-                  configuration?.patConfigured
-                    ? "Credencial configurada"
-                    : configuration === null ? "Não foi possível verificar" : "Não configurado"
-                }
-                color={
-                  configuration?.patConfigured
-                    ? "info"
-                    : "default"
-                }
-                variant="outlined"
-              />
-            </Stack>
-
-            <Divider sx={{ my: 2 }} />
-
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: {
-                  xs: "1fr",
-                  md: "repeat(2, minmax(0, 1fr))",
-                },
-                gap: 2,
-              }}
-            >
-              <TextField
-                label="Organização"
-                value={form.organization}
-                disabled={!isAdmin}
-                onChange={(event) =>
-                  updateField("organization", event.target.value)
-                }
-                helperText="Nome ou URL da organização Azure DevOps."
-              />
-
-              <TextField
-                label="Projeto"
-                value={form.project}
-                disabled={!isAdmin}
-                onChange={(event) =>
-                  updateField("project", event.target.value)
-                }
-                helperText="Nome, GUID ou URL do projeto da carteira."
-              />
-
-              <TextField
-                label="Wiki"
-                value={form.wiki}
-                disabled={!isAdmin}
-                onChange={(event) =>
-                  updateField("wiki", event.target.value)
-                }
-              />
-
-              <TextField
-                type="password"
-                label="Novo PAT"
-                value={form.pat}
-                disabled={!isAdmin}
-                onChange={(event) =>
-                  updateField("pat", event.target.value)
-                }
-                autoComplete="new-password"
-                placeholder={
-                  configuration?.patConfigured
-                    ? "PAT configurado · valor oculto"
-                    : "Não configurado"
-                }
-                helperText={configuration?.azureCredentialSource === "central"
-                  ? "PAT salvo no Hub. Esta configuração prevalece sobre o .env do serviço."
-                  : configuration?.azureCredentialSource === "environment" ? "PAT carregado do ambiente do serviço. Preencha para salvar uma nova credencial no Hub." : "Informe um PAT com leitura de Work Items e acesso ao projeto."}
-              />
-            </Box>
-            {isAdmin && <Stack direction="row" spacing={1} sx={{ mt: 2, justifyContent: "flex-end" }}>
-              <Button variant="outlined" disabled={saving || testingAzure || (!configuration?.patConfigured && !form.pat.trim())} onClick={() => void testAzureConnection()}>
-                {testingAzure ? "Testando..." : form.pat.trim() ? "Testar novo PAT" : "Testar conexão atual"}
-              </Button>
-            </Stack>}
-            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-              Ao alterar PAT, organização ou projeto, o Hub valida a conexão antes de salvar. Uma resposta de login ou HTML não confirma acesso à API.
-            </Typography>
-            <Divider sx={{ my: 2 }} />
-            {isAdmin && <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25} sx={{ alignItems: { sm: "center" } }}>
-              <TextField label="Mês do relatório" type="month" value={azureHistoryMonth} onChange={event => setAzureHistoryMonth(event.target.value)} slotProps={{ inputLabel: { shrink: true } }} sx={{ minWidth: 210 }} />
-              <Button variant="outlined" disabled={saving || testingAzure || !azureHistoryMonth || (!configuration?.patConfigured && !form.pat.trim())} onClick={() => void testAzureConnection(true)}>
-                {testingAzure ? "Testando..." : "Testar histórico do mês"}
-              </Button>
-            </Stack>}
-            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-              Verifica os mesmos campos, revisões e snapshots de abertura/fechamento usados pelo report. O teste usa uma amostra e não aprova os totais do mês.
-            </Typography>
-            {azureHistoricalTest && <Box sx={{ mt: 2 }}>
-              <Alert severity={azureHistoricalTest.ok ? "info" : "warning"} sx={{ mb: 1 }}>
-                Histórico de {azureHistoricalTest.month}: {azureHistoricalTest.ok ? "testes de acesso concluídos" : "há consultas pendentes"}. {azureHistoricalTest.note}
-              </Alert>
-              {azureHistoricalTest.checks.map(check => <Box key={check.key} sx={{ py: 1, display: "grid", gridTemplateColumns: { xs: "1fr", sm: "minmax(180px, 1fr) 2fr" }, gap: 1, borderBottom: "1px solid", borderColor: "divider" }}>
-                <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
-                  <Typography variant="body2" sx={{ fontWeight: 750 }}>{check.label}</Typography>
-                  <Chip size="small" color={check.status === "failed" ? "warning" : check.status === "ok" ? "success" : "default"} label={check.status === "ok" ? "Respondeu" : check.status === "empty" ? "Amostra vazia" : check.status === "failed" ? "Falhou" : "Não testado"} />
+              {isAdmin && <>
+                <Stack direction="row" sx={{ mt: 1.5, justifyContent: "flex-end" }}>
+                  <Button variant="outlined" disabled={saving || testingAzure || (!configuration?.patConfigured && !form.pat.trim())}
+                    onClick={() => void testAzureConnection()}>
+                    {testingAzure ? "Testando..." : form.pat.trim() ? "Testar novo PAT" : "Testar conexão"}
+                  </Button>
                 </Stack>
-                <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{check.message ?? "Resposta JSON válida da API."}</Typography>
-              </Box>)}
-            </Box>}
-          </CardContent>
-        </Card>
-
-        <Card elevation={0} sx={{ mb: 2, border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}>
-          <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-            <Typography sx={{ fontWeight: 800 }}>Notificações de fluxos do Teams</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Processos independentes do alerta AgriQ. As URLs dos Workflows são armazenadas criptografadas e nunca retornam à tela; deixe esses campos vazios para manter as URLs cadastradas.
-            </Typography>
-            {!configuration?.teamsWorkflows?.ticketBaseUrlConfigured && <Alert severity="warning" sx={{ mt: 1.5 }}>
-              Informe a URL base do Movidesk abaixo para habilitar os links de atendimento nos cards.
-            </Alert>}
-            <TextField
-              fullWidth
-              disabled={!isAdmin}
-              label="URL base do Movidesk"
-              value={teamsWorkflowForm.ticketBaseUrl}
-              onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, ticketBaseUrl: event.target.value }))}
-              placeholder="https://suporte.aliare.co"
-              helperText="Usada para montar os links Ticket/Edit/{id} nos cards; compartilhada entre as instalações."
-              sx={{ mt: 2 }}
-            />
-            <Divider sx={{ my: 2 }} />
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(260px, .8fr) minmax(300px, 1.2fr)" }, gap: 2, alignItems: "center" }}>
-              <FormControlLabel
-                control={<Switch disabled={!isAdmin} checked={teamsWorkflowForm.supportTicketsEnabled} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, supportTicketsEnabled: event.target.checked }))} />}
-                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Ticket Novo na carteira SIMER</Typography><Typography variant="caption" color="text.secondary">Grupo Suporte SIMER | Cooperativa</Typography></Box>}
-              />
-              <TextField disabled={!isAdmin} type="password" autoComplete="new-password" label="URL do Workflow de tickets" value={teamsWorkflowForm.supportTicketsWebhookUrl} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, supportTicketsWebhookUrl: event.target.value }))} placeholder={configuration?.teamsWorkflows?.supportTicketsWebhookConfigured ? "Configurada · valor oculto" : "Não configurada"} helperText={configuration?.teamsWorkflows?.supportTicketsWebhookConfigured ? "URL já configurada; valor oculto." : "URL HTTPS fornecida pelo Workflow do Teams."} />
-
-              <FormControlLabel
-                control={<Switch disabled={!isAdmin} checked={teamsWorkflowForm.taskCreatedEnabled} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskCreatedEnabled: event.target.checked }))} />}
-                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Apoio ou correção criada no Azure</Typography><Typography variant="caption" color="text.secondary">Tayson, Renan, Alan e Luiz Antônio · com vínculo Movidesk</Typography></Box>}
-              />
-              <TextField disabled={!isAdmin} type="password" autoComplete="new-password" label="URL do Workflow de tasks criadas" value={teamsWorkflowForm.taskCreatedWebhookUrl} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskCreatedWebhookUrl: event.target.value }))} placeholder={configuration?.teamsWorkflows?.taskCreatedWebhookConfigured ? "Configurada · valor oculto" : "Não configurada"} helperText={configuration?.teamsWorkflows?.taskCreatedWebhookConfigured ? "URL já configurada; valor oculto." : "URL HTTPS fornecida pelo Workflow do Teams."} />
-
-              <FormControlLabel
-                control={<Switch disabled={!isAdmin} checked={teamsWorkflowForm.taskRegistroEnabled} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskRegistroEnabled: event.target.checked }))} />}
-                label={<Box><Typography variant="body2" sx={{ fontWeight: 750 }}>Apoio ou correção retornou para Registro</Typography><Typography variant="caption" color="text.secondary">Retornos dos quatro analistas no grupo N3</Typography></Box>}
-              />
-              <TextField disabled={!isAdmin} type="password" autoComplete="new-password" label="URL do Workflow do N3 · Registro" value={teamsWorkflowForm.taskRegistroWebhookUrl} onChange={(event) => setTeamsWorkflowForm((current) => ({ ...current, taskRegistroWebhookUrl: event.target.value }))} placeholder={configuration?.teamsWorkflows?.taskRegistroWebhookConfigured ? "Configurada · valor oculto" : "Não configurada"} helperText={configuration?.teamsWorkflows?.taskRegistroWebhookConfigured ? "URL já configurada; valor oculto." : "URL HTTPS fornecida pelo Workflow específico do N3."} />
-            </Box>
-            {isAdmin && <Stack direction="row" sx={{ mt: 2, justifyContent: "flex-end" }}>
-              <Button variant="contained" disabled={savingTeamsWorkflows} onClick={() => void saveTeamsWorkflows()}>{savingTeamsWorkflows ? "Salvando fluxos..." : "Salvar fluxos do Teams"}</Button>
-            </Stack>}
-          </CardContent>
-        </Card>
-
-        <Card elevation={0} sx={{ border: "1px solid", borderColor: configuration?.movideskConfigured ? "rgba(24,199,122,.28)" : "divider", borderRadius: 2.5 }}>
-          <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ alignItems: { sm: "center" }, justifyContent: "space-between" }}>
-              <Box>
-                <Typography sx={{ fontWeight: 800 }}>Movidesk</Typography>
-                <Typography variant="body2" color="text.secondary">Fonte operacional de tickets. Sincronização automática incremental a cada 5 minutos por padrão (configurável no backend).</Typography>
-              </Box>
-              <Chip icon={configuration?.movideskConfigured ? <CloudDoneOutlined /> : <CloudOffOutlined />} label={configuration?.movideskConfigured ? "Token configurado" : configuration === null ? "Não foi possível verificar" : "Não configurado"} color={configuration?.movideskConfigured ? "success" : "default"} variant="outlined" />
-            </Stack>
-            <Divider sx={{ my: 2 }} />
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2 }}>
-              <TextField label="Endpoint da API" value={form.movideskUrl} disabled={!isAdmin} onChange={(event) => updateField("movideskUrl", event.target.value)} />
-              <TextField type="password" label="Novo token Movidesk" value={form.movideskToken} disabled={!isAdmin} onChange={(event) => updateField("movideskToken", event.target.value)} autoComplete="new-password" placeholder={configuration?.movideskConfigured ? "Token configurado · valor oculto" : "Não configurado"} helperText="O token atual nunca é exibido e fica criptografado no banco." />
-            </Box>
-            {isAdmin && <Stack direction="row" spacing={1} sx={{ mt: 2, justifyContent: "flex-end", flexWrap: "wrap" }}>
-              <Button variant="outlined" disabled={saving || testingMovidesk || (!configuration?.movideskConfigured && !form.movideskToken.trim())} onClick={() => void testMovideskConnection()}>{testingMovidesk ? "Testando..." : form.movideskToken.trim() ? "Testar novo token" : "Testar conexão atual"}</Button>
-              <Button variant="outlined" disabled={saving || previewingMovidesk || !configuration?.movideskConfigured || Boolean(form.movideskToken.trim())} onClick={() => void previewMovidesk()}>{previewingMovidesk ? "Validando amostra..." : "Validar amostra (25)"}</Button>
-              <Button variant="contained" disabled={saving || testingMovidesk || previewingMovidesk || !form.movideskToken.trim()} onClick={() => void saveAndTestMovidesk()}>{saving ? "Validando e salvando..." : "Validar e substituir token"}</Button>
-            </Stack>}
-            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-              Um novo token só substitui a credencial atual após validação bem-sucedida. Em caso de erro, o token anterior é preservado.
-            </Typography>
-            <Box sx={{ mt: 2, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
-              <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ alignItems: { md: "center" }, justifyContent: "space-between" }}>
-                <Box>
-                  <Typography sx={{ fontWeight: 800 }}>Baseline Movidesk</Typography>
-                  <Typography variant="body2" color="text.secondary">{movideskBaseline?.completed ? `Concluído · ${movideskBaseline.database.tickets} tickets na base` : movideskBaseline?.status === "RUNNING" ? "Carga FULL em execução em segundo plano." : "Pronto para a primeira carga completa."}</Typography>
+                <Box component="details" open={Boolean(reportMonth || azureHistoricalTest) || undefined}
+                  sx={{ mt: 1.5, "& summary": { cursor: "pointer", fontWeight: 750 } }}>
+                  <Typography component="summary" variant="body2">Validar histórico do mês</Typography>
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25} sx={{ mt: 1.25, alignItems: { sm: "center" } }}>
+                    <TextField label="Mês do relatório" type="month" value={azureHistoryMonth} onChange={event => setAzureHistoryMonth(event.target.value)}
+                      slotProps={{ inputLabel: { shrink: true } }} />
+                    <Button variant="outlined" disabled={saving || testingAzure || !azureHistoryMonth || (!configuration?.patConfigured && !form.pat.trim())}
+                      onClick={() => void testAzureConnection(true)}>{testingAzure ? "Testando..." : "Testar histórico"}</Button>
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .75 }}>
+                    Verifica o acesso aos campos e revisões usados no relatório por meio de uma amostra.
+                  </Typography>
+                  {azureHistoricalTest && <Stack spacing={1} sx={{ mt: 1.25 }}>
+                    <Alert severity={azureHistoricalTest.ok ? "info" : "warning"}>{azureHistoricalTest.note}</Alert>
+                    {azureHistoricalTest.checks.map(check => <Box key={check.key} sx={{ py: .75, borderBottom: "1px solid", borderColor: "divider" }}>
+                      <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                        <Typography variant="body2" sx={{ fontWeight: 750 }}>{check.label}</Typography>
+                        <Chip size="small" color={check.status === "failed" ? "warning" : check.status === "ok" ? "success" : "default"}
+                          label={{ ok: "Respondeu", empty: "Amostra vazia", failed: "Falhou", skipped: "Não testado" }[check.status]} />
+                      </Stack>
+                      {check.message && <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{check.message}</Typography>}
+                    </Box>)}
+                  </Stack>}
                 </Box>
-                {isAdmin && <Button variant="contained" disabled={baselineBusy || movideskBaseline?.status === "RUNNING" || movideskBaseline?.completed || !movideskPreview?.validForImport} onClick={() => void startMovideskBaseline()}>{movideskBaseline?.status === "RUNNING" ? "FULL em execução" : movideskBaseline?.completed ? "Baseline concluído" : "Iniciar carga FULL"}</Button>}
+              </>}
+            </ExecutiveSection>
+
+            <ExecutiveSection title="Fluxos do Teams" appearance="neutral">
+              <TextField fullWidth disabled={!isAdmin} label="URL base do Movidesk" value={teamsWorkflowForm.ticketBaseUrl}
+                onChange={event => setTeamsWorkflowForm(current => ({ ...current, ticketBaseUrl: event.target.value }))}
+                placeholder="https://suporte.aliare.co" helperText="Usada nos links de atendimento dos cards enviados ao Teams." />
+              <Stack spacing={1.5} divider={<Divider />} sx={{ mt: 1.5 }}>
+                {teamsWorkflowFields.map(workflow => <Box key={workflow.enabled} sx={{
+                  display: "grid", gap: 1.25, alignItems: "center",
+                  gridTemplateColumns: { xs: "1fr", md: "minmax(0, .9fr) minmax(0, 1.1fr)" },
+                }}>
+                  <FormControlLabel sx={{ m: 0 }} label={<Box>
+                    <Typography variant="body2" sx={{ fontWeight: 750 }}>{workflow.title}</Typography>
+                    <Typography variant="caption" color="text.secondary">{workflow.group}</Typography>
+                  </Box>}
+                    control={<Switch disabled={!isAdmin} checked={teamsWorkflowForm[workflow.enabled]}
+                      onChange={event => setTeamsWorkflowForm(current => ({ ...current, [workflow.enabled]: event.target.checked }))} />} />
+                  <TextField disabled={!isAdmin} type="password" autoComplete="new-password" label={workflow.label}
+                    value={teamsWorkflowForm[workflow.url]}
+                    onChange={event => setTeamsWorkflowForm(current => ({ ...current, [workflow.url]: event.target.value }))}
+                    placeholder={configuration?.teamsWorkflows?.[workflow.configured] ? "Configurada" : "Informe a URL HTTPS"} />
+                </Box>)}
               </Stack>
-              {movideskBaseline?.result && <Typography variant="body2" sx={{ mt: 1 }}>Páginas: <b>{movideskBaseline.result.pages}</b> · Lidos: <b>{movideskBaseline.result.totalRows}</b> · Novos: <b>{movideskBaseline.result.created}</b> · Atualizados: <b>{movideskBaseline.result.updated}</b> · Erros: <b>{movideskBaseline.result.errors}</b></Typography>}
-              {!movideskPreview?.validForImport && !movideskBaseline?.completed && <Alert severity="info" sx={{ mt: 1 }}>Valide a amostra da API para liberar a primeira carga FULL.</Alert>}
-              {movideskBaseline?.error && <Alert severity="error" sx={{ mt: 1 }}>{movideskBaseline.error}</Alert>}
-              {movideskCoverage && <Box sx={{ mt: 1.5 }}>
-                <Typography variant="body2" sx={{ fontWeight: 800 }}>Cobertura pós-carga · payload bruto {movideskCoverage.withRawData}/{movideskCoverage.total}</Typography>
-                <Box sx={{ mt: 1, display: "grid", gridTemplateColumns: { xs: "repeat(2,1fr)", md: "repeat(4,1fr)" }, gap: 1 }}>
-                  {Object.entries(movideskCoverage.coverage).map(([field,count]) => <Box key={field}><Typography variant="caption" color="text.secondary">{field}</Typography><Typography variant="body2" sx={{ fontWeight: 750 }}>{count}/{movideskCoverage.total}</Typography></Box>)}
-                </Box>
-                {movideskCoverage.enrichment && <Box sx={{ mt: 2, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
+              {isAdmin && <Stack direction="row" sx={{ mt: 1.75, justifyContent: "flex-end" }}>
+                <Button variant="outlined" disabled={savingTeamsWorkflows} onClick={() => void saveTeamsWorkflows()}>
+                  {savingTeamsWorkflows ? "Salvando..." : "Salvar fluxos do Teams"}
+                </Button>
+              </Stack>}
+            </ExecutiveSection>
+
+            <ExecutiveSection title="Movidesk" subtitle="Atendimentos e dados de suporte" appearance="neutral"
+              action={<IntegrationStatus configured={configuration?.movideskConfigured} />}>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2 }}>
+                <TextField label="Endpoint da API" value={form.movideskUrl} disabled={!isAdmin} onChange={(event) => updateField("movideskUrl", event.target.value)} />
+                <TextField type="password" label="Novo token Movidesk" value={form.movideskToken} disabled={!isAdmin}
+                  onChange={event => updateField("movideskToken", event.target.value)} autoComplete="new-password" />
+              </Box>
+              {isAdmin && <Stack direction="row" spacing={1} sx={{ mt: 2, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                <Button variant="outlined" disabled={saving || testingMovidesk || (!configuration?.movideskConfigured && !form.movideskToken.trim())} onClick={() => void testMovideskConnection()}>{testingMovidesk ? "Testando..." : form.movideskToken.trim() ? "Testar novo token" : "Testar conexão atual"}</Button>
+                <Button variant="outlined" disabled={saving || previewingMovidesk || !configuration?.movideskConfigured || Boolean(form.movideskToken.trim())} onClick={() => void previewMovidesk()}>{previewingMovidesk ? "Validando amostra..." : "Validar amostra"}</Button>
+                <Button variant="outlined" disabled={saving || testingMovidesk || previewingMovidesk || !form.movideskToken.trim()} onClick={() => void saveAndTestMovidesk()}>{saving ? "Validando e salvando..." : "Substituir token"}</Button>
+              </Stack>}
+              <Box component="details" open={Boolean(movideskPreview || movideskBaseline?.status === "RUNNING") || undefined}
+                sx={{ mt: 1.5, "& summary": { cursor: "pointer", fontWeight: 750 } }}>
+                <Typography component="summary" variant="body2">Carga e cobertura dos dados</Typography>
+                <Box sx={{ mt: 1.25, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
                   <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ alignItems: { md: "center" }, justifyContent: "space-between" }}>
                     <Box>
-                      <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
-                        <Typography variant="body2" sx={{ fontWeight: 850 }}>Enriquecimento operacional</Typography>
-                        <Chip size="small" color={movideskCoverage.enrichment.errors ? "warning" : movideskCoverage.enrichment.coveragePct >= 90 ? "success" : "default"} label={`${movideskCoverage.enrichment.coveragePct}% coberto`} />
-                      </Stack>
-                      <Typography variant="caption" color="text.secondary">
-                        {movideskCoverage.enrichment.pending} pendente(s) · {movideskCoverage.enrichment.errors} com erro · scheduler incremental em lotes controlados
-                      </Typography>
+                      <Typography sx={{ fontWeight: 800 }}>Carga inicial</Typography>
+                      <Typography variant="body2" color="text.secondary">{movideskBaseline?.completed ? `Concluída · ${movideskBaseline.database.tickets} tickets na base` : movideskBaseline?.status === "RUNNING" ? "Em processamento." : "Aguardando a primeira carga completa."}</Typography>
                     </Box>
-                    {isAdmin && <Button size="small" variant="outlined" disabled={enrichmentBusy || !movideskBaseline?.completed} onClick={() => void syncMovideskEnrichment()}>
-                      {enrichmentBusy ? "Enriquecendo..." : "Processar próximo lote"}
-                    </Button>}
-                    {isAdmin && <Button size="small" variant="text" disabled={causeBackfillBusy || !movideskBaseline?.completed} onClick={() => void backfillMovideskCauses()}>
-                      {causeBackfillBusy ? "Consolidando causas..." : "Consolidar causas e motivos 2026+"}
-                    </Button>}
+                    {isAdmin && !movideskBaseline?.completed && <Button variant="outlined" disabled={baselineBusy || movideskBaseline?.status === "RUNNING" || !movideskPreview?.validForImport} onClick={() => void startMovideskBaseline()}>Iniciar carga completa</Button>}
                   </Stack>
-                  <Box sx={{ mt: 1.25, display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", md: "repeat(4,minmax(0,1fr))" }, gap: 1 }}>
-                    {[
-                      ["Ações", movideskCoverage.enrichment.actions],
-                      ["Apontamentos", movideskCoverage.enrichment.timeAppointments],
-                      ["Hist. responsável", movideskCoverage.enrichment.ownerHistories],
-                      ["Hist. status", movideskCoverage.enrichment.statusHistories],
-                    ].map(([label,value]) => <Box key={String(label)}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" sx={{ fontWeight: 800 }}>{value}</Typography></Box>)}
-                  </Box>
-                  {classificationCoverage && <Box sx={{ mt: 2, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
-                    <Typography variant="body2" sx={{fontWeight:850,mb:1}}>Cobertura de Categoria → Causa/Motivo</Typography>
-                    <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",md:"1fr 1fr"},gap:1}}>
-                      {[
-                        ["Problema / Causa", classificationCoverage.problems],
-                        ["Dúvida / Motivo", classificationCoverage.doubts],
-                      ].map(([label, raw]) => {
-                        const item = raw as ClassificationCoverage["problems"];
-                        return <Box key={String(label)} sx={{p:1.25,border:"1px solid",borderColor:"divider",borderRadius:1.25}}>
-                          <Stack direction="row" spacing={1} sx={{justifyContent:"space-between",alignItems:"center"}}>
-                            <Typography variant="body2" sx={{fontWeight:800}}>{String(label)}</Typography>
-                            <Chip size="small" color={item.coveragePct >= 90 ? "success" : item.coveragePct >= 60 ? "warning" : "default"} label={`${item.coveragePct}%`} />
-                          </Stack>
-                          <Typography variant="caption" color="text.secondary">{item.classified} classificado(s) · {item.missing} sem classificação · {item.total} total</Typography>
-                          <LinearProgress variant="determinate" value={Math.max(0, Math.min(100, item.coveragePct))} sx={{mt:1,height:6,borderRadius:4}} />
-                          {item.distribution.length > 0 && <Typography variant="caption" sx={{display:"block",mt:1}}>{item.distribution.slice(0,6).map(v=>`${v.label}: ${v.total}`).join(" · ")}</Typography>}
-                          {item.unclassifiedCustomFields.length > 0 && <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:.75}}>Campos candidatos sem classificação: {item.unclassifiedCustomFields.slice(0,4).map(v=>`#${v.customFieldId ?? "?"} (${v.tickets})`).join(" · ")}</Typography>}
-                        </Box>;
-                      })}
+                  {movideskBaseline?.result && <Typography variant="body2" sx={{ mt: 1 }}>Páginas: <b>{movideskBaseline.result.pages}</b> · Lidos: <b>{movideskBaseline.result.totalRows}</b> · Novos: <b>{movideskBaseline.result.created}</b> · Atualizados: <b>{movideskBaseline.result.updated}</b> · Erros: <b>{movideskBaseline.result.errors}</b></Typography>}
+                  {!movideskPreview?.validForImport && !movideskBaseline?.completed && <Typography variant="caption" color="text.secondary">Valide a amostra da API para liberar a carga.</Typography>}
+                  {movideskBaseline?.error && <Alert severity="error" sx={{ mt: 1 }}>{movideskBaseline.error}</Alert>}
+                  {movideskCoverage && <Box sx={{ mt: 1.5 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 800 }}>Cobertura pós-carga · payload bruto {movideskCoverage.withRawData}/{movideskCoverage.total}</Typography>
+                    <Box sx={{ mt: 1, display: "grid", gridTemplateColumns: { xs: "repeat(2,1fr)", md: "repeat(4,1fr)" }, gap: 1 }}>
+                      {Object.entries(movideskCoverage.coverage).map(([field,count]) => <Box key={field}><Typography variant="caption" color="text.secondary">{field}</Typography><Typography variant="body2" sx={{ fontWeight: 750 }}>{count}/{movideskCoverage.total}</Typography></Box>)}
                     </Box>
-                  </Box>}
-                  {recentEnrichments.length > 0 && <Box sx={{ mt: 2 }}>
-                    <Typography variant="body2" sx={{ fontWeight: 850, mb: 1 }}>Últimos tickets enriquecidos</Typography>
-                    <Stack spacing={0.75}>
-                      {recentEnrichments.map((item) => <Box key={item.ticketId} sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "110px minmax(220px,1fr) 90px 90px 90px 100px 100px 150px" }, gap: 1, alignItems: "center", p: 1, border: "1px solid", borderColor: "divider", borderRadius: 1.25 }}>
-                        <Typography variant="body2" sx={{ fontWeight: 850 }}>#{item.movideskId}</Typography>
-                        <Box sx={{ minWidth: 0 }}><Typography variant="body2" noWrap title={item.subject}>{item.subject}</Typography><Typography variant="caption" color="text.secondary" noWrap>{item.client || "Sem cliente"}</Typography></Box>
-                        <Typography variant="caption">Ações <b>{item.actions}</b></Typography>
-                        <Typography variant="caption">Apont. <b>{item.timeAppointments}</b></Typography>
-                        <Typography variant="caption">Horas <b>{item.accountedHours.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}h</b></Typography>
-                        <Typography variant="caption">Resp. <b>{item.ownerHistories}</b></Typography>
-                        <Typography variant="caption">Status <b>{item.statusHistories}</b></Typography>
-                        <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", justifyContent: "flex-end" }}>
-                          <Chip size="small" color={item.status === "CURRENT" ? "success" : item.status === "ERROR" ? "error" : "warning"} label={item.status === "CURRENT" ? "Atual" : item.status === "ERROR" ? "Erro" : "Pendente"} />
-                          <Typography variant="caption" color="text.secondary">{new Date(item.enrichedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</Typography>
+                    {movideskCoverage.enrichment && <Box sx={{ mt: 2, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
+                      <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ alignItems: { md: "center" }, justifyContent: "space-between" }}>
+                        <Box>
+                          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                            <Typography variant="body2" sx={{ fontWeight: 850 }}>Enriquecimento operacional</Typography>
+                            <Chip size="small" color={movideskCoverage.enrichment.errors ? "warning" : movideskCoverage.enrichment.coveragePct >= 90 ? "success" : "default"} label={`${movideskCoverage.enrichment.coveragePct}% coberto`} />
+                          </Stack>
+                          <Typography variant="caption" color="text.secondary">
+                            {movideskCoverage.enrichment.pending} pendente(s) · {movideskCoverage.enrichment.errors} com erro · scheduler incremental em lotes controlados
+                          </Typography>
+                        </Box>
+                        {isAdmin && <Button size="small" variant="outlined" disabled={enrichmentBusy || !movideskBaseline?.completed} onClick={() => void syncMovideskEnrichment()}>
+                          {enrichmentBusy ? "Enriquecendo..." : "Processar próximo lote"}
+                        </Button>}
+                        {isAdmin && <Button size="small" variant="text" disabled={causeBackfillBusy || !movideskBaseline?.completed} onClick={() => void backfillMovideskCauses()}>
+                          {causeBackfillBusy ? "Consolidando causas..." : "Consolidar causas e motivos 2026+"}
+                        </Button>}
+                      </Stack>
+                      <Box sx={{ mt: 1.25, display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", md: "repeat(4,minmax(0,1fr))" }, gap: 1 }}>
+                        {[
+                          ["Ações", movideskCoverage.enrichment.actions],
+                          ["Apontamentos", movideskCoverage.enrichment.timeAppointments],
+                          ["Hist. responsável", movideskCoverage.enrichment.ownerHistories],
+                          ["Hist. status", movideskCoverage.enrichment.statusHistories],
+                        ].map(([label,value]) => <Box key={String(label)}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" sx={{ fontWeight: 800 }}>{value}</Typography></Box>)}
+                      </Box>
+                      {classificationCoverage && <Box sx={{ mt: 2, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
+                        <Typography variant="body2" sx={{fontWeight:850,mb:1}}>Cobertura de Categoria → Causa/Motivo</Typography>
+                        <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",md:"1fr 1fr"},gap:1}}>
+                          {[
+                            ["Problema / Causa", classificationCoverage.problems],
+                            ["Dúvida / Motivo", classificationCoverage.doubts],
+                          ].map(([label, raw]) => {
+                            const item = raw as ClassificationCoverage["problems"];
+                            return <Box key={String(label)} sx={{p:1.25,border:"1px solid",borderColor:"divider",borderRadius:1.25}}>
+                              <Stack direction="row" spacing={1} sx={{justifyContent:"space-between",alignItems:"center"}}>
+                                <Typography variant="body2" sx={{fontWeight:800}}>{String(label)}</Typography>
+                                <Chip size="small" color={item.coveragePct >= 90 ? "success" : item.coveragePct >= 60 ? "warning" : "default"} label={`${item.coveragePct}%`} />
+                              </Stack>
+                              <Typography variant="caption" color="text.secondary">{item.classified} classificado(s) · {item.missing} sem classificação · {item.total} total</Typography>
+                              <LinearProgress variant="determinate" value={Math.max(0, Math.min(100, item.coveragePct))} sx={{mt:1,height:6,borderRadius:4}} />
+                              {item.distribution.length > 0 && <Typography variant="caption" sx={{display:"block",mt:1}}>{item.distribution.slice(0,6).map(v=>`${v.label}: ${v.total}`).join(" · ")}</Typography>}
+                              {item.unclassifiedCustomFields.length > 0 && <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:.75}}>Campos candidatos sem classificação: {item.unclassifiedCustomFields.slice(0,4).map(v=>`#${v.customFieldId ?? "?"} (${v.tickets})`).join(" · ")}</Typography>}
+                            </Box>;
+                          })}
+                        </Box>
+                      </Box>}
+                      {recentEnrichments.length > 0 && <Box sx={{ mt: 2 }}>
+                        <Typography variant="body2" sx={{ fontWeight: 850, mb: 1 }}>Últimos tickets enriquecidos</Typography>
+                        <Stack spacing={0.75}>
+                          {recentEnrichments.map((item) => <Box key={item.ticketId} sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))", xl: "75px minmax(0, 2fr) repeat(5, minmax(0, 1fr)) minmax(0, 1.5fr)" }, gap: 1, alignItems: "center", p: 1, border: "1px solid", borderColor: "divider", borderRadius: 1.25 }}>
+                            <Typography variant="body2" sx={{ fontWeight: 850 }}>#{item.movideskId}</Typography>
+                            <Box sx={{ minWidth: 0 }}><Typography variant="body2" noWrap title={item.subject}>{item.subject}</Typography><Typography variant="caption" color="text.secondary" noWrap>{item.client || "Sem cliente"}</Typography></Box>
+                            <Typography variant="caption">Ações <b>{item.actions}</b></Typography>
+                            <Typography variant="caption">Apont. <b>{item.timeAppointments}</b></Typography>
+                            <Typography variant="caption">Horas <b>{item.accountedHours.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}h</b></Typography>
+                            <Typography variant="caption">Resp. <b>{item.ownerHistories}</b></Typography>
+                            <Typography variant="caption">Status <b>{item.statusHistories}</b></Typography>
+                            <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", justifyContent: "flex-end" }}>
+                              <Chip size="small" color={item.status === "CURRENT" ? "success" : item.status === "ERROR" ? "error" : "warning"} label={item.status === "CURRENT" ? "Atual" : item.status === "ERROR" ? "Erro" : "Pendente"} />
+                              <Typography variant="caption" color="text.secondary">{new Date(item.enrichedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</Typography>
+                            </Stack>
+                          </Box>)}
                         </Stack>
-                      </Box>)}
-                    </Stack>
+                      </Box>}
+                    </Box>}
                   </Box>}
+                </Box>
+                {movideskPreview && <Box sx={{ mt: 1.25, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" }, justifyContent: "space-between", mb: 1 }}>
+                    <Typography sx={{ fontWeight: 800 }}>Amostra da API</Typography>
+                    <Chip size="small" color={movideskPreview.validForImport ? "success" : "warning"} label={movideskPreview.validForImport ? "Apto para importação" : "Revisão necessária"} />
+                  </Stack>
+                  <Typography variant="body2" color="text.secondary">{movideskPreview.sampleSize} tickets analisados · {movideskPreview.issues.length} inconsistências</Typography>
+                  <Box sx={{ mt: 1.25, display: "grid", gridTemplateColumns: { xs: "repeat(2,1fr)", md: "repeat(4,1fr)" }, gap: 1 }}>
+                    {["owner","clients","category","serviceFirstLevel","serviceSecondLevel","status","slaAgreement","customFieldValues"].map((field) => <Box key={field}><Typography variant="caption" color="text.secondary">{field}</Typography><Typography variant="body2" sx={{ fontWeight: 750 }}>{movideskPreview.coverage[field] ?? 0}/{movideskPreview.sampleSize}</Typography></Box>)}
+                  </Box>
+                  {movideskPreview.issues.length > 0 && <Alert severity="warning" sx={{ mt: 1.5 }}>Revise os campos {movideskPreview.requiredFields.join(", ")} antes da carga.</Alert>}
                 </Box>}
-              </Box>}
-            </Box>
-            {movideskPreview && <Box sx={{ mt: 2, p: 1.5, border: "1px solid", borderColor: movideskPreview.validForImport ? "success.main" : "warning.main", borderRadius: 1.5 }}>
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" }, justifyContent: "space-between", mb: 1 }}>
-                <Typography sx={{ fontWeight: 800 }}>Pré-validação da API · somente leitura</Typography>
-                <Chip size="small" color={movideskPreview.validForImport ? "success" : "warning"} label={movideskPreview.validForImport ? "Apto para importação" : "Revisão necessária"} />
-              </Stack>
-              <Typography variant="body2" color="text.secondary">{movideskPreview.sampleSize} ticket(s) analisados · {movideskPreview.issues.length} incompatibilidade(s) obrigatória(s) · nenhum dado gravado.</Typography>
-              <Box sx={{ mt: 1.25, display: "grid", gridTemplateColumns: { xs: "repeat(2,1fr)", md: "repeat(4,1fr)" }, gap: 1 }}>
-                {["owner","clients","category","serviceFirstLevel","serviceSecondLevel","status","slaAgreement","customFieldValues"].map((field) => <Box key={field}><Typography variant="caption" color="text.secondary">{field}</Typography><Typography variant="body2" sx={{ fontWeight: 750 }}>{movideskPreview.coverage[field] ?? 0}/{movideskPreview.sampleSize}</Typography></Box>)}
               </Box>
-              {movideskPreview.issues.length > 0 && <Alert severity="warning" sx={{ mt: 1.5 }}>Há tickets sem {movideskPreview.requiredFields.join(", ")}. A carga FULL deve permanecer bloqueada até revisão.</Alert>}
-            </Box>}
-          </CardContent>
-        </Card>
+            </ExecutiveSection>
 
-        <Stack
-          direction={{ xs: "column", sm: "row" }}
-          spacing={1.5}
-          sx={{ justifyContent: "flex-end" }}
-        >
-          {isAdmin && window.techLeadHub && configuration?.runtime !== "web" && <Button
-            variant="outlined"
-            startIcon={<FileUploadOutlined />}
-            disabled={saving}
-            onClick={() => void importEnvironment()}
-          >
-            Recuperar configurações (.env)
-          </Button>}
+            {isAdmin && window.techLeadHub && <EmailRecoveryConfiguration />}
 
-          {isAdmin && <Button
-            variant="contained"
-            startIcon={
-              saving
-                ? <CircularProgress size={16} color="inherit" />
-                : <SaveOutlined />
-            }
-            disabled={saving}
-            onClick={() => void saveConfiguration()}
-          >
-            {saving ? "Salvando..." : "Salvar configurações"}
-          </Button>}
-        </Stack>
-      </Stack>
-      </>}
-      </>}
+            {isAdmin && <Stack
+              direction={{ xs: "column", sm: "row" }}
+              spacing={1.5}
+              sx={{ justifyContent: "flex-end" }}
+            >
+              {window.techLeadHub && configuration?.runtime !== "web" && <Button
+                variant="outlined"
+                startIcon={<FileUploadOutlined />}
+                disabled={saving}
+                onClick={() => void importEnvironment()}
+              >
+                Recuperar configurações (.env)
+              </Button>}
+
+              <Button
+                variant="contained"
+                startIcon={
+                  saving
+                    ? <CircularProgress size={16} color="inherit" />
+                    : <SaveOutlined />
+                }
+                disabled={saving}
+                onClick={() => void saveConfiguration()}
+              >
+                {saving ? "Salvando..." : "Salvar integrações"}
+              </Button>
+            </Stack>}
+          </Stack>}
+        </>}
+      </Stack>}
     </Box>
   );
 }
