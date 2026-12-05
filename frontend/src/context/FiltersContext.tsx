@@ -21,6 +21,18 @@ export type PeriodOption =
   | "year"
   | "custom";
 
+export const operationalPeriodOptions: ReadonlyArray<readonly [PeriodOption, string]> = [
+  ["7d", "Últimos 7 dias"],
+  ["30d", "Últimos 30 dias"],
+  ["60d", "Últimos 60 dias"],
+  ["90d", "Últimos 90 dias"],
+  ["month", "Este mês"],
+  ["lastMonth", "Mês passado"],
+  ["semester", "Este semestre"],
+  ["year", "Este ano"],
+  ["custom", "Personalizado"],
+];
+
 type FiltersContextData = {
   period: PeriodOption;
   setPeriod: (

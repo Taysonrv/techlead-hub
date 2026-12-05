@@ -443,10 +443,6 @@ svg {
     overflow-wrap: anywhere;
   }
 
-  .techlead-page-surface .MuiTableCell-root {
-    padding: 10px 12px;
-  }
-
   .techlead-page-surface .MuiDialog-paper {
     max-width: calc(100vw - 24px);
   }
@@ -673,7 +669,6 @@ svg {
 }
 
 @media screen and (max-width: 600px) {
-  .techlead-executive-clients .MuiTableCell-root { padding: 10px 12px; }
   .techlead-executive-clients .MuiCardContent-root { overflow-wrap: anywhere; }
 }
 
@@ -739,17 +734,6 @@ svg {
   border-radius: var(--hub-radius-md);
   overscroll-behavior-inline: contain;
 }
-.techlead-page-surface .MuiTableHead-root .MuiTableCell-root {
-  background-color: var(--hub-surface-raised);
-  color: var(--hub-text-secondary);
-  white-space: nowrap;
-}
-.techlead-page-surface .MuiTableBody-root .MuiTableCell-root {
-  vertical-align: middle;
-}
-.techlead-page-surface .MuiTableBody-root .MuiTableRow-root:last-child .MuiTableCell-root {
-  border-bottom-color: transparent;
-}
 .techlead-page-surface .MuiChip-root {
   max-width: 100%;
 }
@@ -769,9 +753,6 @@ svg {
 @media (max-width: 600px) {
   .techlead-page-surface .MuiCardHeader-root {
     padding: 16px;
-  }
-  .techlead-page-surface .MuiTableCell-root {
-    padding: 10px 12px;
   }
   .techlead-page-surface .MuiCardActions-root {
     flex-wrap: wrap;

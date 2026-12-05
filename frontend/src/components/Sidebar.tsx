@@ -79,6 +79,7 @@ import type {
   MouseEvent,
   ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 import {
   NavLink,
@@ -137,7 +138,7 @@ type PendingUsersResponse = {
    SIDEBAR
 ========================================================= */
 
-export function Sidebar() {
+export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement | null }) {
   const navigate =
     useNavigate();
 
@@ -186,6 +187,7 @@ export function Sidebar() {
   });
   const sidebarCollapsed = narrowViewport ? !mobileExpanded : desktopCollapsed;
   const sidebarWidth = sidebarCollapsed ? compactSidebarWidth : drawerWidth;
+  const mobileDrawerOpen = narrowViewport && mobileExpanded;
   const toggleSidebar = useCallback(() => {
     if (narrowViewport) setMobileExpanded(previous => !previous);
     else setDesktopCollapsed(previous => !previous);
@@ -707,8 +709,12 @@ export function Sidebar() {
 
   return (
     <>
+      {mobileDrawerOpen && <Box aria-hidden sx={{ flex: `0 0 ${compactSidebarWidth}px` }} />}
       <Drawer
-      variant="permanent"
+      variant={mobileDrawerOpen ? "temporary" : "permanent"}
+      open={mobileDrawerOpen}
+      onClose={() => setMobileExpanded(false)}
+      slotProps={{ paper: mobileDrawerOpen ? { "aria-label": "Menu de navegação" } : undefined }}
       className={sidebarCollapsed ? "techlead-sidebar techlead-sidebar--collapsed" : "techlead-sidebar"}
       sx={{
         width: narrowViewport ? compactSidebarWidth : sidebarWidth,
@@ -724,6 +730,7 @@ export function Sidebar() {
             // O contêiner muda o espaço do conteúdo uma vez por clique; só o
             // painel visual anima, sem redimensionar os gráficos a cada quadro.
             width: sidebarWidth,
+            maxWidth: "100vw",
             transition: "width 240ms cubic-bezier(0.22, 1, 0.36, 1)",
 
             boxSizing:
@@ -1219,21 +1226,11 @@ export function Sidebar() {
 
       <BugReportDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
 
-      {user && (
+      {user && controlsContainer && createPortal(
         <Box
           id="global-user-controls"
-          sx={{
-            position: "fixed",
-            top: 14,
-            right: 20,
-            zIndex: (theme) => theme.zIndex.appBar + 1,
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-          }}
+          sx={{ display: "contents" }}
         >
-          <Box id="global-calendar-slot" sx={{ display: "flex", alignItems: "center", gap: 1 }} />
-
           <TopBarActionButton
             title="Chat"
             aria-label="Abrir chat"
@@ -1247,6 +1244,7 @@ export function Sidebar() {
 
           <Button
             id="profile-menu-button"
+            aria-label={`Menu do perfil de ${user.name}`}
             aria-controls={
               profileMenuOpen
                 ? "profile-menu"
@@ -1270,9 +1268,11 @@ export function Sidebar() {
               />
             }
             sx={{
-              minHeight: 46,
-              px: 1,
-              py: 0.55,
+              minHeight: { xs: 38, sm: 44 },
+              minWidth: { xs: 38, sm: 0 },
+              px: { xs: .3, sm: .9 },
+              py: { xs: .25, sm: .45 },
+              flexShrink: 0,
               borderRadius: 2,
               border: "1px solid",
               borderColor: profileMenuOpen
@@ -1290,6 +1290,7 @@ export function Sidebar() {
                 boxShadow: "0 8px 28px rgba(0,0,0,0.10)",
               },
               "& .MuiButton-endIcon": {
+                display: { xs: "none", sm: "inline-flex" },
                 ml: 0.5,
               },
             }}
@@ -1443,7 +1444,8 @@ export function Sidebar() {
               {loggingOut ? "Saindo..." : "Sair"}
             </MuiMenuItem>
           </Menu>
-        </Box>
+        </Box>,
+        controlsContainer,
       )}
     </>
   );

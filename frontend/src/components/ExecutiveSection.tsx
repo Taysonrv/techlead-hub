@@ -4,7 +4,6 @@ import {
   CardContent,
   Stack,
   Typography,
-  useTheme,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import type { ReactNode } from "react";
@@ -32,8 +31,6 @@ export function ExecutiveSection({
   compact = false,
   appearance,
 }: ExecutiveSectionProps) {
-  const theme = useTheme();
-  const dark = theme.palette.mode === "dark";
   const neutral = appearance === "neutral";
 
   return (
@@ -41,7 +38,7 @@ export function ExecutiveSection({
       elevation={0}
       sx={{
         ...analyticalPanelSx,
-        ...(neutral ? { background: dark ? "#111b2b" : "#fff", "&::after": { display: "none" }, borderColor: "divider", boxShadow: "none", "&:hover": { borderColor: "divider" } } : {}),
+        ...(neutral ? { borderColor: "divider", boxShadow: "none" } : {}),
         maxWidth: "100%",
         isolation: "isolate",
         "&::before": {
@@ -66,9 +63,7 @@ export function ExecutiveSection({
             pb: 1.4,
             borderBottom: "1px solid",
             borderColor: "divider",
-            background: neutral ? "none" : dark
-              ? "linear-gradient(90deg, rgba(20,53,78,.34), rgba(8,24,41,.06))"
-              : "linear-gradient(90deg, rgba(8,145,178,.025), transparent)",
+            backgroundColor: "var(--hub-surface-raised)",
           }}
         >
           <Stack
@@ -92,8 +87,8 @@ export function ExecutiveSection({
                     borderRadius: 2,
                     color: accent,
                     border: "1px solid",
-                    borderColor: alpha(accent, dark ? 0.35 : 0.24),
-                    backgroundColor: alpha(accent, dark ? 0.09 : 0.055),
+                    borderColor: alpha(accent, .28),
+                    backgroundColor: alpha(accent, .08),
                   }}
                 >
                   {icon}
@@ -103,10 +98,12 @@ export function ExecutiveSection({
               <Box sx={{ minWidth: 0 }}>
                 {title ? (
                   <Typography
+                    component="h2"
                     sx={{
                       fontWeight: 800,
                       fontSize: "1.13rem",
                       letterSpacing: "-.01em",
+                      overflowWrap: "anywhere",
                     }}
                   >
                     {title}

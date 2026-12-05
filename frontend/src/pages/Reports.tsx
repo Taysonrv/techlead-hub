@@ -229,7 +229,7 @@ export function Reports() {
             accent={preview.definition.accent} icon={<preview.definition.icon />}
             action={<IconButton aria-label="Fechar prévia" onClick={closePreview}><CloseRounded /></IconButton>}>
             {preview.state === "loading" && <ContentState kind="loading" title="Consolidando o relatório" />}
-            {preview.state === "error" && <ContentState kind="error" title="Não foi possível gerar a análise" errorDetail={preview.error}
+            {preview.state === "error" && <ContentState kind="error" title="Não foi possível gerar a análise" description={preview.error}
               onRetry={() => void generate(preview.definition, preview.params)} />}
             {preview.state === "ready" && <Stack spacing={2}>
               <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1fr) auto" },

@@ -752,14 +752,23 @@ export function Settings() {
             )}
             <Typography variant="body2" color="text.secondary">Versões e disponibilidade do ambiente compartilhado entre Web e Desktop.</Typography>
             <Divider sx={{ my: 2 }} />
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(5, 1fr)" }, gap: 1.5 }}>
-              {[['Aplicação', diagnostics?.status], ['Versão', diagnostics?.appVersion], ['Ambiente', diagnostics?.runtime], ['Banco', diagnostics?.database?.status], ['Latência', diagnostics ? `${diagnostics.database.latencyMs} ms` : null]].map(([label, value]) => <Box key={label}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography sx={{ fontWeight: 750 }}>{value ?? "—"}</Typography></Box>)}
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", md: "repeat(5, minmax(0, 1fr))" }, gap: 1.5 }}>
+              {[
+                ["Aplicação", diagnostics?.status],
+                ["Versão", diagnostics?.appVersion],
+                ["Ambiente", diagnostics?.runtime],
+                ["Banco", diagnostics?.database?.status],
+                ["Latência", diagnostics?.database?.latencyMs == null ? null : `${diagnostics.database.latencyMs} ms`],
+              ].map(([label, value]) => <Box key={label}>
+                <Typography variant="caption" color="text.secondary">{label}</Typography>
+                <Typography sx={{ fontWeight: 750, overflowWrap: "anywhere" }}>{value ?? "—"}</Typography>
+              </Box>)}
             </Box>
           </CardContent>
         </Card>
 
         {isAdmin && <Box component="details" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5, overflow: "hidden", "& summary": { cursor: "pointer", px: 2.5, py: 1.5, fontWeight: 750, bgcolor: "background.paper" } }}>
-          <Box component="summary">Sessões e dispositivos · ${sessions.length} ativa(s) · Administração avançada</Box>
+          <Box component="summary">Sessões e dispositivos · {sessions.length} {sessions.length === 1 ? "sessão ativa" : "sessões ativas"}</Box>
         <Card elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}>
           <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
             <Stack direction={{ xs: "column", sm: "row" }} sx={{ justifyContent: "space-between", gap: 1 }}><Box><Typography sx={{ fontWeight: 800 }}>Sessões ativas</Typography><Typography variant="body2" color="text.secondary">Um usuário não pode utilizar Web e Desktop simultaneamente. Sessões inativas expiram conforme a política do servidor.</Typography></Box><Stack direction="row" spacing={1} useFlexGap sx={{flexWrap:"wrap"}}><Chip label={`${sessions.length} ativa(s)`} color="success" variant="outlined" />{diagnostics?.sessionPolicy?.idleTimeoutMinutes ? <Chip label={`Expiração · ${diagnostics.sessionPolicy.idleTimeoutMinutes} min`} variant="outlined" /> : null}</Stack></Stack>

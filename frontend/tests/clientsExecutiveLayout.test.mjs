@@ -113,8 +113,7 @@ test("indicadores de SLA mantêm a régua visual do Dashboard",()=>{
  assert.ok(meeting.includes('metadata={{ source: "Movidesk"'));
 });
 test("cliente e período possuem rótulos alinhados e a seleção do cliente não é excessivamente larga",()=>{
- assert.ok(page.includes('htmlFor="clients-client-selector"'));
- assert.ok(page.includes('id="clients-client-selector"'));
+ assert.match(page, /<Autocomplete\s+id="clients-client-selector"[\s\S]*?renderInput=\{params=><TextField \{\.\.\.params\}\s+label="Cliente da carteira SIMER"/);
  assert.ok(page.includes('maxWidth:{xs:"100%",xl:620}'));
  assert.match(page, /gridTemplateColumns:\s*\{\s*xs:\s*"minmax\(0,1fr\)"/);
 });

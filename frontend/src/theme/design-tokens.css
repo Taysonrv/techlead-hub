@@ -1,4 +1,4 @@
-/* TechLead Hub — tokens semânticos de apresentação (tema MUI é a fonte dos valores). */
+/* Superfícies e cores de leitura utilizadas nas telas e nos painéis do Hub. */
 :root,
 :root[data-color-mode="light"] {
   --hub-bg: #f5f6f7;
@@ -9,6 +9,7 @@
   --hub-text-secondary: #526476;
   --hub-text-muted: #66788b;
   --hub-accent: #18c77a;
+  --hub-action-text: #086c45;
   --hub-accent-blue: #2563eb;
   --hub-success: #16865f;
   --hub-warning: #a9670b;
@@ -30,14 +31,15 @@
   --hub-motion-normal: 240ms;
 }
 :root[data-color-mode="dark"] {
-  --hub-bg: #061522;
-  --hub-surface: #0a2030;
-  --hub-surface-raised: #102b3e;
-  --hub-border: #29465a;
-  --hub-text: #edf6fb;
-  --hub-text-secondary: #b1c5d2;
-  --hub-text-muted: #94acbc;
+  --hub-bg: #0b1420;
+  --hub-surface: #131e2c;
+  --hub-surface-raised: #1a2839;
+  --hub-border: #304055;
+  --hub-text: #edf3fa;
+  --hub-text-secondary: #b4c3d4;
+  --hub-text-muted: #96a8be;
   --hub-accent: #18c77a;
+  --hub-action-text: #63dba7;
   --hub-accent-blue: #60a5fa;
   --hub-success: #43d39a;
   --hub-warning: #fbbf65;

@@ -929,13 +929,8 @@ export function Clients() {
             gap:{xs:1.4,md:1.7},alignItems:"end",minWidth:0
           }}>
             <Box sx={{minWidth:0,width:"100%",maxWidth:{xs:"100%",xl:620}}}>
-              <Typography component="label" htmlFor="clients-client-selector" variant="caption"
-                color="text.secondary" sx={{display:"block",mb:.45,ml:.15,fontSize:".7rem",fontWeight:700,lineHeight:1.2}}>
-                Cliente da carteira SIMER
-              </Typography>
               <Autocomplete
                 id="clients-client-selector"
-                sx={{"& .MuiOutlinedInput-root":{minHeight:40,borderRadius:"8px",bgcolor:"background.paper"}}}
                 fullWidth size="small" options={clientOptions}
                 value={selectedClient||null}
                 onChange={(_,value)=>setSelectedClient(value??"")}
@@ -945,7 +940,7 @@ export function Clients() {
                 closeText="Fechar clientes"
                 slotProps={{paper:{sx:{maxWidth:"min(94vw,640px)","& .MuiAutocomplete-option":{whiteSpace:"normal",overflowWrap:"anywhere"}}}}}
                 renderInput={params=><TextField {...params}
-                  placeholder="Pesquise ou selecione um cliente"/>}
+                  label="Cliente da carteira SIMER" placeholder="Pesquise ou selecione um cliente"/>}
               />
             </Box>
             <Stack direction="row" sx={{alignItems:"center",justifyContent:"flex-end",gap:1,flexWrap:"wrap",pb:{xs:0,md:.25}}}>

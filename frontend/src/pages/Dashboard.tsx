@@ -22,6 +22,7 @@ import {
   Snackbar,
   Stack,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 
@@ -2625,6 +2626,7 @@ function OperationalRankingCard({
   onItemClick: (label: string) => void;
 }) {
   const theme = useTheme();
+  const compactChart = useMediaQuery(theme.breakpoints.down("sm"));
   return (
     <CardBase>
       <Box id={"section-" + encodeURIComponent(title)} sx={{ textAlign: "center" }}>
@@ -2634,10 +2636,12 @@ function OperationalRankingCard({
       {data.length ? (
         <Box sx={{ height: Math.max(250, Math.min(330, data.length * 44 + 64)), mt: 1.25, minWidth: 0 }}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} layout="vertical" margin={{ left: 10, right: 34, top: 4, bottom: 4 }}>
+            <BarChart data={data} layout="vertical" margin={{ left: compactChart ? 2 : 10, right: compactChart ? 12 : 34, top: 4, bottom: 4 }}>
               <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={theme.palette.divider} />
               <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false} />
-              <YAxis type="category" dataKey="label" width={150} tick={{ fontSize: 10, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false} />
+              <YAxis type="category" dataKey="label" width={compactChart ? 96 : 150}
+                tickFormatter={(label: string) => compactChart && label.length > 15 ? label.slice(0, 14) + "…" : label}
+                tick={{ fontSize: 10, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false} />
               <Tooltip cursor={false} contentStyle={{ backgroundColor: theme.palette.background.paper, color: theme.palette.text.primary, border: `1px solid ${theme.palette.divider}`, borderRadius: 10 }} />
               <Bar dataKey="total" name="Tickets" fill={aliareColors.green} radius={[0, 7, 7, 0]} barSize={18} cursor="pointer" minPointSize={3}
                 onClick={(_, index) => {

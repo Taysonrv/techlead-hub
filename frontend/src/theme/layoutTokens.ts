@@ -4,6 +4,7 @@
 export const detailDrawerPaperSx = {
   width: { xs: "100%", sm: "min(92vw, 640px)", lg: "min(52vw, 720px)" },
   maxWidth: "100vw",
+  maxHeight: "100dvh",
   boxSizing: "border-box",
   p: 0,
   overflow: "hidden",
@@ -48,7 +49,6 @@ export const analyticalPanelSx = {
   backgroundImage: "none",
   color: "var(--hub-text)",
   transition: "border-color var(--hub-motion-fast) ease, box-shadow var(--hub-motion-fast) ease",
-  "&:hover": { borderColor: "var(--hub-accent)" },
 } as const;
 
 // Mesmas medidas dos indicadores do Resumo Executivo (Dashboard).

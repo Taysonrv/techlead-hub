@@ -29,6 +29,7 @@ import {
   TableHead,
   TableRow,
   useTheme,
+  useMediaQuery,
   Tooltip,
   Stack,
   Typography,
@@ -146,6 +147,7 @@ const mainCardGridSx = {
 export function Coordination() {
   const navigate = useNavigate();
   const theme = useTheme();
+  const compactChart = useMediaQuery(theme.breakpoints.down("sm"));
   const chartColors = [aliareColors.info, aliareColors.green, aliareColors.warning, aliareColors.purple, "#ff6b57", "#22d3ee"];
   const rankingRowSx = {
     justifyContent: "flex-start",
@@ -737,10 +739,16 @@ export function Coordination() {
                   {data.serviceAnalytics.ranking.length ? (
                     <Box sx={{ width: "100%", height: Math.max(210, Math.min(360, data.serviceAnalytics.ranking.length * 38 + 28)) }}>
                       <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={data.serviceAnalytics.ranking} layout="vertical" margin={{ top: 4, right: 52, left: 8, bottom: 4 }}>
+                        <BarChart data={data.serviceAnalytics.ranking} layout="vertical" margin={{ top: 4, right: compactChart ? 24 : 52, left: 8, bottom: 4 }}>
                           <CartesianGrid stroke={theme.palette.divider} strokeDasharray="4 4" horizontal={false} opacity={0.55} />
                           <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false} />
-                          <YAxis type="category" dataKey="service" width={210} tick={{ fontSize: 10, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false} tickFormatter={(value: string) => { const label = value.split("»").at(-1)?.trim() ?? value; return label.length > 28 ? `${label.slice(0, 27)}…` : label; }} />
+                          <YAxis type="category" dataKey="service" width={compactChart ? 96 : 210}
+                            tick={{ fontSize: 10, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false}
+                            tickFormatter={(value: string) => {
+                              const label = value.split("»").at(-1)?.trim() ?? value;
+                              const limit = compactChart ? 15 : 28;
+                              return label.length > limit ? label.slice(0, limit - 1) + "…" : label;
+                            }} />
                           <ChartTooltip contentStyle={{ borderRadius: 12, border: `1px solid ${theme.palette.divider}`, backgroundColor: theme.palette.background.paper, color: theme.palette.text.primary, boxShadow: "0 14px 36px rgba(0,0,0,.24)" }} wrapperStyle={{ outline: "none" }} cursor={{ fill: theme.palette.action.hover }} formatter={(value) => [value, "Atendimentos"]} labelFormatter={(value) => String(value)} />
                           <Bar dataKey="count" name="Atendimentos" radius={[0, 6, 6, 0]} maxBarSize={28} label={{position:"right",fill:theme.palette.text.secondary,fontSize:11,fontWeight:800}} cursor="pointer" onClick={(_, index) => { const service = data.serviceAnalytics.ranking[index]?.service; if (service) void openDetails("service", `Serviço · ${service.split("»").at(-1)?.trim() ?? service}`, undefined, undefined, undefined, service); }}>{data.serviceAnalytics.ranking.map((item,index)=><Cell key={`${item.service}-${index}`} fill={chartColors[index % chartColors.length]}/>)}</Bar>
                         </BarChart>

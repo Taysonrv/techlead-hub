@@ -2,7 +2,6 @@ import { useId, type ReactNode } from "react";
 import CloseOutlined from "@mui/icons-material/CloseOutlined";
 import { Box, Drawer, IconButton, Stack, Typography } from "@mui/material";
 import type { DrawerProps } from "@mui/material";
-import { alpha } from "@mui/material/styles";
 import { detailDrawerPaperSx } from "../theme/layoutTokens";
 
 type DetailDrawerProps = Pick<DrawerProps, "ModalProps"> & {
@@ -39,7 +38,7 @@ export function DetailDrawer({ open, onClose, eyebrow, title, subtitle, children
     >
       <Box component="header" sx={{
         flexShrink: 0, px: horizontalPadding, py: 1.75, borderBottom: "1px solid", borderColor: "divider",
-        bgcolor: theme => alpha(theme.palette.info.main, theme.palette.mode === "dark" ? .08 : .045),
+        bgcolor: "var(--hub-surface-raised)", maxHeight: "45dvh", overflowY: "auto",
       }}>
         <Stack direction="row" useFlexGap spacing={1.25} sx={{ alignItems: "flex-start", justifyContent: "space-between" }}>
           <Box sx={{ minWidth: 0 }}>
@@ -54,7 +53,7 @@ export function DetailDrawer({ open, onClose, eyebrow, title, subtitle, children
             <CloseOutlined fontSize="small" />
           </IconButton>
         </Stack>
-        {actions && <Stack direction="row" useFlexGap spacing={.75} sx={{ alignItems: "center", flexWrap: "wrap", mt: 1.25 }}>
+        {actions && <Stack direction="row" useFlexGap spacing={.75} sx={{ alignItems: "center", flexWrap: "wrap", mt: 1.25, "& > *": { maxWidth: "100%" } }}>
           {actions}
         </Stack>}
       </Box>

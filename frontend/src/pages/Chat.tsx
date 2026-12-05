@@ -565,9 +565,23 @@ export function Chat() {
         <ConversationListSearch value={conversationSearch} onChange={setConversationSearch} />
         <Box sx={{ mx: 1.2, height: 6 }} />
         <Box sx={{ minHeight: 0, height: "100%", overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
-        <ChannelList channels={sidebarChannels} selectedId={selectedId} favorites={favorites} presence={presence} remoteTyping={remoteTyping} currentUserId={user?.id} onSelect={selectConversation} onToggleFavorite={toggleFavorite} />
+          <ChannelList channels={sidebarChannels} selectedId={selectedId} favorites={favorites} presence={presence} remoteTyping={remoteTyping} currentUserId={user?.id} onSelect={selectConversation} onToggleFavorite={toggleFavorite} />
+          {channelsLoading && !channels.length ? (
+            <Stack spacing={1} sx={{ px: 1.2, py: 1 }}>
+              <Skeleton variant="rounded" height={54} />
+              <Skeleton variant="rounded" height={54} />
+              <Skeleton variant="rounded" height={54} />
+            </Stack>
+          ) : !channels.length && (
+            <Stack spacing={1.1} sx={{ px: 1.5, py: { xs: 3, md: 4 }, textAlign: "center", alignItems: "center" }}>
+              <Box sx={{ width: 48, height: 48, borderRadius: 2.5, display: "grid", placeItems: "center", bgcolor: "action.hover", color: "var(--hub-action-text)" }}>
+                <ForumOutlined />
+              </Box>
+              <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>Comece uma conversa</Typography>
+              <Button variant="contained" startIcon={<PersonOutlineRounded />} onClick={() => setDirectOpen(true)}>Nova conversa</Button>
+            </Stack>
+          )}
         </Box>
-        {channelsLoading && !channels.length ? <Stack spacing={1} sx={{ px: 1.2, py: 1 }}><Skeleton variant="rounded" height={54} /><Skeleton variant="rounded" height={54} /><Skeleton variant="rounded" height={54} /></Stack> : !channels.length && <Box sx={{ px: 2.5, py: 5, textAlign: "center" }}><Box sx={{ width: 52, height: 52, mx: "auto", mb: 1.5, borderRadius: 3, display: "grid", placeItems: "center", bgcolor: "action.hover", color: "primary.main" }}><ForumOutlined /></Box><Typography sx={{ fontWeight: 800, fontSize: ".9rem" }}>Comece uma conversa</Typography><Typography color="text.secondary" variant="body2" sx={{ mt: .65, lineHeight: 1.5 }}>Converse com alguém do time ou crie um canal para colaborar.</Typography><Button size="small" variant="contained" startIcon={<PersonOutlineRounded />} onClick={() => setDirectOpen(true)} sx={{ mt: 2, borderRadius: 5, boxShadow: "none" }}>Nova conversa</Button></Box>}
       </Box>
       <Box sx={{ display: { xs: mobileConversationOpen ? "flex" : "none", md: "flex" }, flexDirection: "column", minWidth: 0, minHeight: 0, overflow: "hidden", borderRadius: 0, bgcolor: "background.paper" }}>
         <Box sx={{ display: { xs: "flex", md: "none" }, alignItems: "center", gap: 1, px: 1, py: .5, borderBottom: "1px solid", borderColor: "divider" }}><IconButton aria-label="Voltar para conversas" onClick={backToConversations}><ArrowBackRounded /></IconButton><Typography variant="body2" color="text.secondary">Conversas</Typography></Box>

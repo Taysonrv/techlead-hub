@@ -15,15 +15,16 @@ type Props = {
 
 export function ConversationListHeader({ channelCount, unreadCount, availability, onChangeAvailability, canMaintain, maintenanceRunning, onConsolidate, onOpenDirect, onCreateChannel }: Props) {
   return (
-    <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", px: 2, pt: 2, pb: 1.25, minHeight: 68 }}>
-      <Box sx={{ minWidth: 0, pl: .25 }}>
+    <Stack direction="row" useFlexGap spacing={.75}
+      sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", px: { xs: 1.4, md: 1.6 }, py: 1.25, minHeight: 68 }}>
+      <Box sx={{ minWidth: 0, flex: "1 1 88px" }}>
         <Stack direction="row" spacing={.7} sx={{ alignItems: "center" }}>
-          <Typography sx={{ fontWeight: 800, fontSize: "1.13rem", letterSpacing: "-.02em", lineHeight: 1.2 }}>Conversas</Typography>
+          <Typography component="h1" sx={{ fontWeight: 800, fontSize: "1.13rem", letterSpacing: "-.02em", lineHeight: 1.2 }}>Conversas</Typography>
           {unreadCount > 0 && <Chip size="small" color="primary" label={unreadCount > 99 ? "99+" : unreadCount} sx={{ height: 20, fontWeight: 900 }} />}
         </Stack>
         <Typography variant="caption" color="text.secondary">{channelCount ? `${channelCount} conversas` : "Seu espaço de colaboração"}{unreadCount ? ` · ${unreadCount} não lidas` : ""}</Typography>
       </Box>
-      <Stack direction="row" sx={{ alignItems: "center", gap: .25 }}>
+      <Stack direction="row" useFlexGap spacing={.25} sx={{ alignItems: "center", flexWrap: "wrap", minWidth: 0 }}>
         <Tooltip title="Alterar status: Online → Ausente → Ocupado">
           <Chip size="small" clickable onClick={onChangeAvailability}
             aria-label={`Status atual: ${({ ONLINE: "Online", AWAY: "Ausente", BUSY: "Ocupado" }[availability])}. Clique para alterar`}

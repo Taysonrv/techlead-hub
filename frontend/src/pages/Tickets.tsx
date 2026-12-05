@@ -2413,14 +2413,6 @@ export function Tickets() {
             setPage(0);
           }}
           rowsPerPageOptions={[10, 25, 50, 100]}
-          labelRowsPerPage="Tickets por página:"
-          labelDisplayedRows={({ from, to, count }) => `${from}–${to} de ${count}`}
-          sx={{
-            borderTop: "1px solid",
-            borderColor: "divider",
-            backgroundColor: "background.paper",
-            color: "text.primary",
-          }}
         />
       </Card>
 

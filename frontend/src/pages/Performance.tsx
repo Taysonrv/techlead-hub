@@ -1992,20 +1992,23 @@ function CardSectionHeader({
   info: CardInfo;
 }) {
   return (
-    <Stack id={"section-" + encodeURIComponent(title)} direction="row" spacing={1.25} sx={{ alignItems: "center", justifyContent: "space-between", minWidth: 0 }}>
+    <Stack id={"section-" + encodeURIComponent(title)} direction="row" useFlexGap spacing={1}
+      sx={{ alignItems: "flex-start", justifyContent: "space-between", width: { xs: "100%", sm: "auto" }, maxWidth: "100%", minWidth: 0 }}>
       <Stack direction="row" spacing={1.1} sx={{ alignItems: "center", minWidth: 0 }}>
-        <Box sx={{ width: 40, height: 40, flex: "0 0 auto", display: "grid", placeItems: "center", borderRadius: 1.8, color: "primary.main", bgcolor: "action.hover", border: "1px solid", borderColor: "divider" }}><InsightsOutlined fontSize="small" /></Box>
+        <Box sx={{ width: { xs: 32, sm: 40 }, height: { xs: 32, sm: 40 }, flex: "0 0 auto", display: "grid", placeItems: "center", borderRadius: 1.8, color: "var(--hub-action-text)", bgcolor: "action.hover", border: "1px solid", borderColor: "divider" }}><InsightsOutlined fontSize="small" /></Box>
         <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 850, fontSize: "1.02rem", letterSpacing: "-.015em" }}>
-          {title}
-        </Typography>
-
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .15 }}>
-          {subtitle}
-        </Typography>
-      </Box>
+          <Typography sx={{ fontWeight: 850, fontSize: "1.02rem", letterSpacing: "-.015em", overflowWrap: "anywhere" }}>
+            {title}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .15, overflowWrap: "anywhere" }}>
+            {subtitle}
+          </Typography>
+        </Box>
       </Stack>
-      <Stack direction="row" spacing={.5} sx={{ alignItems: "center" }}><FavoriteAction title={title} targetId={"section-" + encodeURIComponent(title)} /><CardInfoButton info={info} /></Stack>
+      <Stack direction="row" spacing={.4} sx={{ alignItems: "center", flexShrink: 0 }}>
+        <FavoriteAction title={title} targetId={"section-" + encodeURIComponent(title)} />
+        <CardInfoButton info={info} />
+      </Stack>
     </Stack>
   );
 }
