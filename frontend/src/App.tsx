@@ -25,8 +25,10 @@ import {
   Sidebar,
 } from "./components/Sidebar";
 import { GlobalTopBar } from "./components/GlobalTopBar";
+import { HubUsageTracker } from "./components/HubUsageTracker";
 import { ReleaseHighlights } from "./components/ReleaseHighlights";
 import { isBackendUnavailable } from "./services/api";
+import { canAccessRoutine } from "./utils/routineAccess";
 
 import {
   ProtectedRoute,
@@ -348,16 +350,11 @@ function AuthenticatedLayout({
    ROTA EXCLUSIVA ADMIN
 ========================================================= */
 
-const DEFAULT_ANALYST_PERMISSIONS = ["dashboard","tickets","my-operation","known-problems","attention","data-quality","clients","simer-map","performance","reports","corrections","evolutions","support","versions","knowledge"];
 function RoutineAccess({ permission, children }: { permission: string; children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <Box sx={{ minHeight: "100vh", display: "grid", placeItems: "center" }}><CircularProgress size={30} sx={{ color: aliareColors.green }} /></Box>;
   if (!user) return <Navigate to="/login" replace />;
-  if (user.role === "ADMIN") return children;
-  const allowed = Array.isArray(user.permissions)
-    ? user.permissions.includes(permission)
-    : (user.role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission)) || DEFAULT_ANALYST_PERMISSIONS.includes(permission);
-  if (allowed) return children;
+  if (canAccessRoutine(user, permission)) return children;
   return (
     <Box sx={{ minHeight: "100vh", display: "grid", placeItems: "center", p: 3, bgcolor: "background.default" }}>
       <Box sx={{ width: "100%", maxWidth: 560 }}>
@@ -438,6 +435,7 @@ function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <HubUsageTracker />
         <Suspense fallback={<Box sx={{ minHeight: "calc(100vh - 96px)", px: { xs: 1.5, md: 3 }, pt: 2 }}><Box sx={{ width: "34%", minWidth: 220, height: 18, borderRadius: 1, bgcolor: "action.hover", mb: 1.25 }} /><Box sx={{ width: "58%", height: 12, borderRadius: 1, bgcolor: "action.hover", mb: 2 }} /><Box sx={{ height: 220, borderRadius: 3, bgcolor: "action.hover" }} /></Box>}>
         <Routes>
           <Route

@@ -86,6 +86,8 @@ model User {
   authoredIncidentActions ChatIncidentAction[] @relation("IncidentActionAuthor")
   assignedIncidentActions ChatIncidentAction[] @relation("IncidentActionAssignee")
   sessions            UserSession[]
+  hubUsagePresence    HubUsagePresence?
+  hubUsageDays        HubUsageDaily[]
   passwordResetTokens PasswordResetToken[]
   importRuns          ImportRun[]
   azureSyncRuns       AzureSyncRun[]
@@ -332,11 +334,41 @@ model UserSession {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  hubUsagePresence HubUsagePresence[]
+
   @@index([userId])
   @@index([expiresAt])
   @@index([revokedAt])
   @@index([userId, clientType, revokedAt])
   @@index([lastActivityAt])
+}
+
+model HubUsagePresence {
+  userId     Int         @id
+  sessionId  Int
+  trackerId  String      @db.VarChar(36)
+  sequence   Int
+  routine    String?     @db.VarChar(80)
+  observedAt DateTime
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session    UserSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([observedAt])
+  @@index([sessionId])
+}
+
+model HubUsageDaily {
+  userId             Int
+  workDay            DateTime @db.Date
+  routine            String   @db.VarChar(80)
+  clientType         String   @db.VarChar(16)
+  firstSeenAt        DateTime
+  lastSeenAt         DateTime
+  activeMilliseconds Int      @default(0)
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, workDay, routine, clientType])
+  @@index([workDay, userId])
 }
 
 model AuditLog {
