@@ -35,6 +35,7 @@ RUN apt-get update \
 COPY --from=backend-build --chown=techlead:techlead /build/backend/dist ./backend/dist
 COPY --from=backend-build --chown=techlead:techlead /build/backend/node_modules ./backend/node_modules
 COPY --from=backend-build --chown=techlead:techlead /build/backend/package.json ./backend/package.json
+COPY --from=backend-build --chown=techlead:techlead /build/backend/prisma.config.ts ./backend/prisma.config.ts
 COPY --from=backend-build --chown=techlead:techlead /build/backend/prisma ./backend/prisma
 COPY --from=frontend-build --chown=techlead:techlead /build/frontend/dist ./frontend/dist
 COPY --chown=techlead:techlead deploy/docker-entrypoint.sh ./docker-entrypoint.sh

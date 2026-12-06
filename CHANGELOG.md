@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.0-rc.15 — 2026-12-05
+
+- **Relatórios por cliente e setor.** Escolha o período no card e confira o resultado em tela, no Excel ou no PDF executivo. O diagnóstico reúne recorrências, correções, versões e ajustes solicitados ao Produto.
+- **Clientes, Evoluções e Dashboard.** Os cards de Clientes acompanham o período geral e aceitam um intervalo próprio. Evoluções considera toda a carteira SIMER e tarefas de qualquer criador. O Dashboard compara as resoluções por agente em colunas.
+- **Coordenação e prazos.** Os filtros ficaram visíveis e os gráficos usam melhor o espaço. O cumprimento da OLA de Fábrica considera as tarefas concluídas e o painel detalha os vínculos que faltam para o cálculo.
+- **Qualidade e investigação.** Programe os dias de revisão das pendências de cada analista e abra os atendimentos pela fila prioritária. A Central de Investigação reúne evidências para orientar a análise.
+- **Alertas da equipe e clima.** O fluxo do Teams reconhece as tarefas de apoio e correção abertas pelos quatro analistas da equipe. A previsão do tempo usa a configuração compartilhada no navegador e no Desktop.
+- **Configurações e uso do Hub.** As configurações estão organizadas por assunto. Em Uso do Hub, administradores podem consultar dias, tempo ativo e rotinas por usuário desde o início da coleta.
+- **Atualização dos dados.** Clientes e Resultados da Equipe preservam a última consulta quando uma atualização falha. Os painéis laterais seguem o mesmo padrão de navegação.
+
+Para o administrador, aplique as migrações pendentes uma vez no banco compartilhado com `npm run prisma:migrate:deploy --prefix backend` a partir da raiz do projeto na versão rc.15.
+
 ## 2.1.0-rc.14 — 2026-11-13
 
 ### Resultados e operação

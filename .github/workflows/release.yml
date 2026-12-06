@@ -11,6 +11,9 @@ on:
         required: true
         type: choice
         options: [beta, stable]
+  pull_request:
+    branches: [main]
+    types: [closed]
   push:
     tags: ["v*"]
 
@@ -20,19 +23,35 @@ permissions:
 
 jobs:
   metadata:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.merged &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.event.pull_request.head.ref, 'release/'))
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       channel: ${{ steps.meta.outputs.channel }}
     steps:
+      - uses: actions/checkout@v5
       - id: meta
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_CHANNEL: ${{ inputs.channel }}
+          RELEASE_BRANCH: ${{ github.head_ref }}
         run: |
           version="${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            version="${RELEASE_BRANCH#release/}"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+              echo "A publicação por pull request aceita apenas candidatas rc." >&2; exit 1
+            fi
+          fi
+          if [[ "$(node -p "require('./desktop/package.json').version")" != "$version" ]]; then
+            echo "Versão do Desktop divergente da publicação." >&2; exit 1
+          fi
           tag="v${version}"
           channel="${INPUT_CHANNEL:-beta}"
           if [[ -z "${INPUT_CHANNEL}" && "${version}" != *-* ]]; then channel="stable"; fi
@@ -59,6 +78,7 @@ jobs:
       - name: Instalar dependências
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           npm ci --prefix backend
           npm ci --prefix frontend
           npm ci --prefix desktop
@@ -81,6 +101,7 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ needs.metadata.outputs.version }}
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           npm run prisma:generate --prefix backend
           npm run build --prefix backend
           npm test --prefix backend
@@ -95,6 +116,7 @@ jobs:
           # O instalador precisa apenas das dependências de produção do backend.
           # Remover toolchains/devDependencies antes do empacotamento reduz milhares
           # de arquivos pequenos, que são o principal gargalo do NSIS na atualização.
+          $PSNativeCommandUseErrorActionPreference = $true
           npm prune --omit=dev --prefix backend
           $cacheDirs = Get-ChildItem backend/node_modules -Directory -Recurse -Force -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -in @(".cache", ".vite", ".eslintcache", "coverage", "test", "tests", "__tests__") }
@@ -130,6 +152,18 @@ jobs:
           }
           Set-Content -Path "release-notes.md" -Value $match.Value.Trim() -Encoding UTF8
 
+      - name: Registrar tag da candidata aprovada
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+        run: |
+          existing=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")
+          if [[ -z "$existing" ]]; then
+            git push origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"
+          elif [[ "${existing%%[[:space:]]*}" != "$GITHUB_SHA" ]]; then
+            echo "A tag já pertence a outro commit." >&2; exit 1
+          fi
       - name: Publicar Beta no repositório de releases
         if: needs.metadata.outputs.channel == 'beta'
         shell: pwsh
@@ -242,6 +276,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
       - name: Validar builds e testes Web
         run: |
           npm ci --prefix backend

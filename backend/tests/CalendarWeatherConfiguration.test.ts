@@ -1,5 +1,6 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import {CalendarWeatherService} from '../src/services/CalendarWeatherService';
 import {systemConfigurationService} from '../src/services/SystemConfigurationService';
 import {prisma} from '../src/database/prisma';
@@ -8,7 +9,7 @@ function configureWeatherEnvironment(t: TestContext, weatherKey: string) {
   const previousWeatherKey = process.env.WEATHER_API_KEY;
   const previousSystemKey = process.env.SYSTEM_CONFIG_KEY;
   process.env.WEATHER_API_KEY = weatherKey;
-  process.env.SYSTEM_CONFIG_KEY = 'weather-shared-encryption-test-fixture';
+  process.env.SYSTEM_CONFIG_KEY = randomBytes(32).toString('hex');
   t.after(() => {
     if (previousWeatherKey === undefined) delete process.env.WEATHER_API_KEY;
     else process.env.WEATHER_API_KEY = previousWeatherKey;
