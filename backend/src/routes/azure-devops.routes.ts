@@ -5,7 +5,7 @@ import {
 import {
   AzureDevOpsController,
 } from "../controllers/AzureDevOpsController";
-import { requirePermission } from "../middlewares/roleMiddleware";
+import { requirePermission, requireRoles } from "../middlewares/roleMiddleware";
 
 const azureDevOpsRoutes =
   Router();
@@ -21,6 +21,12 @@ azureDevOpsRoutes.get(
   "/status",
   requirePermission("imports"),
   azureDevOpsController.status,
+);
+
+azureDevOpsRoutes.get(
+  "/evolutions/coverage",
+  requireRoles("ADMIN"),
+  azureDevOpsController.evolutionCoverage,
 );
 
 /* =========================================================

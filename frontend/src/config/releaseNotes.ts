@@ -9,9 +9,39 @@ export type ReleaseNote = {
   items: readonly ReleaseNoteItem[];
 };
 
-export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.14" : "development");
+export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.15" : "development");
 
 export const releaseNotes: Record<string, ReleaseNote> = {
+  "2.1.0-rc.15": {
+    version: "2.1.0-rc.15",
+    title: "Relatórios por setor, revisão de pendências e uso do Hub",
+    items: [
+      {
+        title: "Relatórios por cliente e setor",
+        description: "Escolha o período no card e confira o resultado em tela, no Excel ou no PDF executivo. O diagnóstico reúne recorrências, correções, versões e ajustes solicitados ao Produto.",
+      },
+      {
+        title: "Clientes, Evoluções e Dashboard",
+        description: "Os cards de Clientes acompanham o período geral e aceitam um intervalo próprio. Evoluções considera toda a carteira SIMER e tarefas de qualquer criador. O Dashboard compara as resoluções por agente em colunas.",
+      },
+      {
+        title: "Coordenação e prazos",
+        description: "Os filtros ficaram visíveis e os gráficos usam melhor o espaço. O cumprimento da OLA de Fábrica considera as tarefas concluídas e o painel detalha os vínculos que faltam para o cálculo.",
+      },
+      {
+        title: "Qualidade e investigação",
+        description: "Programe os dias de revisão das pendências de cada analista e abra os atendimentos pela fila prioritária. A Central de Investigação reúne evidências para orientar a análise.",
+      },
+      {
+        title: "Alertas da equipe e clima",
+        description: "O fluxo do Teams reconhece as tarefas de apoio e correção abertas pelos quatro analistas da equipe. A previsão do tempo usa a configuração compartilhada no navegador e no Desktop.",
+      },
+      {
+        title: "Configurações e uso do Hub",
+        description: "As configurações estão organizadas por assunto. Em Uso do Hub, administradores podem consultar dias, tempo ativo e rotinas por usuário desde o início da coleta.",
+      },
+    ],
+  },
   "2.1.0-rc.14": {
     version: "2.1.0-rc.14",
     title: "Resultados por cliente, entregas e experiência Desktop",

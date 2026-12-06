@@ -174,7 +174,10 @@ export function ReleaseHighlights() {
             </Box>
             <Stack direction={{ xs: "column-reverse", sm: "row" }} spacing={1} sx={{ mt: 2.5, justifyContent: "space-between", alignItems: { sm: "center" } }}>
               <Button variant="text" startIcon={<OpenInNewOutlined />} onClick={seeDetails}>Ver todas as novidades</Button>
-              <Button variant="contained" endIcon={<ArrowForwardOutlined />} onClick={() => setStep(1)}>Ver guia rápido</Button>
+              <Stack direction="row" spacing={1}>
+                <Button onClick={() => setStep(1)}>Ver guia rápido</Button>
+                <Button variant="contained" onClick={acknowledge}>Entendi</Button>
+              </Stack>
             </Stack>
           </>
         ) : (

@@ -279,6 +279,16 @@ export class AzureDevOpsService {
     );
   }
 
+  public discoverEvolutionWorkItemIds(): Promise<AzureWorkItemDiscoveryResult> {
+    return this.executeWorkItemDiscovery(
+      `SELECT [System.Id] FROM WorkItems
+        WHERE [System.TeamProject] = @project
+        AND [System.WorkItemType] = 'Evolução'`,
+      "Não foi possível conferir as evoluções no Azure DevOps.",
+      false,
+    );
+  }
+
   /* =======================================================
      DESCOBERTA WIQL - INCREMENTAL
   ======================================================= */

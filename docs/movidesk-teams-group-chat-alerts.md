@@ -126,8 +126,13 @@ O cartão acima é ilustrativo. Não usar o domínio `example.invalid` em produ�
 Os avisos existentes de AgriQ continuam usando `TEAMS_ALERTS_ENABLED`, `TEAMS_WORKFLOW_WEBHOOK_URL` e `TEAMS_ALERT_TERMS`. Os processos abaixo usam uma fila persistente separada, URLs próprias e controles independentes na tela Configurações; as URLs são criptografadas na tabela `SystemSetting` e nunca retornadas ao frontend.
 
 - Ticket: somente primeira inserção no Hub, status Movidesk Novo e carteira operacional `ticketOperationalScope()` (cliente SIMER, serviço SIMER, responsável da carteira e data dentro do escopo); não usa `TEAMS_ALERT_TERMS`.
-- Task criada: Work Item criado por Tayson Alves de Araujo, Renan Breno Carvalho ou Alan Kardek, com número Movidesk vinculado.
-- Task retornando a Registro: mudança de estado observada para Registro, para os mesmos criadores e com ticket vinculado. Cada revisão Azure gera chave idempotente própria; reentradas posteriores podem notificar novamente.
+- Task criada no Azure. A sincronização incremental avisa sobre APOIO e Correção Clientes abertos por Tayson Alves de Araujo, Renan Breno Carvalho, Alan Kardek da Silva Barros Neto ou Luiz Antônio Costa Cunha, com número Movidesk vinculado. O filtro reconhece as variantes cadastradas desses nomes.
+- Task retornando a Registro. O mesmo recorte de autores, tipos e vínculo Movidesk vale para o retorno observado pela sincronização. Cada revisão Azure gera uma chave própria para evitar duplicidade.
 - A fila retém o snapshot do evento, processa tentativas com backoff, evita duplicidade por chave do evento e não processa eventos enquanto o respectivo fluxo estiver desligado.
 - As variáveis `TEAMS_SUPPORT_NEW_TICKETS_*`, `TEAMS_AZURE_TASK_CREATED_*` e `TEAMS_AZURE_TASK_REGISTRO_*` ficam desligadas por padrão. Elas podem fornecer valores iniciais; as configurações administrativas persistidas têm precedência. O backend precisa de `TEAMS_TICKET_BASE_URL` HTTPS para construir links de ticket.
+- O backend atualiza a configuração dos fluxos antes da sincronização incremental com registros e do processamento da fila. Backends que compartilham o PostgreSQL precisam da mesma chave de configuração para ler os webhooks.
 - O retorno a Registro é baseado nas transições observadas pelo sincronizador incremental do Azure; uma saída e retorno ocorridos inteiramente entre sincronizações podem não ser detectados sem Azure Service Hooks ou consulta do histórico de revisões.
+
+O agendamento e a fila rodam no backend. Um servidor central ativo continua trabalhando com todos os clientes fechados. No Desktop com backend embarcado, sair completamente encerra o backend daquela máquina. Outra instalação ativa e configurada no mesmo ambiente pode assumir os ciclos, mesmo na tela de login.
+
+O sino do Hub usa os mesmos quatro autores para os avisos automáticos de APOIO e Correção Clientes na carteira SIMER. Ele reconhece os nomes alternativos do analista no Azure e exibe as tarefas relacionadas ao usuário, conforme as preferências de notificação.

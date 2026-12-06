@@ -62,7 +62,7 @@ jobs:
         shell: pwsh
         run: |
           npm run prisma:generate --prefix backend
-          npm exec --prefix backend -- prisma validate
+          npm exec --prefix backend -- prisma validate --config backend/prisma.config.ts
           npm run build --prefix backend
           npm run test --prefix backend
 

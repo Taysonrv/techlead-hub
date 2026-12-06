@@ -5,6 +5,16 @@ import { azureCollection, azureFailureMessage } from "./AzureDevOpsResponse";
 import { azureDevOpsConfiguration, azureRequestOptions } from "./AzureDevOpsClient";
 import { checkAzureMonthlyAccess } from "./AzureDevOpsHistoricalCheckService";
 
+const TEAMS_WORKFLOW_ENV = {
+  teamsSupportTicketsEnabled: "TEAMS_SUPPORT_NEW_TICKETS_ENABLED",
+  teamsSupportTicketsWebhook: "TEAMS_SUPPORT_NEW_TICKETS_WEBHOOK_URL",
+  teamsTaskCreatedEnabled: "TEAMS_AZURE_TASK_CREATED_ENABLED",
+  teamsTaskCreatedWebhook: "TEAMS_AZURE_TASK_CREATED_WEBHOOK_URL",
+  teamsTaskRegistroEnabled: "TEAMS_AZURE_TASK_REGISTRO_ENABLED",
+  teamsTaskRegistroWebhook: "TEAMS_AZURE_TASK_REGISTRO_WEBHOOK_URL",
+  teamsTicketBaseUrl: "TEAMS_TICKET_BASE_URL",
+} as const;
+
 const SETTING_ENV = {
   organization: "AZURE_DEVOPS_ORGANIZATION",
   project: "AZURE_DEVOPS_PROJECT",
@@ -13,13 +23,7 @@ const SETTING_ENV = {
   movideskToken: "MOVIDESK_TOKEN",
   movideskUrl: "MOVIDESK_URL",
   weatherApiKey: "WEATHER_API_KEY",
-  teamsSupportTicketsEnabled: "TEAMS_SUPPORT_NEW_TICKETS_ENABLED",
-  teamsSupportTicketsWebhook: "TEAMS_SUPPORT_NEW_TICKETS_WEBHOOK_URL",
-  teamsTaskCreatedEnabled: "TEAMS_AZURE_TASK_CREATED_ENABLED",
-  teamsTaskCreatedWebhook: "TEAMS_AZURE_TASK_CREATED_WEBHOOK_URL",
-  teamsTaskRegistroEnabled: "TEAMS_AZURE_TASK_REGISTRO_ENABLED",
-  teamsTaskRegistroWebhook: "TEAMS_AZURE_TASK_REGISTRO_WEBHOOK_URL",
-  teamsTicketBaseUrl: "TEAMS_TICKET_BASE_URL",
+  ...TEAMS_WORKFLOW_ENV,
 } as const;
 
 export type SystemConfigurationInput = Partial<Record<keyof typeof SETTING_ENV, string>>;
@@ -183,6 +187,54 @@ class SystemConfigurationService {
 
   async loadIntoEnvironment() {
     const rows = await prisma.$queryRawUnsafe<SettingRow[]>(`SELECT "key", "value" FROM "SystemSetting"`);
+    const persistedKeys = await this.applySettings(rows);
+    process.env.APP_INTEGRATIONS_CONFIG_STATUS = "ready";
+    return persistedKeys;
+  }
+
+  private readWeatherApiSetting() {
+    return prisma.systemSetting.findUnique({ where: { key: "weatherApiKey" }, select: { value: true } });
+  }
+
+  async getWeatherApiKey() {
+    const stored = await this.readWeatherApiSetting();
+    if (!stored) return process.env.WEATHER_API_KEY?.trim() ?? "";
+
+    try {
+      return this.decrypt(stored.value).trim();
+    } catch {
+      throw Object.assign(new Error("Confira a chave de configuração desta instalação para ler a previsão compartilhada."), { statusCode: 503 });
+    }
+  }
+
+  async shareWeatherApiKeyFromEnvironment() {
+    const key = process.env.WEATHER_API_KEY?.trim();
+    if (!key || await this.readWeatherApiSetting()) return false;
+
+    const encrypted = this.encrypt(key);
+    await this.validateWeatherApiKey(key);
+    const result = await prisma.systemSetting.createMany({
+      data: [{ key: "weatherApiKey", value: encrypted, encrypted: true }],
+      skipDuplicates: true,
+    });
+    return result.count === 1;
+  }
+
+  async refreshTeamsWorkflows() {
+    try {
+      const rows = await prisma.systemSetting.findMany({
+        where: { key: { in: Object.keys(TEAMS_WORKFLOW_ENV) } },
+        select: { key: true, value: true },
+      });
+      await this.applySettings(rows);
+      return true;
+    } catch {
+      console.warn("[teams-workflows] Não foi possível atualizar a configuração compartilhada dos fluxos.");
+      return false;
+    }
+  }
+
+  private async applySettings(rows: SettingRow[]) {
     const persistedKeys = new Set<string>();
     const resolved: Array<{ envName: string; value: string }> = [];
     const legacyRows: Array<{ key: string; originalValue: string; value: string }> = [];
@@ -219,7 +271,6 @@ class SystemConfigurationService {
       });
     }
     for (const entry of resolved) process.env[entry.envName] = entry.value;
-    process.env.APP_INTEGRATIONS_CONFIG_STATUS = "ready";
     return persistedKeys;
   }
 
@@ -362,6 +413,20 @@ class SystemConfigurationService {
     return result;
   }
 
+  private async validateWeatherApiKey(key: string) {
+    if (key.length > 256) throw new Error("A chave do clima excede o tamanho permitido.");
+    const url = new URL("https://api.weatherapi.com/v1/current.json");
+    url.searchParams.set("key", key);
+    url.searchParams.set("q", "Brasilia");
+    let response: Response;
+    try {
+      response = await fetch(url, { signal: AbortSignal.timeout(8_000), redirect: "error" });
+    } catch {
+      throw new Error("Não foi possível validar a chave do clima. Tente novamente.");
+    }
+    if (!response.ok) throw new Error("A chave do clima não foi aceita pelo provedor. Confira a chave e o limite de uso.");
+  }
+
   async save(input: SystemConfigurationInput, updatedById: number) {
     await this.loadIntoEnvironment();
     // Validate replacement credentials before writing anything. A rejected candidate
@@ -374,13 +439,7 @@ class SystemConfigurationService {
     if (azure && (input.pat?.trim() || azure.organization !== currentAzure?.organization || azure.project !== currentAzure?.project))
       await this.validateAzureCandidate(input);
     if (input.movideskToken?.trim()) await this.validateMovideskCandidate(input);
-    if(input.weatherApiKey?.trim()){
-      if(input.weatherApiKey.trim().length>256)throw new Error("A chave do clima excede o tamanho permitido.");
-      const url=new URL("https://api.weatherapi.com/v1/current.json");url.searchParams.set("key",input.weatherApiKey.trim());url.searchParams.set("q","Brasilia");
-      let response:Response;
-      try{response=await fetch(url,{signal:AbortSignal.timeout(8_000)});}catch{throw new Error("Não foi possível validar a chave do clima. Tente novamente.");}
-      if(!response.ok)throw new Error("A chave do clima não foi aceita pelo provedor. Confira a chave e o limite de uso.");
-    }
+    if (input.weatherApiKey?.trim()) await this.validateWeatherApiKey(input.weatherApiKey.trim());
 
     const changedKeys: string[] = [];
     for (const key of Object.keys(SETTING_ENV) as Array<keyof typeof SETTING_ENV>) {

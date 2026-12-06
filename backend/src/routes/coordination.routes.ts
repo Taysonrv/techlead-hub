@@ -19,6 +19,10 @@ const bomJesusDates = (req: AuthenticatedRequest) => ({
   startDate: typeof req.query.startDate === "string" ? req.query.startDate : "2026-07-01",
   endDate: typeof req.query.endDate === "string" ? req.query.endDate : new Date().toISOString().slice(0, 10),
 });
+const coordinationDates = (req: AuthenticatedRequest) => [
+  typeof req.query.startDate === "string" ? req.query.startDate : undefined,
+  typeof req.query.endDate === "string" ? req.query.endDate : undefined,
+] as const;
 const requestedExecutiveClient = (req: AuthenticatedRequest): string => {
   const value = typeof req.query.client === "string" ? req.query.client : DEFAULT_EXECUTIVE_CLIENT;
   const resolved = resolveExecutiveClient(value);
@@ -98,7 +102,8 @@ coordinationRoutes.get("/details", async (req: AuthenticatedRequest, res) => {
     const parsedLimit = Number(req.query.limit ?? 50);
     const limit = Number.isFinite(parsedLimit) ? parsedLimit : 50;
     const serviceDays = Number(req.query.serviceDays ?? 0);
-    res.json(await coordinationService.details(kind, analyst, limit, serviceModule, serviceClient, serviceName, Number.isFinite(serviceDays) ? serviceDays : 0));
+    res.json(await coordinationService.details(kind, analyst, limit, serviceModule, serviceClient, serviceName,
+      Number.isFinite(serviceDays) ? serviceDays : 0, ...coordinationDates(req)));
   } catch (error) {
     console.error("[coordination] Falha ao carregar detalhes:", error);
     res.status(500).json({ error: "Não foi possível carregar os detalhes da coordenação." });
@@ -108,7 +113,7 @@ coordinationRoutes.get("/details", async (req: AuthenticatedRequest, res) => {
 coordinationRoutes.get("/productivity-capacity", async (req: AuthenticatedRequest, res) => {
   try {
     const parsedDays = Number(req.query.days ?? 28);
-    res.json(await coordinationService.productivityCapacity(Number.isFinite(parsedDays) ? parsedDays : 28));
+    res.json(await coordinationService.productivityCapacity(Number.isFinite(parsedDays) ? parsedDays : 28, ...coordinationDates(req)));
   } catch (error) {
     console.error("[coordination] Falha ao montar capacidade produtiva:", error);
     res.status(500).json({ error: "Não foi possível gerar a capacidade produtiva." });
@@ -159,7 +164,7 @@ coordinationRoutes.get("/integration-health", async (req: AuthenticatedRequest, 
 coordinationRoutes.get("/csat", async (req: AuthenticatedRequest, res) => {
   try {
     const days = Number(req.query.days ?? 180);
-    res.json(await coordinationService.csatOverview(Number.isFinite(days) ? days : 180));
+    res.json(await coordinationService.csatOverview(Number.isFinite(days) ? days : 180, ...coordinationDates(req)));
   } catch (error) {
     console.error("[coordination] Falha na análise CSAT:", error);
     res.status(500).json({ error: "Não foi possível gerar a análise de CSAT." });
@@ -177,8 +182,9 @@ coordinationRoutes.get("/csat/details", async (req: AuthenticatedRequest, res) =
       service: typeof req.query.service === "string" ? req.query.service : undefined,
       value: value !== undefined && Number.isFinite(value) ? value : undefined,
       commentsOnly: req.query.commentsOnly === "true",
+      openedInPeriod: req.query.openedInPeriod === "true",
       minValue: minValue !== undefined && Number.isFinite(minValue) ? minValue : undefined,
-    }));
+    }, ...coordinationDates(req)));
   } catch (error) {
     console.error("[coordination] Falha ao carregar detalhes CSAT:", error);
     res.status(500).json({ error: "Não foi possível carregar os detalhes de CSAT." });

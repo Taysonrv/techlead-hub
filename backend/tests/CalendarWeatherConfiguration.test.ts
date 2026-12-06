@@ -1,17 +1,100 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import {CalendarWeatherService} from '../src/services/CalendarWeatherService';
 import {systemConfigurationService} from '../src/services/SystemConfigurationService';
 import {prisma} from '../src/database/prisma';
 
-test('clima carrega chave central antes da consulta e preserva cidade do usuário',async(t)=>{
- const prior=process.env.WEATHER_API_KEY;
- t.after(()=>{if(prior===undefined)delete process.env.WEATHER_API_KEY;else process.env.WEATHER_API_KEY=prior;});
- t.mock.method(systemConfigurationService,'loadIntoEnvironment',async()=>{process.env.WEATHER_API_KEY='weather-test-fixture';return new Set(['weatherApiKey']);});
- const service=new CalendarWeatherService();t.mock.method(service,'getLocation',async()=> 'Rio Verde, GO');
- let requests=0;
- t.mock.method(globalThis,'fetch',async(input:any)=>{requests++;const url=new URL(String(input));assert.equal(url.searchParams.get('key'),'weather-test-fixture');assert.equal(url.searchParams.get('q'),'-17.79,-50.91');return new Response(JSON.stringify({location:{name:'Rio Verde',region:'Goiás',country:'Brazil'},forecast:{forecastday:[{date:'2026-11-13',day:{mintemp_c:20,maxtemp_c:30,daily_chance_of_rain:50,condition:{text:'Chuva',icon:'//cdn.weatherapi.com/weather/64x64/day/302.png'}}}]}}),{status:200});});
- const result=await service.getForecast(1);assert.equal(result.configured,true);assert.equal(result.city,'Rio Verde, GO');assert.equal(result.days.length,1);assert.match(result.days[0]!.iconUrl,/^https:\/\/cdn.weatherapi.com\//);assert.equal(requests,1);
+function configureWeatherEnvironment(t: TestContext, weatherKey: string) {
+  const previousWeatherKey = process.env.WEATHER_API_KEY;
+  const previousSystemKey = process.env.SYSTEM_CONFIG_KEY;
+  process.env.WEATHER_API_KEY = weatherKey;
+  process.env.SYSTEM_CONFIG_KEY = randomBytes(32).toString('hex');
+  t.after(() => {
+    if (previousWeatherKey === undefined) delete process.env.WEATHER_API_KEY;
+    else process.env.WEATHER_API_KEY = previousWeatherKey;
+    if (previousSystemKey === undefined) delete process.env.SYSTEM_CONFIG_KEY;
+    else process.env.SYSTEM_CONFIG_KEY = previousSystemKey;
+  });
+}
+
+test('compartilha a chave do ambiente e carrega a previsão no Desktop sem variável local', async t => {
+  const key = 'weather-dev-test-fixture';
+  configureWeatherEnvironment(t, key);
+  const originalRead = prisma.systemSetting.findUnique;
+  const originalWrite = prisma.systemSetting.createMany;
+  let stored: { value: string } | null = null;
+  let writes = 0;
+  prisma.systemSetting.findUnique = (async ({ where }: { where: { key: string } }) => {
+    assert.equal(where.key, 'weatherApiKey');
+    return stored;
+  }) as typeof originalRead;
+  prisma.systemSetting.createMany = (async ({ data, skipDuplicates }: { data: Array<{ key: string; value: string; encrypted: boolean }>; skipDuplicates: boolean }) => {
+    const [entry] = data;
+    assert.ok(entry);
+    assert.equal(entry.key, 'weatherApiKey');
+    assert.equal(entry.encrypted, true);
+    assert.equal(skipDuplicates, true);
+    assert.match(entry.value, /^v1:/);
+    assert.ok(!entry.value.includes(key));
+    stored = { value: entry.value };
+    writes++;
+    return { count: 1 };
+  }) as typeof originalWrite;
+  t.after(() => {
+    prisma.systemSetting.findUnique = originalRead;
+    prisma.systemSetting.createMany = originalWrite;
+  });
+
+  const requests = t.mock.method(globalThis, 'fetch', async (input: URL) => {
+    const url = new URL(input);
+    assert.equal(url.searchParams.get('key'), key);
+    if (url.pathname.endsWith('/current.json')) return new Response('{}', { status: 200 });
+
+    assert.equal(url.pathname, '/v1/forecast.json');
+    assert.equal(url.searchParams.get('q'), '-17.79,-50.91');
+    return Response.json({
+      location: { name: 'Rio Verde', region: 'Goiás', country: 'Brazil' },
+      forecast: { forecastday: [{
+        date: '2026-12-04',
+        day: { mintemp_c: 20, maxtemp_c: 30, daily_chance_of_rain: 50, condition: { text: 'Chuva', icon: '//cdn.weatherapi.com/weather/64x64/day/302.png' } },
+      }] },
+    });
+  });
+
+  assert.equal(await systemConfigurationService.shareWeatherApiKeyFromEnvironment(), true);
+  process.env.WEATHER_API_KEY = 'other-local-test-key';
+  assert.equal(await systemConfigurationService.shareWeatherApiKeyFromEnvironment(), false);
+  assert.equal(await systemConfigurationService.getWeatherApiKey(), key);
+  assert.equal(writes, 1);
+
+  delete process.env.WEATHER_API_KEY;
+  const weather = new CalendarWeatherService();
+  t.mock.method(weather, 'getLocation', async () => 'Rio Verde, GO');
+  const result = await weather.getForecast(1);
+  assert.equal(result.configured, true);
+  assert.equal(result.city, 'Rio Verde, GO');
+  assert.equal(result.days.length, 1);
+  assert.match(result.days[0]!.iconUrl, /^https:\/\/cdn.weatherapi.com\//);
+  assert.equal(requests.mock.callCount(), 2);
+  assert.ok(!JSON.stringify(result).includes(key));
+});
+
+test('chave do ambiente recusada pela WeatherAPI não é compartilhada', async t => {
+  configureWeatherEnvironment(t, 'invalid-local-test-fixture');
+  t.mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 401 }));
+  const originalRead = prisma.systemSetting.findUnique;
+  const originalWrite = prisma.systemSetting.createMany;
+  prisma.systemSetting.findUnique = (async () => null) as typeof originalRead;
+  const write = t.mock.fn(async () => ({ count: 1 }));
+  prisma.systemSetting.createMany = write as typeof originalWrite;
+  t.after(() => {
+    prisma.systemSetting.findUnique = originalRead;
+    prisma.systemSetting.createMany = originalWrite;
+  });
+
+  await assert.rejects(systemConfigurationService.shareWeatherApiKeyFromEnvironment(), /não foi aceita/);
+  assert.equal(write.mock.callCount(), 0);
 });
 
 test('chave do clima é validada antes de gravar',async(t)=>{

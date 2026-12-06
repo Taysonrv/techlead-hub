@@ -1,6 +1,8 @@
+import { DetailDrawer } from "../components/DetailDrawer";
+import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Box, Button, Card, CardContent, CircularProgress, Chip, Drawer, IconButton, Stack, Typography } from "@mui/material";
-import { CloseRounded, OpenInNewRounded } from "@mui/icons-material";
+import { Alert, Box, Button, Card, CardContent, CircularProgress, Stack, Typography } from "@mui/material";
+import { OpenInNewRounded } from "@mui/icons-material";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { getTicketSnapshot, subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
@@ -204,36 +206,17 @@ export function HomeWorkspace({ embedded = false }: { embedded?: boolean }) {
         </Stack>
       </Box>
     </>}
-    <Drawer anchor="right" open={Boolean(pulseSelection)} onClose={() => setPulseSelection(null)}
-      slotProps={{ paper: { sx: { width: { xs: "100%", sm: 540 }, maxWidth: "100vw", bgcolor: "background.paper", backgroundImage: "none" } } }}>
-      <Box sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }}>
-        <Stack direction="row" sx={{ alignItems: "flex-start", justifyContent: "space-between", gap: 2, mb: 2 }}>
-          <Box>
-            <Typography variant="overline" color="text.secondary">PULSO DA OPERAÇÃO · SIMER</Typography>
-            <Typography variant="h6" sx={{ fontWeight: 850 }}>{activePulse?.title ?? "Atendimentos"}</Typography>
-            <Typography variant="body2" color="text.secondary">{activePulse?.description}</Typography>
-          </Box>
-          <IconButton onClick={() => setPulseSelection(null)} aria-label="Fechar painel"><CloseRounded /></IconButton>
-        </Stack>
-        <Chip size="small" label={`${activePulse?.items.length ?? 0} atendimento(s)`} sx={{ mb: 2 }} />
-        <Stack spacing={1}>
-          {activePulse?.items.length === 0 && <Alert severity="info">Nenhum atendimento identificado neste recorte.</Alert>}
-          {activePulse?.items.map(item => (
-            <Box key={item.movideskId} sx={{ border: "1px solid", borderColor: "divider", p: 1.5, borderRadius: 2 }}>
-              <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: .5 }}>
-                <Typography sx={{ fontWeight: 850, color: "primary.main" }}>#{item.movideskId}</Typography>
-                <Chip size="small" variant="outlined" label={item.status} sx={{ ml: "auto", maxWidth: 165 }} />
-              </Stack>
-              <Typography variant="body2" sx={{ fontWeight: 600, mb: .75 }}>{item.subject}</Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>{item.client || "Cliente não informado"} · {item.owner || "Sem responsável"}</Typography>
-              <Stack direction="row" spacing={1}>
-                <Button size="small" variant="outlined" onClick={() => { setPulseSelection(null); navigate("/operacao/tickets?movidesk=" + item.movideskId); }}>Abrir atendimento</Button>
-                <Button size="small" onClick={() => { setPulseSelection(null); navigate("/analise-atendimento?ticket=" + item.movideskId); }}>Analisar</Button>
-              </Stack>
-            </Box>
-          ))}
-        </Stack>
-      </Box>
-    </Drawer>
+    <DetailDrawer
+      open={Boolean(pulseSelection)}
+      onClose={() => setPulseSelection(null)}
+      eyebrow="Pulso da operação · SIMER"
+      title={activePulse?.title ?? "Atendimentos"}
+      subtitle={activePulse?.description}
+    >
+      {activePulse && <TicketDrilldownExplorer key={activePulse.title} tickets={activePulse.items}
+        onSelect={item => { setPulseSelection(null); navigate("/operacao/tickets?movidesk=" + item.movideskId); }}
+        emptyLabel="Nenhum atendimento identificado neste recorte."
+        extra={item => <Button size="small" sx={{ mt: .65 }} onClick={() => { setPulseSelection(null); navigate("/analise-atendimento?ticket=" + item.movideskId); }}>Analisar</Button>} />}
+    </DetailDrawer>
   </Box>;
 }

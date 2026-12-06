@@ -107,6 +107,7 @@ function isBackgroundApiRequest(req: express.Request) {
   const key = `${method} ${pathName}`;
   if (new Set([
     "POST /auth/heartbeat",
+    "POST /hub-usage/activity",
     "GET /notifications",
     "GET /notifications/meetings",
     "GET /chat/channels",

@@ -1,0 +1,102 @@
+import { Box, Button, MenuItem, Popover, Stack, TextField, Typography } from "@mui/material";
+import { CalendarMonthOutlined, ExpandMoreOutlined } from "@mui/icons-material";
+import { useId, useState, type ReactNode } from "react";
+import {
+  coordinationPeriodOptions, coordinationPresetRange, coordinationRangeDays, formatCoordinationRange,
+  type CoordinationPreset, type CoordinationRange,
+} from "../utils/coordinationPeriod";
+
+export type ClientPeriodSelection = CoordinationRange & { preset: CoordinationPreset };
+type Draft = CoordinationRange & { preset: CoordinationPreset | "global" };
+
+export type ClientPeriods = {
+  general: CoordinationRange;
+  rangeFor: (key: string) => CoordinationRange;
+  control: (key: string, title: string) => ReactNode;
+  generalControl: ReactNode;
+};
+
+export function ClientPeriodFilter({ title, general, selected, reference, onApply, global = false }: {
+  title: string; general: ClientPeriodSelection; selected?: ClientPeriodSelection; reference: Date;
+  onApply: (value?: ClientPeriodSelection) => void; global?: boolean;
+}) {
+  const dialogId = useId();
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [draft, setDraft] = useState<Draft>(general);
+  const today = coordinationPresetRange("month", reference).endDate;
+  const range = selected ?? general;
+  const dates = formatCoordinationRange(range);
+  const invalid = draft.preset === "custom" && (!coordinationRangeDays(draft) || draft.endDate > today);
+
+  function changePreset(preset: Draft["preset"]) {
+    if (preset === "global") {
+      setDraft({ ...general, preset });
+    } else if (preset === "custom") {
+      setDraft(current => ({ ...current, preset }));
+    } else {
+      setDraft({ ...coordinationPresetRange(preset, reference), preset });
+    }
+  }
+
+  return <Box sx={{ minWidth: 0 }} onClick={event => event.stopPropagation()}>
+    <Button type="button" size="small" variant={global || selected ? "outlined" : "text"}
+      color={selected && !global ? "info" : "inherit"}
+      aria-label={global ? "Alterar período geral de Clientes" : "Alterar período de " + title}
+      aria-description={dates}
+      aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? dialogId : undefined}
+      startIcon={<CalendarMonthOutlined />} endIcon={<ExpandMoreOutlined />} className="client-print-hidden"
+      onClick={event => {
+        setDraft(selected ?? { ...general, preset: "global" });
+        setAnchor(event.currentTarget);
+      }}
+      sx={{
+        textTransform: "none", justifyContent: "flex-start", textAlign: "left", lineHeight: 1.25, maxWidth: "100%",
+        py: global ? .7 : .4, px: global ? 1.15 : .5, fontSize: global ? ".79rem" : ".72rem",
+        "& .MuiButton-startIcon": { mr: .6 }, "& .MuiButton-endIcon": { ml: .4 },
+        "& .MuiButton-startIcon > *, & .MuiButton-endIcon > *": { fontSize: 16 },
+      }}>
+      {global ? "Período geral · " : selected ? "Período próprio · " : "Geral · "}{dates}
+    </Button>
+    {!global && <Typography variant="caption" sx={{ display: "none", displayPrint: "block" }}>
+      {selected ? "Período próprio · " : "Período geral · "}{dates}
+    </Typography>}
+    <Popover anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}
+      anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }}
+      slotProps={{ paper: { id: dialogId, role: "dialog", "aria-label": global ? "Período geral" : "Período de " + title,
+        sx: { width: 340, maxWidth: "calc(100vw - 32px)", p: 2, mt: .5 } } }}>
+      <Stack spacing={1.5} component="form" onSubmit={event => {
+        event.preventDefault();
+        if (invalid) return;
+        onApply(draft.preset === "global" ? undefined : { ...draft, preset: draft.preset });
+        setAnchor(null);
+      }}>
+        <Box>
+          <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>{global ? "Período geral" : title}</Typography>
+          {global && <Typography variant="caption" color="text.secondary">Aplicado aos cards que usam o período geral.</Typography>}
+        </Box>
+        <TextField autoFocus select fullWidth size="small" label="Intervalo" value={draft.preset}
+          onChange={event => changePreset(event.target.value as Draft["preset"])}>
+          {!global && <MenuItem value="global">Período geral</MenuItem>}
+          {coordinationPeriodOptions.map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
+        </TextField>
+        {draft.preset === "custom" ? <>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+            <TextField fullWidth size="small" type="date" label="Data inicial" value={draft.startDate} error={invalid}
+              onChange={event => setDraft({ ...draft, startDate: event.target.value })}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: today } }} />
+            <TextField fullWidth size="small" type="date" label="Data final" value={draft.endDate} error={invalid}
+              onChange={event => setDraft({ ...draft, endDate: event.target.value })}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: today } }} />
+          </Stack>
+          {invalid && <Typography role="alert" color="error.main" variant="caption">
+            Informe duas datas em ordem, com data final até hoje.
+          </Typography>}
+        </> : <Typography variant="caption" color="text.secondary">{formatCoordinationRange(draft)}</Typography>}
+        <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+          <Button type="button" size="small" onClick={() => setAnchor(null)}>Cancelar</Button>
+          <Button type="submit" size="small" variant="contained" disabled={invalid}>Aplicar período</Button>
+        </Stack>
+      </Stack>
+    </Popover>
+  </Box>;
+}

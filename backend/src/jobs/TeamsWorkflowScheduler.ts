@@ -7,6 +7,7 @@ import {
 } from "../services/TeamsWorkflowAdaptiveCards";
 import { TEAMS_WORKFLOW_EVENT } from "../services/TeamsWorkflowEvents";
 import { teamsWorkflowOutboxDelegate, type TeamsWorkflowOutboxDelegate } from "../services/TeamsWorkflowOutboxClient";
+import { systemConfigurationService } from "../services/SystemConfigurationService";
 
 const POLL_MS = 15_000;
 const LEASE_MS = 45_000;
@@ -79,6 +80,7 @@ export class TeamsWorkflowScheduler {
     if (this.stopped || this.running) return;
     this.running = true;
     try {
+      if (!(await systemConfigurationService.refreshTeamsWorkflows())) return;
       const enabled = enabledEventTypes();
       if (enabled.length) {
         await this.processOne(enabled);

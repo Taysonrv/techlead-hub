@@ -1,4 +1,4 @@
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
+import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { useId } from "react";
 import {
@@ -10,7 +10,6 @@ import {
   Checkbox,
   Chip,
   Divider,
-  Drawer,
   FormControl,
   IconButton,
   InputAdornment,
@@ -2414,14 +2413,6 @@ export function Tickets() {
             setPage(0);
           }}
           rowsPerPageOptions={[10, 25, 50, 100]}
-          labelRowsPerPage="Tickets por página:"
-          labelDisplayedRows={({ from, to, count }) => `${from}–${to} de ${count}`}
-          sx={{
-            borderTop: "1px solid",
-            borderColor: "divider",
-            backgroundColor: "background.paper",
-            color: "text.primary",
-          }}
         />
       </Card>
 
@@ -2429,8 +2420,7 @@ export function Tickets() {
           DRAWER GERENCIAL
       =================================================== */}
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={
           Boolean(
             selectedTicket
@@ -2442,33 +2432,12 @@ export function Tickets() {
           )
         }
         ModalProps={{ disableEnforceFocus: true }}
-        slotProps={{ paper: { sx: detailDrawerPaperSx } }}
+        title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
+        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
       >
-        <Box
-          sx={{
-            width: {
-              xs:
-                "100%",
-              sm:
-                "100%",
-            },
-
-            p:
-              2.5,
-          }}
-        >
+        <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
             <>
-              <TicketDrawerHeader
-                ticket={
-                  selectedTicket
-                }
-                onClose={() =>
-                  setSelectedTicket(
-                    null
-                  )
-                }
-              />
 
               <Stack
                 direction="row"
@@ -3034,7 +3003,7 @@ export function Tickets() {
             </>
           )}
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
       <Snackbar
         open={
@@ -3656,70 +3625,6 @@ function getAttentionLevel(
    DRAWER
 ========================================================= */
 
-function TicketDrawerHeader({
-  ticket,
-  onClose,
-}: {
-  ticket:
-    Ticket;
-
-  onClose:
-    () => void;
-}) {
-  return (
-    <Stack
-      direction="row"
-      sx={{
-        justifyContent:
-          "space-between",
-
-        alignItems:
-          "flex-start",
-
-        gap:
-          2,
-      }}
-    >
-      <Box>
-        <Typography
-          sx={{
-            fontSize:
-              "1.25rem",
-
-            fontWeight:
-              800,
-
-            letterSpacing:
-              "-0.025em",
-          }}
-        >
-          Ticket #
-          {
-            ticket.movideskId
-          }
-        </Typography>
-
-        <Typography
-          variant="caption"
-          color="text.secondary"
-        >
-          {ticket.protocol ??
-            "Sem protocolo"}
-        </Typography>
-      </Box>
-
-      <IconButton
-        size="small"
-        aria-label="Fechar detalhes"
-        onClick={
-          onClose
-        }
-      >
-        ✕
-      </IconButton>
-    </Stack>
-  );
-}
 
 function SectionTitle({
   children,

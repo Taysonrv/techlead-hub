@@ -38,17 +38,22 @@ const DEFAULT_ANALYST_PERMISSIONS = new Set([
   "simer-map","performance","reports","corrections","evolutions","support","versions","knowledge",
 ]);
 
+export function canAccessRoutine(
+  { role, permissions }: { role: AuthenticatedUserRole; permissions: unknown },
+  permission: string,
+) {
+  if (role === "ADMIN") return true;
+  return Array.isArray(permissions)
+    ? permissions.includes(permission)
+    : (role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission))
+      || DEFAULT_ANALYST_PERMISSIONS.has(permission);
+}
+
 export function requirePermission(permission: string) {
   return (request: AuthenticatedRequest, response: Response, next: NextFunction) => {
     const auth = request.auth;
     if (!auth) return response.status(401).json({ message: "Autenticação necessária." });
-    if (auth.role === "ADMIN") return next();
-
-    const allowed = Array.isArray(auth.permissions)
-      ? auth.permissions.includes(permission)
-      : (auth.role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission)) || DEFAULT_ANALYST_PERMISSIONS.has(permission);
-
-    if (!allowed) {
+    if (!canAccessRoutine(auth, permission)) {
       return response.status(403).json({
         message: "Você não possui permissão para acessar esta rotina.",
         permission,

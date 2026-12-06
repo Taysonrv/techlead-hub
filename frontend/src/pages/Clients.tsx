@@ -1,9 +1,14 @@
+import { DetailDrawer } from "../components/DetailDrawer";
+import { TicketDrilldownExplorer, type TicketDrilldownFilters } from "../components/TicketDrilldownExplorer";
 import { ClientDeliveryInsights } from "../components/ClientDeliveryInsights";
 import { ClientMeetingInsights } from "../components/ClientMeetingInsights";
-import { SelectableDonut, SelectableHorizontalBars } from "../components/ExecutiveChartControls";
-import { buildClientMeetingAnalytics } from "../utils/clientMeetingAnalytics";
+import { SelectableDonut, SelectableHorizontalBars, SelectableLines } from "../components/ExecutiveChartControls";
+import { clientAnalyticsByRange, clientMovementTimeline } from "../utils/clientMeetingAnalytics";
+import { clientDateBounds } from "../utils/clientPeriods";
+import { formatCoordinationRange } from "../utils/coordinationPeriod";
+import { useClientPeriods } from "../hooks/useClientPeriods";
 import { KpiGrid } from "../components/KpiGrid";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import {
@@ -15,12 +20,9 @@ import {
   CardContent,
   Chip,
   Divider,
-  Drawer,
   Autocomplete,
   Collapse,
   TextField,
-  InputAdornment,
-  IconButton,
   MenuItem,
   Snackbar,
   Stack,
@@ -35,38 +37,20 @@ import {
 } from "@mui/material";
 
 import {
-  SearchOutlined,
-  CloseOutlined,
-  OpenInNewOutlined,
-  ContentCopyOutlined,
   PictureAsPdfOutlined,
   ExpandMoreOutlined,
 } from "@mui/icons-material";
 
-import {
-  Line,
-  LineChart,
-  Legend,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-
 import { useNavigate } from "react-router-dom";
 
-import { getTicketSnapshot, getTicketSnapshotState, subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
+import { useTicketSnapshot } from "../hooks/useTicketSnapshot";
 import { calculateTimestampSla } from "../utils/timestampSla";
-import { buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
-import { useFilters } from "../context/FiltersContext";
-import { PeriodFilter } from "../components/PeriodFilter";
+import { isOperationallyOpen } from "../utils/operationalMetrics";
 import { PageHeader } from "../components/PageHeader";
 import { ContentState } from "../components/ContentState";
 import { AsyncState } from "../components/AsyncState";
 import { StatusPill } from "../components/StatusPill";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
 import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
 import { ExecutiveSection } from "../components/ExecutiveSection";
 import { aliareColors } from "../theme/theme";
@@ -185,16 +169,6 @@ type DrilldownState = {
   tickets: Ticket[];
 } | null;
 
-type MetricInfoDefinition = {
-  title: string;
-  summary: string;
-  calculation: string;
-  source: string;
-  reference: string;
-  periodRule: string;
-  notes?: string;
-};
-
 /* =========================================================
    CORES DOS GRÁFICOS
 ========================================================= */
@@ -212,15 +186,9 @@ export function Clients() {
   const navigate = useNavigate();
   const [exportingPresentation, setExportingPresentation] = useState(false);
 
-  const [tickets, setTickets] =
-    useState<Ticket[]>([]);
-
-  const [loading, setLoading] =
-    useState(true);
-
-  const [error, setError] =
-    useState<string | null>(null);
-  const loadRequestRef = useRef<AbortController | null>(null);
+  const { data, loading, error, updatedAt, refresh } = useTicketSnapshot<Ticket>();
+  const tickets = useMemo(() => data ?? [], [data]);
+  const [printError, setPrintError] = useState<string | null>(null);
 
   /* Filtros locais */
 
@@ -247,8 +215,7 @@ export function Clients() {
     setDrilldown,
   ] = useState<DrilldownState>(null);
 
-  const [drilldownQuery, setDrilldownQuery] = useState("");
-  const [drilldownStatus, setDrilldownStatus] = useState<"all"|"open"|"resolved">("all");
+  const [drilldownFilters, setDrilldownFilters] = useState<TicketDrilldownFilters>({ query: "", status: "all" });
 
   const [
     selectedTicket,
@@ -260,47 +227,12 @@ export function Clients() {
     setCopyMessage,
   ] = useState("");
 
-  const {
-    effectiveStartDate,
-    effectiveEndDate,
-  } = useFilters();
-
-  useEffect(() => {
-    const controller = new AbortController();
-    loadRequestRef.current?.abort();
-    loadRequestRef.current = controller;
-
-    let refreshing = false;
-    async function loadTickets(initial = false) {
-      if (refreshing) return;
-      refreshing = true;
-      try {
-        if (initial) setLoading(true);
-        setError(null);
-        const snapshot = await getTicketSnapshot<Ticket>();
-        if (!controller.signal.aborted) {
-          setTickets(snapshot);
-          setError(getTicketSnapshotState().lastErrorAt ? "A atualização falhou. Exibindo os últimos dados disponíveis." : null);
-        }
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        console.error("Erro ao carregar indicadores dos clientes:", err);
-        setError("Não foi possível carregar os indicadores dos clientes.");
-      } finally {
-        refreshing = false;
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    }
-
-    void loadTickets(true);
-    const unsubscribe = subscribeTicketSnapshotRefresh(() => { void loadTickets(); });
-    return () => { unsubscribe(); controller.abort(); };
-  }, []);
+  const periods = useClientPeriods();
 
   async function exportClientPresentation() {
     if (exportingPresentation) return;
     setExportingPresentation(true);
-    setError(null);
+    setPrintError(null);
 
     const cleanup = () => {
       document.body.classList.remove("client-pdf-export");
@@ -318,44 +250,11 @@ export function Clients() {
         window.print();
       } catch {
         cleanup();
-        setError("Não foi possível abrir a impressão desta tela.");
+        setPrintError("Não foi possível abrir a impressão desta tela.");
       }
     }, 650);
   }
 
-
-  /* =======================================================
-     PERÍODO GLOBAL
-  ======================================================= */
-
-  const periodTickets = useMemo(() => {
-    const start = startOfDay(
-      effectiveStartDate
-    );
-
-    const end = endOfDay(
-      effectiveEndDate
-    );
-
-    return tickets.filter(
-      (ticket) => {
-        const created =
-          new Date(
-            ticket.createdDate
-          );
-
-        return (
-          created >= start &&
-          created <= end &&
-          ticket.isWithSimer === true
-        );
-      }
-    );
-  }, [
-    tickets,
-    effectiveStartDate,
-    effectiveEndDate,
-  ]);
 
   /* =======================================================
      CLIENTES DISPONÍVEIS
@@ -390,21 +289,9 @@ export function Clients() {
      FILTRO CLIENTE
   ======================================================= */
 
-  const clientScopedTickets =
-    useMemo(() => {
-      if (!selectedClient) {
-        return periodTickets;
-      }
-
-      return periodTickets.filter(
-        (ticket) =>
-          ticket.client ===
-          selectedClient
-      );
-    }, [
-      periodTickets,
-      selectedClient,
-    ]);
+  const clientScopedTickets = useMemo(() => tickets.filter(ticket =>
+    ticket.isWithSimer === true && (!selectedClient || ticket.client === selectedClient)
+  ), [tickets, selectedClient]);
 
   /* =======================================================
      CATEGORIAS DO CLIENTE / PERÍODO
@@ -484,180 +371,49 @@ export function Clients() {
      ESCOPO FINAL
   ======================================================= */
 
-  const scopedTickets =
-    useMemo(() => {
-      return clientScopedTickets.filter(
-        (ticket) => (!category || ticket.category === category) &&
-          (!status || ticket.status === status) &&
-          (!owner || ticket.owner === owner) &&
-          (!businessArea || ticket.businessArea === businessArea) &&
-          (!executiveArea || classifyExecutiveArea(ticket) === executiveArea)
-      );
-    }, [
-      clientScopedTickets,
-      category,
-      status,
-      owner,
-      businessArea,
-      executiveArea,
-    ]);
-
-  // SLA de solução é uma métrica de saída. O período é determinado pela
-  // resolução, preservando os mesmos filtros locais e o escopo SIMER.
-  const solutionScopedTickets = useMemo(() => {
-    const start = startOfDay(effectiveStartDate);
-    const end = endOfDay(effectiveEndDate);
-    return tickets.filter((ticket) => {
-      if (ticket.isWithSimer !== true || !ticket.resolvedDate) return false;
-      const resolved = new Date(ticket.resolvedDate);
-      if (!Number.isFinite(resolved.getTime()) || resolved < start || resolved > end) return false;
-      return (!selectedClient || ticket.client === selectedClient)
-        && (!category || ticket.category === category)
-        && (!status || ticket.status === status)
-        && (!owner || ticket.owner === owner)
-        && (!businessArea || ticket.businessArea === businessArea)
-        && (!executiveArea || classifyExecutiveArea(ticket) === executiveArea);
-    });
-  }, [tickets, effectiveStartDate, effectiveEndDate, selectedClient, category, status, owner, businessArea, executiveArea]);
-
-  const solvedInPeriod = useMemo(()=>{
-    const measured=solutionScopedTickets.map(ticket=>({ticket,minutes:ticketResolutionMinutes(ticket)}))
-      .filter((entry):entry is {ticket:Ticket;minutes:number}=>entry.minutes!==null);
-    return {
-      tickets:measured.map(entry=>entry.ticket),
-      measured:measured.length,
-      averageMinutes:measured.length
-        ? Math.round(measured.reduce((sum,entry)=>sum+entry.minutes,0)/measured.length)
-        : null,
-    };
-  },[solutionScopedTickets]);
-
-  /* =======================================================
-     MÉTRICAS POR CLIENTE
-  ======================================================= */
-
-  // Reconciliação: universo bruto Movidesk x carteira operacional SIMER.
-  // Não são métricas intercambiáveis; cada card mostra seu denominador.
-  // Reutiliza a regra de datas do Dashboard: entrada, resolução e backlog.
-  const clientOperationalTickets = useMemo(() => tickets.filter((ticket) =>
-    ticket.isWithSimer === true &&
-    (!selectedClient || ticket.client === selectedClient) &&
+  const clientOperationalTickets = useMemo(() => clientScopedTickets.filter(ticket =>
     (!category || ticket.category === category) &&
     (!status || ticket.status === status) &&
     (!owner || ticket.owner === owner) &&
     (!businessArea || ticket.businessArea === businessArea) &&
     (!executiveArea || classifyExecutiveArea(ticket) === executiveArea)
-  ), [tickets, selectedClient, category, status, owner, businessArea, executiveArea]);
+  ), [clientScopedTickets, category, status, owner, businessArea, executiveArea]);
+  const byRange = useMemo(() => clientAnalyticsByRange(clientOperationalTickets), [clientOperationalTickets]);
+  const analysisFor = (key: string) => byRange(periods.rangeFor(key));
+  const openedFor = (key: string) => analysisFor(key).opened.currentTickets;
+  const generalAnalysis = byRange(periods.general);
+  const scopedTickets = generalAnalysis.opened.currentTickets;
+  const generalBounds = clientDateBounds(periods.general);
+  const tableTickets = openedFor("client-table");
+  const tableRange = periods.rangeFor("client-table");
+  useEffect(() => setClientsPage(0), [tableRange.startDate, tableRange.endDate, selectedClient, category, owner, status, businessArea, executiveArea]);
 
-  const clientOperationalCohorts = useMemo(() => buildOperationalCohorts(
-    clientOperationalTickets,
-    { start: startOfDay(effectiveStartDate), end: endOfDay(effectiveEndDate) },
-  ), [clientOperationalTickets, effectiveStartDate, effectiveEndDate]);
-  const meetingAnalytics = useMemo(() => buildClientMeetingAnalytics(
-    clientOperationalTickets, new Date(Math.min(endOfDay(effectiveEndDate).getTime(),endOfDay(new Date()).getTime())), startOfDay(effectiveStartDate), endOfDay(effectiveEndDate),
-  ), [clientOperationalTickets, effectiveStartDate, effectiveEndDate]);
+  const categoryAnalysis = analysisFor("category-trend");
+  const categoryName = (ticket: Ticket) => ticket.category?.trim() || "Sem categoria";
+  const categoryRanking = groupChartData(categoryAnalysis.opened.currentTickets, categoryName, Infinity);
+  const topCategories = categoryRanking.slice(0, 5).map(item => item.name);
+  const categorySeries = [
+    ...topCategories.map((name, index) => ({ key: "category-" + name, name, color: PIE_COLORS[index]! })),
+    ...(categoryRanking.length > topCategories.length ? [{ key: "other", name: "Demais categorias", color: PIE_COLORS[5]! }] : []),
+  ];
+  const categoryTimeline = clientMovementTimeline(categoryAnalysis).map(bucket => ({
+    month: bucket.key, label: bucket.label,
+    groups: new Map(categorySeries.map(series => [series.key, bucket.opened.filter(ticket =>
+      series.key === "other" ? !topCategories.includes(categoryName(ticket)) : categoryName(ticket) === series.name
+    )])),
+  }));
 
-  // Evolução mensal por tipo, usando a data de abertura de cada atendimento
-  // (independente do intervalo curto selecionado para o indicador diário).
-  const monthlyCategoryTrend = useMemo(() => {
-    const end = endOfDay(effectiveEndDate);
-    const start = new Date(end.getFullYear(), end.getMonth() - 5, 1);
-    const totals = new Map<string, number>();
-    const group = new Map<string, Map<string, number>>();
-    for (const ticket of clientOperationalTickets) {
-      const created = new Date(ticket.createdDate);
-      if (!Number.isFinite(created.getTime()) || created < start || created > end) continue;
-      const key = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, "0")}`;
-      const kind = ticket.category?.trim() || "Sem categoria";
-      if (!group.has(key)) group.set(key, new Map());
-      group.get(key)!.set(kind, (group.get(key)!.get(kind) ?? 0) + 1);
-      totals.set(kind, (totals.get(kind) ?? 0) + 1);
-    }
-    const types = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([type]) => type);
-    const overflow = [...totals.keys()].some((type) => !types.includes(type));
-    const first = new Date(start.getFullYear(), start.getMonth(), 1);
-    const last = new Date(end.getFullYear(), end.getMonth(), 1);
-    const rows: Array<Record<string, string | number>> = [];
-    for (const date = new Date(first); date <= last; date.setMonth(date.getMonth() + 1)) {
-      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-      const counts = group.get(key) ?? new Map<string, number>();
-      const record: Record<string, string | number> = { periodo: key };
-      for (const type of types) record[type] = counts.get(type) ?? 0;
-      if (overflow) record.Outros = [...counts.entries()].reduce((n, [type, count]) => n + (types.includes(type) ? 0 : count), 0);
-      rows.push(record);
-    }
-    return { types: overflow ? [...types, "Outros"] : types, rows };
-  }, [clientOperationalTickets, effectiveEndDate]);
-
-  const [hiddenCategoryLines, setHiddenCategoryLines] = useState<Set<string>>(() => new Set());
-  const toggleLine = (key: string, _count: number, setter: React.Dispatch<React.SetStateAction<Set<string>>>) => {
-    setter(previous=>{
-      const next=new Set(previous);
-      if(next.has(key))next.delete(key);else next.add(key);
-      return next;
-    });
-  };
-  const [hiddenPerformanceLines, setHiddenPerformanceLines] = useState<Set<string>>(() => new Set());
-  const togglePerformanceLine = (key: string) => {
-    setHiddenPerformanceLines((previous) => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key); // todos os campos podem ser ocultados e reativados pela legenda
-      return next;
-    });
-  };
-
-  const monthlyPerformance = useMemo(() => {
-    const end = endOfDay(new Date(Math.min(effectiveEndDate.getTime(), Date.now())));
-    const endDay=end.getDate();
-    const fullCurrentMonth=endDay===new Date(end.getFullYear(),end.getMonth()+1,0).getDate();
-    const months = Array.from({ length: 6 }, (_, index) => {
-      const date = new Date(end.getFullYear(), end.getMonth() - 5 + index, 1);
-      const next = new Date(date.getFullYear(), date.getMonth() + 1, 1);
-      // Mês anterior até o mesmo dia de corte, quando o mês atual está incompleto.
-      const comparisonEnd=index===4&&!fullCurrentMonth
-        ? new Date(date.getFullYear(),date.getMonth(),Math.min(endDay,new Date(date.getFullYear(),date.getMonth()+1,0).getDate()),23,59,59,999)
-        : null;
-      const finish=index===5?new Date(end.getTime()+1):comparisonEnd?new Date(comparisonEnd.getTime()+1):next;
-      return { periodo: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`, start: date, finish: finish };
-    });
-    return months.map(({ periodo, start, finish }) => {
-      const created = clientOperationalTickets.filter((ticket) => {
-        const d = new Date(ticket.createdDate);
-        return Number.isFinite(d.getTime()) && d >= start && d < finish && d <= end;
-      });
-      const resolved = clientOperationalTickets.filter((ticket) => {
-        if (!ticket.resolvedDate) return false;
-        const d = new Date(ticket.resolvedDate);
-        return Number.isFinite(d.getTime()) && d >= start && d < finish && d <= end;
-      });
-      const response = calculateTimestampSla(created, "response");
-      const solution = calculateTimestampSla(resolved, "solution");
-      const finishedFromEntries = created.filter((ticket) => ["Resolved", "Closed"].includes(ticket.baseStatus ?? "")).length;
-      return {
-        periodo,start,finish,
-        resposta: response.percentage,
-        solucao: solution.percentage,
-        resolucao: created.length ? Math.round(finishedFromEntries / created.length * 1000) / 10 : null,
-        responseMeasured: response.measured,
-        solutionMeasured: solution.measured,
-        opened: created.length,
-        finishedFromEntries,
-      };
-    });
-  }, [clientOperationalTickets, effectiveEndDate]);
-
-  const performanceDeltas = useMemo(() => {
-    const current = monthlyPerformance[monthlyPerformance.length - 1];
-    const previous = monthlyPerformance[monthlyPerformance.length - 2];
-    const delta = (now: number | null, before: number | null) =>
-      now == null || before == null ? null : Math.round((now - before) * 10) / 10;
-    return [
-      { label: "SLA 1ª resposta", value: current?.resposta ?? null, difference: delta(current?.resposta ?? null, previous?.resposta ?? null), measured: current?.responseMeasured ?? 0 },
-      { label: "SLA solução", value: current?.solucao ?? null, difference: delta(current?.solucao ?? null, previous?.solucao ?? null), measured: current?.solutionMeasured ?? 0 },
-      { label: "Taxa de resolução", value: current?.resolucao ?? null, difference: delta(current?.resolucao ?? null, previous?.resolucao ?? null), measured: current?.opened ?? 0 },
-    ];
-  }, [monthlyPerformance]);
+  const performanceSeries = [
+    { key: "response", name: "SLA 1ª resposta", color: PIE_COLORS[0]! },
+    { key: "solution", name: "SLA solução", color: PIE_COLORS[1]! },
+    { key: "resolution", name: "Taxa de resolução das aberturas", color: PIE_COLORS[2]! },
+  ];
+  const performanceTimeline = clientMovementTimeline(analysisFor("performance-trend")).map(bucket => ({
+    month: bucket.key, label: bucket.label,
+    response: calculateTimestampSla(bucket.opened, "response"),
+    solution: calculateTimestampSla(bucket.resolved, "solution"),
+    resolution: bucket.opened,
+  }));
 
   const clients = useMemo(() => {
     const grouped =
@@ -666,7 +422,7 @@ export function Clients() {
         Ticket[]
       >();
 
-    scopedTickets.forEach(
+    tableTickets.forEach(
       (ticket) => {
         const client =
           ticket.client ??
@@ -882,199 +638,73 @@ export function Clients() {
         );
       }
     );
-  }, [scopedTickets]);
+  }, [tableTickets]);
 
-  /* =======================================================
-     RESUMO
-  ======================================================= */
+  const clientRiskSummary = {
+    high: clients.filter(item => item.attentionLevel === "alto").length,
+    moderate: clients.filter(item => item.attentionLevel === "atencao").length,
+  };
+  const closed = analysisFor("closed-events").closed;
+  const highAttention = openedFor("high-attention").filter(ticket => isOpen(ticket) && normalize(ticket.urgency) === "critica");
+  const attention = openedFor("attention").filter(ticket => isOpen(ticket) && normalize(ticket.urgency) !== "critica"
+    && (normalize(ticket.urgency) === "alta" || ticket.baseStatus === "Stopped"));
 
-  const summary = useMemo(() => {
-    return {
-      totalClients:
-        clients.filter(
-          (item) =>
-            item.client !==
-            "Sem cliente"
-        ).length,
-    };
-  }, [clients]);
+  const performanceCards = performanceSeries.map(series => {
+    const key = "performance-" + series.key;
+    const analysis = analysisFor(key);
+    const current = series.key === "response" ? analysis.responseSla.measuredTickets
+      : series.key === "solution" ? analysis.solutionSla.measuredTickets : analysis.opened.currentTickets;
+    const value = series.key === "response" ? analysis.responseSla.percentage
+      : series.key === "solution" ? analysis.solutionSla.percentage : resolutionRate(current);
+    const prior = series.key === "response" ? calculateTimestampSla(analysis.opened.previousTickets, "response").percentage
+      : series.key === "solution" ? calculateTimestampSla(analysis.resolved.previousTickets, "solution").percentage
+        : resolutionRate(analysis.opened.previousTickets);
+    const difference = value !== null && prior !== null ? Math.round((value - prior) * 10) / 10 : null;
+    return { key, title: series.name, value, difference, current };
+  });
 
-  /*
-   * IMPORTANTE:
-   *
-   * Os cards executivos abaixo trabalham com tickets,
-   * não com quantidade de clientes.
-   *
-   * Assim, quando o card informa "3", o drill-down abre
-   * exatamente os mesmos 3 atendimentos.
-   */
+  const resolutionTickets = openedFor("resolution-rate");
+  const developedTickets = openedFor("development-linked").filter(ticket => ticket.azureWorkItem);
+  const development = taskSummary(developedTickets);
+  const presentationSla = analysisFor("presentation-sla").solutionSla;
+  const presentedBugs = openedFor("presentation-bugs").filter(isBug);
+  const presentedTasks = openedFor("presentation-tasks").filter(hasTask);
+  const presentedOpenings = openedFor("presentation-opened");
+  const presentedPending = analysisFor("presentation-pending").pending;
+  const solvedInPeriod = measuredResolutions(analysisFor("average-solution").resolved.currentTickets);
 
-  const executiveTicketGroups = useMemo(() => {
-    const currentOpen = scopedTickets.filter(isOpen);
-    const highAttention = currentOpen.filter((ticket) => normalize(ticket.urgency) === "critica");
-    const attention = currentOpen.filter((ticket) =>
-      normalize(ticket.urgency) !== "critica" &&
-      (normalize(ticket.urgency) === "alta" || ticket.baseStatus === "Stopped")
-    );
-    return { all: scopedTickets, highAttention, attention, critical: highAttention };
-  }, [scopedTickets]);
+  const processTickets = openedFor("process-demand");
+  const processBugs = openedFor("process-bugs").filter(isBug);
+  const processSummaryTickets = openedFor("process-summary");
+  const topProcess = groupChartData(processSummaryTickets, classifyExecutiveProcess, 8)[0];
+  const topBugProcess = groupChartData(processSummaryTickets.filter(isBug), classifyExecutiveProcess, 8)[0];
+  const statusTasks = taskSummary(openedFor("development-states"));
+  const developmentSummary = taskSummary(openedFor("development-summary"));
+  const pendingDiscussion = analysisFor("pending-discussion").pending;
+  const pendingStatus = analysisFor("pending-summary-status");
+  const conclusion = analysisFor("summary-conclusion");
+  const conclusionRows = conclusion.opened.currentTickets;
+  const conclusionTasks = taskSummary(conclusionRows);
+  const conclusionSolution = measuredResolutions(conclusion.resolved.currentTickets);
+  const conclusionProcess = groupChartData(conclusionRows, classifyExecutiveProcess, 8)[0];
 
-  // Atenção agregada por cliente permanece disponível separadamente;
-  // ela não converte todos os tickets do cliente em tickets críticos.
-  const clientRiskSummary = useMemo(() => ({
-    high: clients.filter((item) => item.attentionLevel === "alto").length,
-    moderate: clients.filter((item) => item.attentionLevel === "atencao").length,
-  }), [clients]);
-
-  /* =======================================================
-     INDICADORES DA CARTEIRA
-  ======================================================= */
-
-  const portfolioSummary =
-    useMemo(() => {
-      const open =
-        scopedTickets.filter(
-          isOpen
-        ).length;
-
-      const critical =
-        scopedTickets.filter(
-          (ticket) =>
-            isOpen(ticket) &&
-            normalize(
-              ticket.urgency
-            ) ===
-              "critica"
-        ).length;
-
-      const stopped =
-        scopedTickets.filter(
-          (ticket) =>
-            ticket.baseStatus ===
-            "Stopped"
-        ).length;
-
-      const resolved =
-        scopedTickets.filter(
-          (ticket) =>
-            ticket.baseStatus ===
-              "Resolved" ||
-            ticket.baseStatus ===
-              "Closed"
-        ).length;
-
-      const responseResult = calculateTimestampSla(scopedTickets, "response");
-      const solutionResult = calculateTimestampSla(solutionScopedTickets, "solution");
-      const responseSla = { measured: responseResult.measured, onTime: responseResult.within, percent: responseResult.percentage };
-      const solutionSla = { measured: solutionResult.measured, onTime: solutionResult.within, percent: solutionResult.percentage };
-      const azureItems = Array.from(new Map(
-        scopedTickets.map((ticket) => ticket.azureWorkItem)
-          .filter((item): item is AzureTaskSummary => Boolean(item))
-          .map((item) => [item.id, item])
-      ).values());
-
-      return {
-        total: scopedTickets.length, open, critical, stopped, resolved,
-        resolutionRate: scopedTickets.length > 0
-          ? Math.round((resolved / scopedTickets.length) * 1000) / 10 : 0,
-        responseSla, solutionSla,
-        csat: (() => {
-          const values=scopedTickets.map((ticket)=>ticket.satisfactionScore).filter((value): value is number => typeof value === "number");
-          return { responses:values.length, average:values.length ? values.reduce((total,value)=>total+value,0)/values.length : null };
-        })(),
-        azureTasks: azureItems.length,
-        azureCorrections: azureItems.filter((item) => item.workItemType === "Correção Clientes").length,
-        azureEvolutions: azureItems.filter((item) => item.workItemType === "Evolução").length,
-        azurePrioritized: azureItems.filter((item) => item.prioritized === true).length,
-        azureBlocked: azureItems.filter((item) => item.blockedProcess === true).length,
-        azureWithVersion: azureItems.filter((item) => Boolean(item.deliveredVersion?.trim())).length,
-      };
-    }, [scopedTickets, solutionScopedTickets]);
-
-  /* =======================================================
-     PIZZA 1 - DISTRIBUIÇÃO POR CLIENTE
-  ======================================================= */
-
-  const clientPieData = useMemo<PieDataItem[]>(() => groupChartData(
-    scopedTickets,(ticket)=>ticket.client?.trim()||"Sem cliente",Number.POSITIVE_INFINITY,
-  ),[scopedTickets]);
-  const categoryPieData = useMemo<PieDataItem[]>(() => groupChartData(
-    scopedTickets,(ticket)=>ticket.category?.trim()||"Sem categoria",Number.POSITIVE_INFINITY,
-  ),[scopedTickets]);
-  const ownerChartData = useMemo<PieDataItem[]>(() => groupChartData(
-    scopedTickets,(ticket)=>ticket.owner?.trim()||"Sem responsável",Number.POSITIVE_INFINITY,
-  ),[scopedTickets]);
-
-  const executiveInsights = useMemo(() => {
-    const topCategory = categoryPieData[0];
-    const openRate = portfolioSummary.total
-      ? Math.round((portfolioSummary.open / portfolioSummary.total) * 1000) / 10
-      : 0;
-    const unassigned = scopedTickets.filter((ticket) => !ticket.owner?.trim()).length;
-    const firstCallRate = meetingAnalytics.firstCall.percentage;
-    const reopened = scopedTickets.filter((ticket) => (ticket.reopenCount ?? 0) > 0).length;
-    const excessiveHandoffs = scopedTickets.filter((ticket) => (ticket.ownerHandoffs ?? 0) >= 3).length;
-    return [
-      topCategory
-        ? `${topCategory.name} concentra ${Math.round((topCategory.value / Math.max(scopedTickets.length, 1)) * 100)}% dos atendimentos do recorte.`
-        : "Ainda não há categorias disponíveis para o recorte.",
-      `${portfolioSummary.open} atendimento(s) permanecem abertos (${openRate}% do volume analisado).`,
-      portfolioSummary.critical
-        ? `${portfolioSummary.critical} atendimento(s) crítico(s) aberto(s) exigem acompanhamento.`
-        : "Não há atendimentos críticos abertos neste recorte.",
-      unassigned
-        ? `${unassigned} atendimento(s) estão sem responsável informado.`
-        : "Todos os atendimentos do recorte possuem responsável informado.",
-      firstCallRate === null
-        ? "A resolução no primeiro contato ainda não possui medição suficiente."
-        : `${firstCallRate}% das resoluções medidas no mês ocorreram no primeiro contato.`,
-      reopened
-        ? `${reopened} atendimento(s) tiveram reabertura e devem ter a efetividade da solução revisada.`
-        : "Não foram identificadas reaberturas no recorte.",
-      excessiveHandoffs
-        ? `${excessiveHandoffs} atendimento(s) tiveram três ou mais trocas de responsável.`
-        : "Não há concentração relevante de trocas de responsável.",
-      meetingAnalytics.csat.percentage === null
-        ? "CSAT: sem avaliações válidas recebidas no mês de referência."
-        : `CSAT do mês: ${meetingAnalytics.csat.percentage.toLocaleString("pt-BR")}% de avaliações positivas, em ${meetingAnalytics.csat.measured} resposta(s).`,
-    ];
-  }, [categoryPieData, portfolioSummary, scopedTickets, meetingAnalytics]);
-
-  const presentationSummary = useMemo(() => {
-    const bugs = scopedTickets.filter(isBug);
-    const withTask = scopedTickets.filter((ticket) => Boolean(ticket.azureWorkItem || ticket.taskNumber));
-    const taskItems = Array.from(new Map(
-      withTask.map((ticket) => [ticket.azureWorkItem?.id ?? ticket.taskNumber, ticket])
-    ).values());
-
-    return {
-      bugs,
-      withTask,
-      taskItems,
-      taskStatuses: groupChartData(taskItems, (ticket) => taskStatusGroup(ticket), 6),
-      areas: groupChartData(scopedTickets, classifyExecutiveProcess, 8),
-      bugAreas: groupChartData(bugs, classifyExecutiveProcess, 8),
-    };
-  }, [scopedTickets]);
-
-  /* =======================================================
-     PIZZA 2 - SITUAÇÃO DOS TICKETS
-  ======================================================= */
-
-  // Todos os status são contados, inclusive cancelados ou não padronizados.
-  // A soma das fatias precisa coincidir com o universo de abertura exibido.
-  const statusPieData = useMemo<PieDataItem[]>(()=>{
-    const count=(states:string[])=>scopedTickets.filter(t=>states.includes(t.baseStatus??"")).length;
-    const base=[
-      {name:"Novos",value:count(["New"])},
-      {name:"Em Atendimento",value:count(["InAttendance"])},
-      {name:"Parados",value:count(["Stopped"])},
-      {name:"Resolvidos",value:count(["Resolved","Closed"])},
-    ];
-    const other=scopedTickets.length-base.reduce((sum,row)=>sum+row.value,0);
-    if(other>0)base.push({name:"Outras situações",value:other});
-    return base.filter(row=>row.value>0);
-  },[scopedTickets]);
+  const byClient = openedFor("participation");
+  const byCategory = openedFor("category-distribution");
+  const byOwner = openedFor("owner-volume");
+  const byStatus = openedFor("ticket-status");
+  const insights = analysisFor("executive-insights");
+  const insightRows = insights.opened.currentTickets;
+  const insightOpen = insightRows.filter(isOpen);
+  const topCategory = groupChartData(insightRows, categoryName, Infinity)[0];
+  const executiveInsights = [
+    topCategory ? topCategory.name + " concentra " + Math.round(topCategory.value / insightRows.length * 100) + "% das aberturas." : "Sem aberturas no intervalo.",
+    insightOpen.length + " atendimento(s) do período ainda estão abertos, incluindo " + insightOpen.filter(ticket => normalize(ticket.urgency) === "critica").length + " crítico(s).",
+    insightRows.filter(ticket => !ticket.owner?.trim()).length + " abertura(s) sem responsável informado.",
+    "Primeiro contato em " + formatSlaPercent(insights.firstCall.percentage) + " das resoluções medidas.",
+    insights.reopened.length + " atendimento(s) com reabertura registrada no período.",
+    insightRows.filter(ticket => (ticket.ownerHandoffs ?? 0) >= 3).length + " atendimento(s) do período com três ou mais trocas de responsável.",
+    "CSAT de " + formatSlaPercent(insights.csat.percentage) + " em " + insights.csat.measured + " resposta(s) recebidas no intervalo.",
+  ];
 
   /* =======================================================
      DRILL-DOWN
@@ -1086,8 +716,7 @@ export function Clients() {
     subtitle?: string
   ) {
     setSelectedTicket(null);
-    setDrilldownQuery("");
-    setDrilldownStatus("all");
+    setDrilldownFilters({ query: "", status: "all" });
 
     setDrilldown({
       title,
@@ -1096,122 +725,9 @@ export function Clients() {
     });
   }
 
-  function showClientTickets(
-    client: string
-  ) {
-    const list =
-      scopedTickets.filter(
-        (ticket) =>
-          (ticket.client ??
-            "Sem cliente") ===
-          client
-      );
-
-    showTickets(
-      `Cliente: ${client}`,
-      list,
-      "Tickets relacionados ao cliente"
-    );
-  }
-
-  function showStatusTickets(
-    type:
-      | "open"
-      | "critical"
-      | "stopped"
-      | "resolved"
-      | "new"
-      | "attendance"
-  ) {
-    if (
-      type === "open"
-    ) {
-      showTickets(
-        "Tickets abertos",
-        scopedTickets.filter(
-          isOpen
-        )
-      );
-
-      return;
-    }
-
-    if (
-      type ===
-      "critical"
-    ) {
-      showTickets(
-        "Tickets críticos",
-        scopedTickets.filter(
-          (ticket) =>
-            isOpen(ticket) &&
-            normalize(
-              ticket.urgency
-            ) ===
-              "critica"
-        )
-      );
-
-      return;
-    }
-
-    if (
-      type ===
-      "stopped"
-    ) {
-      showTickets(
-        "Tickets parados",
-        scopedTickets.filter(
-          (ticket) =>
-            ticket.baseStatus ===
-            "Stopped"
-        )
-      );
-
-      return;
-    }
-
-    if (
-      type ===
-      "resolved"
-    ) {
-      showTickets(
-        "Tickets resolvidos",
-        scopedTickets.filter(
-          (ticket) =>
-            ticket.baseStatus ===
-              "Resolved" ||
-            ticket.baseStatus ===
-              "Closed"
-        )
-      );
-
-      return;
-    }
-
-    if (
-      type === "new"
-    ) {
-      showTickets(
-        "Tickets novos",
-        scopedTickets.filter(
-          (ticket) =>
-            ticket.baseStatus ===
-            "New"
-        )
-      );
-
-      return;
-    }
-
-    showTickets(
-      "Tickets em atendimento",
-      scopedTickets.filter(
-        (ticket) =>
-          ticket.baseStatus ===
-          "InAttendance"
-      )
-    );
+  function inspectCard(key: string, title: string, rows: Ticket[], detail?: string) {
+    const range = formatCoordinationRange(periods.rangeFor(key));
+    showTickets(title, rows, detail ? detail + " · " + range : range);
   }
 
   /* =======================================================
@@ -1294,38 +810,18 @@ export function Clients() {
      LOADING / ERROR
   ======================================================= */
 
-  if (loading || (error && tickets.length === 0)) {
+  if (data === null) {
     return (
       <AsyncState
         status={loading ? "loading" : "error"}
         data={tickets}
         error={error}
+        onRetry={refresh}
         loading={<ContentState kind="loading" title="Carregando visão executiva" minHeight={360} />}
       >
         {() => null}
       </AsyncState>
     );
-  }
-
-  function inspectCategoryMonth(month:string,categoryKey?:string) {
-    const cutoff=endOfDay(effectiveEndDate);
-    const rows=clientOperationalTickets.filter(t=>{
-      const d=new Date(t.createdDate);
-      const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
-      const category=t.category?.trim()||"Sem categoria";
-      return key===month&&d<=cutoff&&(!categoryKey||(categoryKey==="Outros"?!monthlyCategoryTrend.types.filter(x=>x!=="Outros").includes(category):category===categoryKey));
-    });
-    showTickets(`Atendimentos em ${month}${categoryKey?" · "+categoryKey:""}`,rows);
-  }
-  function inspectPerformanceMonth(month:string,key?:string) {
-    const period=monthlyPerformance.find(p=>p.periodo===month);if(!period)return;
-    const within=(raw:string|null)=>{const d=Date.parse(raw??"");return Number.isFinite(d)&&d>=period.start.getTime()&&d<period.finish.getTime();};
-    const created=clientOperationalTickets.filter(t=>within(t.createdDate));
-    const resolved=clientOperationalTickets.filter(t=>within(t.resolvedDate));
-    const response=calculateTimestampSla(created,"response").measuredTickets;
-    const solution=calculateTimestampSla(resolved,"solution").measuredTickets;
-    const rows=key==="resposta"?response:key==="solucao"?solution:key==="resolucao"?created:[...new Map([...created,...resolved].map(t=>[t.id,t])).values()];
-    showTickets(`Desempenho em ${month}${key?" · "+key:""}`,rows);
   }
 
   /* =======================================================
@@ -1350,7 +846,6 @@ export function Clients() {
           body.client-pdf-export [data-kpi-grid] { grid-template-columns: repeat(3,minmax(0,1fr)) !important; gap: 8px !important; }
           body.client-pdf-export [data-kpi-card] { break-inside: avoid; }
           body.client-pdf-export .client-print-page { break-inside: auto; margin-top: 12px; }
-          body.client-pdf-export .recharts-responsive-container { break-inside: avoid; }
           body.client-pdf-export svg { max-width: 100% !important; overflow: visible !important; }
           body.client-pdf-export .MuiTableContainer-root { overflow: visible !important; max-height: none !important; }
         }
@@ -1359,7 +854,11 @@ export function Clients() {
           CABEÇALHO
       ================================================= */}
 
-      {error && <Alert severity="warning" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && <Alert severity="warning" sx={{ mb: 2 }} action={<Button onClick={refresh} disabled={loading}>Tentar novamente</Button>}>{error}</Alert>}
+      {printError && <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setPrintError(null)}>{printError}</Alert>}
+      {updatedAt && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+        Dados consultados em {updatedAt.toLocaleString("pt-BR")}
+      </Typography>}
       <Stack direction="row" spacing={2} sx={{ alignItems: "center", mb: 2.5, flexWrap: "wrap" }}>
         {selectedClient && (
           <Avatar variant="rounded" sx={{ width: 64, height: 64, bgcolor: aliareColors.greenDark, color: "white", fontSize: "1.1rem", fontWeight: 900, boxShadow: "0 10px 28px rgba(0,91,73,.22)" }}>
@@ -1371,11 +870,14 @@ export function Clients() {
             eyebrow="Carteira"
             title={selectedClient || "Clientes"}
             description={selectedClient ? "Painel executivo do cliente: atendimento, SLA, demanda e desenvolvimento" : "Resultados da carteira, qualidade do atendimento e acompanhamento do desenvolvimento"}
-            meta={<>{scopedTickets.length} ticket(s) analisado(s) no filtro atual</>}
-            action={<Button className="client-print-hidden" variant="contained" startIcon={<PictureAsPdfOutlined/>}
-              disabled={exportingPresentation} onClick={()=>void exportClientPresentation()}>
-              {exportingPresentation?"Gerando PDF...":"Exportar PDF"}
-            </Button>}
+            meta={<>{scopedTickets.length} abertura(s) no período geral · {formatCoordinationRange(periods.general)}</>}
+            action={<Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ alignItems: { md: "center" } }}>
+              {periods.generalControl}
+              <Button className="client-print-hidden" variant="contained" startIcon={<PictureAsPdfOutlined />}
+                disabled={exportingPresentation || tickets.length === 0} onClick={() => void exportClientPresentation()}>
+                {exportingPresentation ? "Gerando PDF..." : "Exportar PDF"}
+              </Button>
+            </Stack>}
           />
         </Box>
       </Stack>
@@ -1394,13 +896,8 @@ export function Clients() {
             gap:{xs:1.4,md:1.7},alignItems:"end",minWidth:0
           }}>
             <Box sx={{minWidth:0,width:"100%",maxWidth:{xs:"100%",xl:620}}}>
-              <Typography component="label" htmlFor="clients-client-selector" variant="caption"
-                color="text.secondary" sx={{display:"block",mb:.45,ml:.15,fontSize:".7rem",fontWeight:700,lineHeight:1.2}}>
-                Cliente da carteira SIMER
-              </Typography>
               <Autocomplete
                 id="clients-client-selector"
-                sx={{"& .MuiOutlinedInput-root":{minHeight:40,borderRadius:"8px",bgcolor:"background.paper"}}}
                 fullWidth size="small" options={clientOptions}
                 value={selectedClient||null}
                 onChange={(_,value)=>setSelectedClient(value??"")}
@@ -1410,13 +907,10 @@ export function Clients() {
                 closeText="Fechar clientes"
                 slotProps={{paper:{sx:{maxWidth:"min(94vw,640px)","& .MuiAutocomplete-option":{whiteSpace:"normal",overflowWrap:"anywhere"}}}}}
                 renderInput={params=><TextField {...params}
-                  placeholder="Pesquise ou selecione um cliente"/>}
+                  label="Cliente da carteira SIMER" placeholder="Pesquise ou selecione um cliente"/>}
               />
             </Box>
-            <Box sx={{minWidth:0,alignSelf:"end"}}>
-              <PeriodFilter />
-            </Box>
-            <Stack direction="row" sx={{alignItems:"center",gridColumn:{md:"1 / -1"},justifyContent:"flex-end",gap:1,flexWrap:"wrap",pb:{xs:0,md:.25}}}>
+            <Stack direction="row" sx={{alignItems:"center",justifyContent:"flex-end",gap:1,flexWrap:"wrap",pb:{xs:0,md:.25}}}>
               <Button size="small" variant={advancedFiltersOpen?"contained":"outlined"}
                 onClick={()=>setAdvancedFiltersOpen(value=>!value)}
                 endIcon={<ExpandMoreOutlined sx={{transform:advancedFiltersOpen?"rotate(180deg)":"none",transition:"transform .2s"}}/>}
@@ -1427,7 +921,7 @@ export function Clients() {
                   ? " ("+[category,status,owner,businessArea,executiveArea].filter(Boolean).length+" ativos)" : ""}
               </Button>
               {(selectedClient||category||status||owner||businessArea||executiveArea)&&
-                <Button size="small" variant="text" onClick={clearFilters} sx={{textTransform:"none",minHeight:40}}>Limpar tudo</Button>}
+                <Button size="small" variant="text" onClick={clearFilters} sx={{textTransform:"none",minHeight:40}}>Limpar filtros da carteira</Button>}
             </Stack>
           </Box>
           <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:.7,ml:.35}}>
@@ -1479,367 +973,205 @@ export function Clients() {
         </CardContent>
       </Card>
 
-      {/* Pacote gerencial — análise semanal, comparativos e estoque de pendentes públicos */}
-      <ClientMeetingInsights analysis={meetingAnalytics} tickets={clientOperationalTickets}
-        selectedClient={selectedClient}
-        onShowTickets={(title,ids,subtitle)=>{
-          const selected=new Set(ids);
-          showTickets(title,clientOperationalTickets.filter(ticket=>selected.has(ticket.id)),subtitle);
-        }}/>
-      
-      <ClientDeliveryInsights tickets={clientOperationalTickets}
-        start={startOfDay(effectiveStartDate)} end={endOfDay(effectiveEndDate)}
-        onShowTickets={(title,ids)=>{const selected=new Set(ids);showTickets(title,clientOperationalTickets.filter(t=>selected.has(t.id)));}}/>
+      <ClientMeetingInsights analysisFor={analysisFor} periods={periods} selectedClient={selectedClient} inspect={inspectCard} />
 
-      <Card component="section" elevation={0} sx={{mb:2,border:"1px solid",borderColor:"divider",borderRadius:3}}>
-        <Box sx={{px:2.3,py:2}}>
-          <Box>
-            <Typography sx={{fontWeight:800}}>Detalhamento operacional e histórico</Typography>
-            <Typography variant="caption" color="text.secondary">
-              Análise do intervalo selecionado, categorias, riscos e desenvolvimento vinculado
-            </Typography>
-          </Box>
-        </Box>
-        <Box sx={{pt:0,px:{xs:1.5,md:2}}}>
-      {/* Resumo operacional com as mesmas coortes do Dashboard */}
-      <Box className="clients-closure-summary" sx={{display:"grid",gridTemplateColumns:{xs:"minmax(0,1fr)",md:"minmax(280px,360px) minmax(0,1fr)"},gap:2,mb:2,alignItems:"center"}}>
-        <MetricCard title="Fechados no período" value={clientOperationalCohorts.closed.length} description="Fechamento no intervalo"
-          info={{ title: "Fechados no período", summary: "Fechamento no intervalo", calculation: "Contagem de tickets únicos com os mesmos critérios de data e escopo do Dashboard.", source: "Movidesk", reference: "Ticket.closedDate", periodRule: "Evento ocorrido dentro do período selecionado." }}
-          onClick={() => showTickets("Fechados no período", clientOperationalCohorts.closed, "Fechamento no intervalo")} />
-      <Box sx={{minWidth:0,px:{xs:0,md:1}}}>
-          <Typography sx={{fontWeight:800,mb:.5}}>Encerramentos administrativos</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{lineHeight:1.65}}>
-            {clientOperationalCohorts.closed.length} atendimento(s) encerrado(s) entre {effectiveStartDate.toLocaleDateString("pt-BR")} e {effectiveEndDate.toLocaleDateString("pt-BR")}.
-            O encerramento pode ocorrer após a resolução. Esses volumes não devem ser somados como atendimentos distintos.
-          </Typography>
-        </Box>
-      </Box>
-      <Card elevation={0} sx={{ mb: 2, border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}>
-        <CardContent>
-          <Typography sx={{ fontWeight: 800, mb: 0.5 }}>Evolução mensal por tipo de atendimento</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Últimos seis meses até o período selecionado, pela data de abertura. Exibe as cinco categorias mais frequentes e agrupa as demais em Outros.
-          </Typography>
-          {monthlyCategoryTrend.types.length === 0 ? (
-            <Typography color="text.secondary" sx={{ py: 4, textAlign: "center" }}>Sem atendimentos no período para comparar categorias.</Typography>
-          ) : (
-            <Box sx={{ width: "100%", height: 300 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={monthlyCategoryTrend.rows} onClick={state=>{if(state.activeLabel)inspectCategoryMonth(String(state.activeLabel));}} margin={{ top: 10, right: 16, left: 0, bottom: 10 }}>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                  <XAxis dataKey="periodo" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} width={38} />
-                  <Tooltip />
-                  <Legend onClick={(entry,_index,event) => {event.stopPropagation();toggleLine(String(entry.dataKey ?? ""), monthlyCategoryTrend.types.length, setHiddenCategoryLines);}} formatter={(value, entry) => <span style={{ cursor: "pointer", opacity: hiddenCategoryLines.has(String(entry.dataKey ?? "")) ? 0.38 : 1, textDecoration: hiddenCategoryLines.has(String(entry.dataKey ?? "")) ? "line-through" : "none" }}>{value}</span>} />
-                  {monthlyCategoryTrend.types.map((type, index) => (
-                    <Line key={type} type="linear" dataKey={type} hide={hiddenCategoryLines.has(type)} name={type}
-                      stroke={PIE_COLORS[index % PIE_COLORS.length]} strokeWidth={2.5} activeDot={false}
-                      dot={(props:{cx?:number;cy?:number;payload?:{periodo?:string}})=><circle cx={props.cx} cy={props.cy} r={5} fill={PIE_COLORS[index % PIE_COLORS.length]} style={{cursor:"pointer"}}
-                        onClick={event=>{event.stopPropagation();if(props.payload?.periodo)inspectCategoryMonth(props.payload.periodo,type);}}/>} />
-                  ))}
-                </LineChart>
-              </ResponsiveContainer>
-            </Box>
-          )}
-        </CardContent>
-      </Card>
+      <ClientDeliveryInsights tickets={clientOperationalTickets} periods={periods} start={generalBounds.start} end={generalBounds.end}
+        onShowTickets={(title, ids, key) => {
+          const selected = new Set(ids);
+          inspectCard(key, title, clientOperationalTickets.filter(ticket => selected.has(ticket.id)));
+        }} />
 
-      <KpiGrid sx={{ mb: 2, gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" } }}>
-        <MetricCard
-          title="Alta atenção"
-          value={
-            executiveTicketGroups
-              .highAttention.length
-          }
-          description="Tickets abertos com urgência crítica"
-          info={{
-            title: "Alta atenção",
-            summary: "Tickets abertos com urgência Crítica, independentemente da concentração de tickets no cliente.",
-            calculation: "Tickets abertos com urgência Crítica.",
-            source: "Movidesk / regra local do TechLead Hub",
-            reference: "Urgência, baseStatus e concentração por cliente",
-            periodRule: "Respeita o recorte atual da tela.",
-          }}
-          severity="error"
-          onClick={() =>
-            showTickets(
-              "Atendimentos em alta atenção",
-
-              executiveTicketGroups
-                .highAttention,
-
-              "A quantidade exibida no card corresponde exatamente aos atendimentos desta lista"
-            )
-          }
-        />
-
-        <MetricCard
-          title="Em atenção"
-          value={
-            executiveTicketGroups
-              .attention.length
-          }
-          description="Tickets abertos de urgência alta ou parados"
-          info={{
-            title: "Em atenção",
-            summary: "Tickets abertos com urgência Alta ou status Parado, sem duplicar os críticos.",
-            calculation: "Tickets abertos com urgência Alta ou status Parado, excluindo os críticos.",
-            source: "Movidesk / regra local do TechLead Hub",
-            reference: "Urgência + baseStatus + concentração por cliente",
-            periodRule: "Respeita o recorte atual da tela.",
-          }}
-          severity="warning"
-          onClick={() =>
-            showTickets(
-              "Atendimentos em atenção",
-
-              executiveTicketGroups
-                .attention,
-
-              "A quantidade exibida no card corresponde exatamente aos atendimentos desta lista"
-            )
-          }
-        />
-
-      </KpiGrid>
-      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", mb: 2 }}>
-        <StatusPill tone={clientRiskSummary.high ? "error" : "neutral"} label={`${clientRiskSummary.high} cliente(s) com risco alto no período`} />
-        <StatusPill tone={clientRiskSummary.moderate ? "warning" : "neutral"} label={`${clientRiskSummary.moderate} cliente(s) em atenção no período`} />
-        <Typography variant="caption" color="text.secondary" sx={{ alignSelf: "center" }}>Risco agregado por cliente não equivale à quantidade de tickets críticos.</Typography>
-      </Stack>
-
-      <Card elevation={0} sx={{ mb: 2, border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}>
-        <CardContent>
-          <Typography sx={{ fontWeight: 800 }}>Tendência mensal de desempenho</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Últimos seis meses até o corte selecionado. O mês anterior é comparado até o mesmo dia, quando o mês atual está incompleto; sem medição não equivale a zero.
-          </Typography>
-          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" }, gap: 1.5, mb: 2 }}>
-            {performanceDeltas.map((metric) => (
-              <ExecutiveKpiCard key={metric.label} title={metric.label}
-                value={metric.value === null ? "N/D" : `${metric.value.toFixed(1)}%`}
-                subtitle={`${metric.measured} ticket(s) medidos • ${metric.difference === null ? "Sem comparação" : `${metric.difference > 0 ? "+" : ""}${metric.difference.toFixed(1)} p.p. versus mês anterior`}`}
-                info="Comparação dos indicadores mensais. Valores sem medição ficam fora do denominador; a taxa da coorte considera a situação atual dos tickets abertos no mês."
-                accent={aliareColors.green}/>
-
-            ))}
-          </Box>
-          <Box sx={{ height: 300, width: "100%" }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={monthlyPerformance} onClick={state=>{if(state.activeLabel)inspectPerformanceMonth(String(state.activeLabel));}} margin={{ top: 12, right: 18, left: 0, bottom: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                <XAxis dataKey="periodo" tick={{ fontSize: 11 }} />
-                <YAxis domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} width={46} />
-                <Tooltip formatter={(value) => { const scalar = Array.isArray(value) ? value[0] : value; return scalar == null || !Number.isFinite(Number(scalar)) ? "Sem medição" : `${Number(scalar).toFixed(1)}%`; }} />
-                <Legend
-                  onClick={(entry,_index,event) => {event.stopPropagation();togglePerformanceLine(String(entry.dataKey ?? ""));}}
-                  formatter={(value, entry) => (
-                    <span style={{ cursor: "pointer", opacity: hiddenPerformanceLines.has(String(entry.dataKey ?? "")) ? 0.4 : 1, textDecoration: hiddenPerformanceLines.has(String(entry.dataKey ?? "")) ? "line-through" : "none" }}>
-                      {value}
-                    </span>
-                  )}
-                />
-                <Line type="linear" dataKey="resposta" name="SLA 1ª resposta" stroke={PIE_COLORS[0]} strokeWidth={2.5} connectNulls={false} hide={hiddenPerformanceLines.has("resposta")} activeDot={false}
-                  dot={(props:{cx?:number;cy?:number;payload?:{periodo?:string}})=><circle cx={props.cx} cy={props.cy} r={5} fill="currentColor" style={{cursor:"pointer"}}
-                    onClick={event=>{event.stopPropagation();if(props.payload?.periodo)inspectPerformanceMonth(props.payload.periodo,"resposta");}}/>} />
-                <Line type="linear" dataKey="solucao" name="SLA solução" stroke={PIE_COLORS[1]} strokeWidth={2.5} connectNulls={false} hide={hiddenPerformanceLines.has("solucao")} activeDot={false}
-                  dot={(props:{cx?:number;cy?:number;payload?:{periodo?:string}})=><circle cx={props.cx} cy={props.cy} r={5} fill="currentColor" style={{cursor:"pointer"}}
-                    onClick={event=>{event.stopPropagation();if(props.payload?.periodo)inspectPerformanceMonth(props.payload.periodo,"solucao");}}/>} />
-                <Line type="linear" dataKey="resolucao" name="Taxa de resolução" stroke={PIE_COLORS[2]} strokeWidth={2.5} connectNulls={false} hide={hiddenPerformanceLines.has("resolucao")} activeDot={false}
-                  dot={(props:{cx?:number;cy?:number;payload?:{periodo?:string}})=><circle cx={props.cx} cy={props.cy} r={5} fill="currentColor" style={{cursor:"pointer"}}
-                    onClick={event=>{event.stopPropagation();if(props.payload?.periodo)inspectPerformanceMonth(props.payload.periodo,"resolucao");}}/>} />
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
-            SLA de resposta: tickets abertos no mês com prazos medidos. SLA de solução: tickets resolvidos no mês com prazos medidos (inclusive reabertos posteriormente). Taxa de resolução da coorte: abertos naquele mês que estão resolvidos ou fechados no snapshot atual; não representa o percentual que já estava resolvido naquele mês.
-          </Typography>
-        </CardContent>
-      </Card>
-
-      {/* =================================================
-          RESUMO EXECUTIVO / CLIENTE
-      ================================================= */}
-
-      <Card elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.25, mb: 2 }}>
-        <CardContent>
-          <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5}
-            sx={{ justifyContent: "space-between", alignItems: { xs: "stretch", lg: "center" }, mb: 1.5 }}>
+      <Box sx={{ mb: 2 }}>
+        <ExecutiveSection title="Detalhamento operacional e histórico" appearance="neutral"
+          subtitle="Encerramentos, categorias e atendimentos que exigem acompanhamento">
+          <Box className="clients-closure-summary" sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0,1fr)", md: "minmax(280px,360px) minmax(0,1fr)" }, gap: 2, mb: 2, alignItems: "center" }}>
+            <ExecutiveKpiCard title="Fechados no período" value={closed.length} subtitle="Encerramento administrativo"
+              info="Contagem de tickets pela data de encerramento no Movidesk." footer={periods.control("closed-events", "Fechados no período")}
+              onClick={() => inspectCard("closed-events", "Fechados no período", closed)} />
             <Box>
-              <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Indicadores complementares do intervalo</Typography>
-              <Typography variant="caption" color="text.secondary">
-                Indicadores para análise interna e apresentação de resultados ao cliente
+              <Typography sx={{ fontWeight: 800, mb: .5 }}>Encerramentos administrativos</Typography>
+              <Typography variant="body2" color="text.secondary">
+                {closed.length} atendimento(s) encerrado(s) no intervalo de {formatCoordinationRange(periods.rangeFor("closed-events"))}.
+                {" "}A resolução e o encerramento podem ocorrer em datas diferentes no mesmo chamado.
               </Typography>
             </Box>
-            <Chip size="small" variant="outlined" label={selectedClient || `${summary.totalClients} cliente(s) na carteira`} />
-          </Stack>
-
-          <KpiGrid className="client-print-kpi-grid" sx={{gridTemplateColumns:{xs:"1fr",sm:"repeat(2,minmax(0,1fr))"}}}>
-            <ExecutiveMetric
-              title="Taxa de resolução"
-              value={`${portfolioSummary.resolutionRate}%`}
-              description={`${portfolioSummary.resolved} de ${portfolioSummary.total} atendimento(s) do recorte`}
-              info={{
-                title: "Taxa de resolução",
-                summary: "Percentual dos atendimentos do recorte atual que estão Resolvidos ou Fechados.",
-                calculation: "Resolvidos/Fechados ÷ total de tickets do recorte × 100.",
-                source: "Movidesk",
-                reference: "Ticket.baseStatus",
-                periodRule: "Respeita período, cliente e categoria selecionados.",
-              }}
-              onClick={() => showStatusTickets("resolved")}
-            />
-            <ExecutiveMetric
-              title="Desenvolvimento"
-              value={portfolioSummary.azureTasks}
-              description={`${portfolioSummary.azureCorrections} correção(ões) • ${portfolioSummary.azureEvolutions} evolução(ões)`}
-              info={{
-                title: "Desenvolvimento",
-                summary: "Work Items únicos do Azure vinculados aos atendimentos do recorte atual.",
-                calculation: "Contagem distinta por azureWorkItem.id.",
-                source: "Movidesk + Azure DevOps",
-                reference: "Ticket.azureWorkItem.id",
-                periodRule: "A Task entra quando está vinculada a um ticket pertencente ao recorte atual.",
-              }}
-              onClick={() => showTickets("Tickets com desenvolvimento vinculado", scopedTickets.filter((ticket) => Boolean(ticket.azureWorkItem)), "Atendimentos com Work Item do Azure vinculado")}
-            />
-          </KpiGrid>
-
-          <Divider sx={{ my: 1.5 }} />
-          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
-            <Chip size="small" variant="outlined" label={`${portfolioSummary.azurePrioritized} priorizada(s)`} />
-            <Chip size="small" variant="outlined" label={`${portfolioSummary.azureWithVersion} com versão`} />
-            <Box sx={{ flexGrow: 1 }} />
-            <Button size="small" variant="outlined" onClick={() => navigate("/correcoes")}>Correções</Button>
-            <Button size="small" variant="outlined" onClick={() => navigate("/evolucoes")}>Evoluções</Button>
-          </Stack>
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.25 }}>
-            SLA é calculado pelos prazos e timestamps sincronizados do Movidesk. Registros sem dados suficientes não são tratados como descumprimento.
-          </Typography>
-        </CardContent>
-      </Card>
-
-        </Box>
-      </Card>
-
-      <Box component="section" sx={{mb:2}}>
-      {/* PAINEL PARA APRESENTAÇÃO AO CLIENTE */}
-        <Box id="client-export-content" sx={{mb:2}}>
-          <CardContent sx={{ p: { xs: 1.5, md:2 }, display: "flex", flexDirection: "column" }}>
-            <Box sx={{ height:"auto", display: "flex", flexDirection: "column", justifyContent:"flex-start" }}>
-              <Typography variant="h5" sx={{ fontWeight: 900, mb: 2 }}>Visão do intervalo selecionado</Typography>
-              <KpiGrid className="client-print-kpi-grid" sx={{mb: 2}}>
-                <PresentationKpi title="Atendimentos" value={scopedTickets.length} detail="no período" color="#075985" onClick={() => showTickets("Atendimentos no foco", scopedTickets)} />
-                <PresentationKpi title="Categoria Bug" value={presentationSummary.bugs.length} detail={`${presentationSummary.bugs.filter((ticket) => ticket.azureWorkItem || ticket.taskNumber).length} com Task`} color="#008A68" onClick={() => showTickets("Bugs identificados", presentationSummary.bugs)} />
-                <PresentationKpi title="Com Task" value={presentationSummary.withTask.length} detail="correção, evolução ou apoio" color="#2676B9" onClick={() => showTickets("Atendimentos com Task", presentationSummary.withTask)} />
-                <PresentationKpi title="Backlog público atual" value={clientOperationalCohorts.backlog.length} detail="inclui tickets antigos" color="#B7791F" onClick={() => showTickets("Backlog público atual", clientOperationalCohorts.backlog)} />
-                <PresentationKpi title="SLA solução" value={formatSlaPercent(portfolioSummary.solutionSla.percent)} detail={`${portfolioSummary.solutionSla.onTime} de ${portfolioSummary.solutionSla.measured} medidos`} color="#159A68" onClick={() => showTickets("SLA solução", calculateTimestampSla(solutionScopedTickets, "solution").measuredTickets)} />
-                <PresentationKpi title="Tempo médio de solução" value={formatMinutes(solvedInPeriod.averageMinutes)} detail={`${solvedInPeriod.measured} resolvido(s) com tempo medido no período`} color="#7C3AED" onClick={() => showTickets("Resolvidos no período com tempo de solução", solvedInPeriod.tickets)} />
-              </KpiGrid>
-
-            </Box>
-
-            <Box className="client-print-section-grid client-print-page" sx={{ mt:1.5, height:"auto", display: "grid", gridTemplateColumns: "1fr", gap: 2 }}>
-              <Typography className="client-print-page-title" variant="h5" sx={{ fontWeight: 900 }}>Demanda e recorrência</Typography>
-              <ExecutiveBarPanel title="Atendimentos por processo" data={presentationSummary.areas} onClick={(name) => showTickets(`Processo: ${name}`, scopedTickets.filter((ticket) => classifyExecutiveProcess(ticket) === name))} />
-              <ExecutiveBarPanel title="Bugs por processo" data={presentationSummary.bugAreas} onClick={(name) => showTickets(`Bugs · ${name}`, presentationSummary.bugs.filter((ticket) => classifyExecutiveProcess(ticket) === name))} />
-              <Box sx={{ p: 2.25, border: "1px solid", borderColor: "divider", borderRadius: 2, bgcolor: "background.paper" }}>
-                <Typography variant="h6" sx={{ fontWeight: 900 }}>Leitura da demanda</Typography>
-                <Typography sx={{ mt: 1.5, lineHeight: 1.65 }}>O processo com maior volume é {presentationSummary.areas[0]?.name ?? "não identificado"}, com {presentationSummary.areas[0]?.value ?? 0} atendimento(s). Entre os bugs, {presentationSummary.bugAreas[0]?.name ?? "nenhum processo"} concentra {presentationSummary.bugAreas[0]?.value ?? 0} ocorrência(s).</Typography>
-                <Typography sx={{ mt: 1.25, lineHeight: 1.65, color: "text.secondary" }}>Direcionamento: avaliar causa raiz, recorrência, necessidade de treinamento e oportunidade de correção preventiva nos processos mais representativos.</Typography>
-              </Box>
-            </Box>
-
-            <Box className="client-print-section-grid client-print-page" sx={{ mt:1.5, height:"auto", display: "grid", gridTemplateColumns: "1fr", gap: 2 }}>
-              <Typography className="client-print-page-title" variant="h5" sx={{ fontWeight: 900 }}>Entregas e desenvolvimento</Typography>
-              <ExecutiveDonutPanel title="Status atual das Tasks vinculadas aos tickets abertos no intervalo" data={presentationSummary.taskStatuses} total={presentationSummary.taskItems.length} />
-              <Box sx={{ p: 2.25, border: "1px solid", borderColor: "divider", borderRadius: 2, bgcolor: "background.paper" }}>
-                <Typography variant="h6" sx={{ fontWeight: 900 }}>Vínculos de desenvolvimento do recorte de abertura</Typography>
-                <Typography sx={{ mt: 1.5, lineHeight: 1.65 }}>{presentationSummary.taskItems.length} Task(s) vinculadas aos tickets abertos no intervalo, sendo {portfolioSummary.azureWithVersion} com versão informada, {portfolioSummary.azurePrioritized} priorizada(s) e {portfolioSummary.azureBlocked} com processo bloqueado.</Typography>
-              </Box>
-            </Box>
-
-            <Box className="client-print-section-grid client-print-page client-print-continuation" sx={{ mt:1.5, height:"auto", display: "grid", gridTemplateColumns: "1fr", gap: 2 }}>
-              <Typography className="client-print-page-title" variant="h5" sx={{ fontWeight: 900 }}>Pendências e encaminhamentos</Typography>
-              <ExecutiveDonutPanel title="Status das pendências públicas atuais" data={meetingAnalytics.pendingByStatus} total={meetingAnalytics.pendingNow.length} />
-              <Box sx={{ p: 2.25, borderRadius: 2, bgcolor: meetingAnalytics.pendingNow.length ? "rgba(245,158,11,.10)" : "rgba(22,163,74,.08)", border: "1px solid", borderColor: meetingAnalytics.pendingNow.length ? "rgba(245,158,11,.28)" : "rgba(22,163,74,.22)" }}>
-                <Typography variant="h6" sx={{ fontWeight: 900 }}>Pontos de atenção e encaminhamento</Typography>
-                <Typography sx={{ mt: 1.5, lineHeight: 1.65 }}>{clientOperationalCohorts.backlog.length ? `${clientOperationalCohorts.backlog.length} ticket(s) público(s) permanecem pendentes no estoque atual, incluindo registros de meses anteriores. ${clientOperationalCohorts.backlog.filter(isBug).length} estão atualmente classificados como Bug e ${clientOperationalCohorts.backlog.filter((ticket) => normalize(ticket.justification).includes("cliente")).length} possuem justificativa relacionada ao cliente.` : "Não há pendências públicas ativas na carteira selecionada."}</Typography>
-              </Box>
-            </Box>
-
-            <Box className="client-print-section-grid client-print-page" sx={{ mt:1.5, height:"auto", display: "grid", gridTemplateColumns: "1fr", gap: 2 }}>
-              <Typography className="client-print-page-title" variant="h5" sx={{ fontWeight: 900 }}>Conclusão executiva</Typography>
-              <Box className="client-print-conclusion" sx={{ p: 3, border: "1px solid", borderColor: "divider", borderRadius: 2, bgcolor: "background.paper" }}>
-                <Typography variant="h6" sx={{ fontWeight: 900, color: aliareColors.greenDark }}>Resumo do período</Typography>
-                <Typography sx={{ mt: 1.5, lineHeight: 1.75 }}>
-                  Foram analisados {scopedTickets.length} ticket(s) abertos no recorte de {selectedClient || "toda a carteira SIMER"}, dos quais {portfolioSummary.resolutionRate.toFixed(1)}% estão atualmente resolvidos/fechados. Entre os tickets resolvidos no período, o SLA de solução medido foi de {formatSlaPercent(portfolioSummary.solutionSla.percent)} e o tempo médio mensurável foi de {formatMinutes(solvedInPeriod.averageMinutes)} ({solvedInPeriod.measured} registros).
-                </Typography>
-                <Typography sx={{ mt: 1.5, lineHeight: 1.75 }}>
-                  O cliente possui {meetingAnalytics.pendingNow.length} pendência(s) pública(s) no estoque atual; no período de abertura, {presentationSummary.bugs.length} ticket(s) estão atualmente classificados como Bug e {presentationSummary.taskItems.length} Tarefa(s) estão vinculadas. O processo mais recorrente é {presentationSummary.areas[0]?.name ?? "não identificado"}, com {presentationSummary.areas[0]?.value ?? 0} ocorrência(s).
-                </Typography>
-                <Typography variant="h6" sx={{ mt: 3, fontWeight: 900 }}>Recomendação</Typography>
-                <Typography sx={{ mt: 1, lineHeight: 1.75 }}>
-                  {meetingAnalytics.pendingNow.length
-                    ? "Priorizar a revisão das pendências públicas atuais, acompanhar as entregas com versão informada e atuar preventivamente nos processos de maior recorrência."
-                    : "Manter o acompanhamento periódico da carteira e preservar as práticas que sustentam o resultado atual."}
-                </Typography>
-              </Box>
-
-            </Box>
-
-          </CardContent>
-        </Box>
-      </Box>
-
-      <Card component="section" elevation={0} sx={{mb:2,border:"1px solid",borderColor:"divider",borderRadius:3}}>
-        <Box sx={{px:2.3,py:2}}>
-          <Box>
-            <Typography sx={{fontWeight:800}}>Distribuições complementares da carteira</Typography>
-            <Typography variant="caption" color="text.secondary">
-              Composição geral por cliente, categoria, situação e responsável, além de leituras automáticas do período
-            </Typography>
           </Box>
-        </Box>
-        <Box sx={{p:{xs:1.5,md:2}}}>
-      {/* Distribuições sem a implementação duplicada de PieChart/legend.
-          Todos os campos são reversíveis, recalculam percentuais e abrem os tickets reais. */}
-      <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",lg:"1fr 1fr"},gap:2,mb:2}}>
-        {!selectedClient && <SelectableDonut title="Participação por cliente" description="Todos os clientes no recorte; distribuição de atendimentos abertos"
-          parts={clientPieData.map((item,i)=>({name:item.name,value:item.value,color:PIE_COLORS[i%PIE_COLORS.length]!}))}
-          onInspect={name=>showClientTickets(name)}/>}
-        <SelectableDonut title="Atendimentos por categoria" description="Categorias atuais dos tickets abertos no filtro"
-          parts={categoryPieData.map((item,i)=>({name:item.name,value:item.value,color:PIE_COLORS[i%PIE_COLORS.length]!}))}
-          onInspect={name=>showTickets("Categoria: "+name,scopedTickets.filter(t=>(t.category?.trim()||"Sem categoria")===name))}/>
-        <SelectableDonut title="Situação dos atendimentos" description="Status atual de todos os tickets abertos no filtro; diferente do backlog público"
-          parts={statusPieData.map((item,i)=>({name:item.name,value:item.value,color:[
-            semanticChartColors.normal,aliareColors.green,semanticChartColors.attention,semanticChartColors.positive
-          ][i%4]!}))}
-          onInspect={name=>{
-            if(name==="Novos")showStatusTickets("new");
-            if(name==="Em Atendimento")showStatusTickets("attendance");
-            if(name==="Parados")showStatusTickets("stopped");
-            if(name==="Resolvidos")showStatusTickets("resolved");
-            if(name==="Outras situações")showTickets("Outras situações",scopedTickets.filter(t=>!["New","InAttendance","Stopped","Resolved","Closed"].includes(t.baseStatus??"")));
-          }}/>
-        <Box sx={{minWidth:0,gridColumn:selectedClient?"1 / -1":"auto"}}>
-        <SelectableHorizontalBars title="Volume por responsável" description="Distribuição por responsável atual; não indica produtividade individual"
-          parts={ownerChartData.map((item,i)=>({name:item.name,value:item.value,color:PIE_COLORS[i%PIE_COLORS.length]!}))}
-          onInspect={name=>showTickets("Responsável: "+name,scopedTickets.filter(t=>(t.owner?.trim()||"Sem responsável")===name))}/>
-        </Box>
+          <SelectableLines title="Evolução por tipo de atendimento" description="As cinco categorias com mais aberturas no intervalo e as demais agrupadas."
+            action={periods.control("category-trend", "Evolução por tipo de atendimento")}
+            series={categorySeries} data={categoryTimeline.map(bucket => ({
+              month: bucket.month, label: bucket.label,
+              ...Object.fromEntries([...bucket.groups].map(([key, rows]) => [key, rows.length])),
+            }))}
+            onInspect={(month, key) => {
+              const bucket = categoryTimeline.find(row => row.month === month);
+              if (bucket) inspectCard("category-trend", (categorySeries.find(series => series.key === key)?.name ?? "Atendimentos") + " · " + bucket.label,
+                bucket.groups.get(key) ?? []);
+            }} />
+          <KpiGrid sx={{ mt: 2, gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))" } }}>
+            <ExecutiveKpiCard title="Alta atenção" value={highAttention.length} subtitle="Aberturas críticas que continuam pendentes"
+              info="Tickets com urgência Crítica, abertos no intervalo e ainda pendentes." accent={semanticChartColors.overdue}
+              footer={periods.control("high-attention", "Alta atenção")}
+              onClick={() => inspectCard("high-attention", "Atendimentos em alta atenção", highAttention)} />
+            <ExecutiveKpiCard title="Em atenção" value={attention.length} subtitle="Aberturas de urgência alta ou paradas"
+              info="Tickets pendentes abertos no intervalo, com urgência Alta ou status Parado. Críticos entram em Alta atenção."
+              accent={semanticChartColors.attention} footer={periods.control("attention", "Em atenção")}
+              onClick={() => inspectCard("attention", "Atendimentos em atenção", attention)} />
+          </KpiGrid>
+        </ExecutiveSection>
       </Box>
-      <ExecutiveSection title="Insights complementares" subtitle="Leituras de qualidade e atenção derivadas do recorte completo" compact>
-        <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",lg:"1fr 1fr"},gap:1.25}}>
-          {executiveInsights.map((insight,index)=><Box key={insight} sx={{display:"flex",gap:1,p:1.3,
-            borderRadius:1.5,backgroundColor:"action.hover"}}>
-            <Typography variant="caption" sx={{fontWeight:900,color:"success.main"}}>{index+1}.</Typography>
-            <Typography variant="body2" sx={{lineHeight:1.55}}>{insight}</Typography>
-          </Box>)}
-        </Box>
-      </ExecutiveSection>
 
-        </Box>
-      </Card>
+      <Box sx={{ mb: 2 }}>
+        <ExecutiveSection appearance="neutral" title="Tendência de desempenho"
+          subtitle="SLA pelas aberturas e resoluções. Taxa de resolução pela situação atual dos chamados abertos no intervalo.">
+          <KpiGrid sx={{ mb: 2, gridTemplateColumns: { xs: "1fr", sm: "repeat(3,minmax(0,1fr))" } }}>
+            {performanceCards.map(metric => <ExecutiveKpiCard key={metric.key} title={metric.title}
+              value={formatSlaPercent(metric.value)}
+              subtitle={metric.current.length + " registro(s) na base" + (metric.difference === null ? "" :
+                " · " + (metric.difference > 0 ? "+" : "") + metric.difference.toLocaleString("pt-BR") + " p.p. no comparativo")}
+              info={"Comparação com " + formatCoordinationRange(analysisFor(metric.key).previousRange) + "."}
+              footer={periods.control(metric.key, metric.title)}
+              onClick={() => inspectCard(metric.key, metric.title, metric.current)} />)}
+          </KpiGrid>
+          <SelectableLines embedded percent title="Séries de desempenho"
+            description="Medições agrupadas conforme a duração do intervalo."
+            action={periods.control("performance-trend", "Séries de desempenho")}
+            data={performanceTimeline.map(row => ({
+              month: row.month, label: row.label, response: row.response.percentage,
+              solution: row.solution.percentage, resolution: resolutionRate(row.resolution),
+            }))}
+            series={performanceSeries}
+            onInspect={(month, key) => {
+              const row = performanceTimeline.find(item => item.month === month);
+              if (!row) return;
+              const rows = key === "response" ? row.response.measuredTickets : key === "solution" ? row.solution.measuredTickets : row.resolution;
+              inspectCard("performance-trend", "Desempenho · " + row.label, rows);
+            }} />
+        </ExecutiveSection>
+      </Box>
+
+      <Box sx={{ mb: 2 }}>
+        <ExecutiveSection title="Indicadores complementares do intervalo" appearance="neutral"
+          subtitle={selectedClient || "Carteira SIMER"}>
+          <KpiGrid sx={{ gridTemplateColumns: { xs: "1fr", sm: "repeat(2,minmax(0,1fr))" } }}>
+            <ExecutiveKpiCard title="Taxa de resolução" value={formatSlaPercent(resolutionRate(resolutionTickets))}
+              subtitle={resolutionTickets.filter(isResolvedTicket).length + " de " + resolutionTickets.length + " aberturas resolvidas ou fechadas"}
+              info="Situação atual entre os atendimentos abertos no intervalo." footer={periods.control("resolution-rate", "Taxa de resolução")}
+              onClick={() => inspectCard("resolution-rate", "Aberturas já resolvidas ou fechadas", resolutionTickets.filter(isResolvedTicket))} />
+            <ExecutiveKpiCard title="Desenvolvimento" value={development.tasks.length}
+              subtitle={development.tasks.filter(task => task.workItemType === "Correção Clientes").length + " correções · " +
+                development.tasks.filter(task => task.workItemType === "Evolução").length + " evoluções"}
+              info="Work Items distintos do Azure vinculados a atendimentos abertos no intervalo."
+              footer={periods.control("development-linked", "Desenvolvimento")}
+              onClick={() => inspectCard("development-linked", "Atendimentos com vínculo no Azure", developedTickets)} />
+          </KpiGrid>
+        </ExecutiveSection>
+      </Box>
+
+      <Box sx={{ display: "grid", minWidth: 0, gap: 2, mb: 2 }} className="client-print-page">
+        <ExecutiveSection appearance="neutral" title="Resumo executivo da carteira">
+          <KpiGrid sx={{ gridTemplateColumns: { xs: "1fr", sm: "repeat(2,minmax(0,1fr))", lg: "repeat(3,minmax(0,1fr))" } }}>
+            {[
+              { key: "presentation-opened", title: "Atendimentos", value: presentedOpenings.length, detail: "Aberturas no intervalo", rows: presentedOpenings },
+              { key: "presentation-bugs", title: "Aberturas da categoria Bug", value: presentedBugs.length, detail: presentedBugs.filter(hasTask).length + " com Task", rows: presentedBugs },
+              { key: "presentation-tasks", title: "Com Task", value: presentedTasks.length, detail: "Aberturas vinculadas ao desenvolvimento", rows: presentedTasks },
+              { key: "presentation-pending", title: "Pendências públicas das aberturas", value: presentedPending.length, detail: "Chamados do período ainda pendentes", rows: presentedPending },
+              { key: "presentation-sla", title: "SLA de solução no resumo", value: formatSlaPercent(presentationSla.percentage), detail: presentationSla.within + " de " + presentationSla.measured + " medidos", rows: presentationSla.measuredTickets },
+              { key: "average-solution", title: "Tempo médio de solução", value: formatMinutes(solvedInPeriod.averageMinutes), detail: solvedInPeriod.tickets.length + " resoluções com tempo medido", rows: solvedInPeriod.tickets },
+            ].map(metric => <ExecutiveKpiCard key={metric.key} title={metric.title} value={metric.value} subtitle={metric.detail}
+              footer={periods.control(metric.key, metric.title)} onClick={() => inspectCard(metric.key, metric.title, metric.rows)} />)}
+          </KpiGrid>
+        </ExecutiveSection>
+
+        <ExecutiveSection appearance="neutral" title="Demanda e recorrência">
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" }, gap: 2 }}>
+            <SelectableHorizontalBars title="Atendimentos por processo" description="Aberturas por processo."
+              action={periods.control("process-demand", "Atendimentos por processo")}
+              parts={chartParts(groupChartData(processTickets, classifyExecutiveProcess, Infinity))}
+              onInspect={name => inspectCard("process-demand", "Processo · " + name, processTickets.filter(ticket => classifyExecutiveProcess(ticket) === name))} />
+            <SelectableHorizontalBars title="Bugs por processo" description="Aberturas da categoria Bug por processo."
+              action={periods.control("process-bugs", "Bugs por processo")}
+              parts={chartParts(groupChartData(processBugs, classifyExecutiveProcess, Infinity))}
+              onInspect={name => inspectCard("process-bugs", "Bugs · " + name, processBugs.filter(ticket => classifyExecutiveProcess(ticket) === name))} />
+          </Box>
+          <ClientPeriodNote title="Processos mais acionados" action={periods.control("process-summary", "Processos mais acionados")}>
+            {topProcess ? topProcess.name + " reuniu " + topProcess.value + " abertura(s). " : "Sem processos no intervalo. "}
+            {topBugProcess ? topBugProcess.name + " liderou na categoria Bug, com " + topBugProcess.value + " chamado(s)." : "Sem aberturas da categoria Bug no intervalo."}
+          </ClientPeriodNote>
+        </ExecutiveSection>
+
+        <ExecutiveSection appearance="neutral" title="Entregas e desenvolvimento">
+          <SelectableDonut title="Status das Tasks vinculadas" description="Situação atual das Tasks ligadas aos chamados abertos no intervalo."
+            action={periods.control("development-states", "Status das Tasks vinculadas")}
+            parts={chartParts(groupChartData(statusTasks.representatives, taskStatusGroup, Infinity))}
+            onInspect={name => {
+              const keys = new Set(statusTasks.representatives.filter(ticket => taskStatusGroup(ticket) === name).map(taskId));
+              inspectCard("development-states", "Tasks · " + name, statusTasks.tickets.filter(ticket => keys.has(taskId(ticket))));
+            }} />
+          <ClientPeriodNote title="Vínculos de desenvolvimento" action={periods.control("development-summary", "Vínculos de desenvolvimento")}>
+            {developmentSummary.representatives.length} Task(s) ligadas aos chamados abertos no intervalo.
+            {" "}{developmentSummary.tasks.filter(task => task.deliveredVersion?.trim()).length} com versão registrada,
+            {" "}{developmentSummary.tasks.filter(task => task.prioritized).length} priorizada(s) e
+            {" "}{developmentSummary.tasks.filter(task => task.blockedProcess).length} com processo bloqueado.
+          </ClientPeriodNote>
+        </ExecutiveSection>
+
+        <ExecutiveSection appearance="neutral" title="Pendências e encaminhamentos">
+          <SelectableDonut title="Status das pendências no resumo" description="Situação atual dos chamados públicos do intervalo."
+            action={periods.control("pending-summary-status", "Status das pendências no resumo")}
+            parts={chartParts(pendingStatus.pendingByStatus)}
+            onInspect={name => inspectCard("pending-summary-status", "Pendências · " + name, pendingStatus.pendingByStatus.find(row => row.name === name)?.tickets ?? [])} />
+          <ClientPeriodNote title="Pontos de atenção" action={periods.control("pending-discussion", "Pontos de atenção")}>
+            {pendingDiscussion.length} chamados públicos abertos no período continuam pendentes.
+            {" "}{pendingDiscussion.filter(isBug).length} classificados como Bug e
+            {" "}{pendingDiscussion.filter(ticket => normalize(ticket.justification).includes("cliente")).length} com justificativa relacionada ao cliente.
+          </ClientPeriodNote>
+        </ExecutiveSection>
+
+        <ExecutiveSection appearance="neutral" title="Conclusão executiva" action={periods.control("summary-conclusion", "Conclusão executiva")}>
+          <Typography variant="body2" sx={{ lineHeight: 1.65 }}>
+            {conclusionRows.length} aberturas e {conclusion.resolved.current} resoluções no intervalo de {formatCoordinationRange(conclusion.range)}.
+            {" "}SLA de solução de {formatSlaPercent(conclusion.solutionSla.percentage)} e tempo médio de {formatMinutes(conclusionSolution.averageMinutes)}
+            {" "}entre as {conclusionSolution.tickets.length} resoluções com tempo identificado.
+          </Typography>
+          <Typography variant="body2" sx={{ lineHeight: 1.65, mt: 1 }}>
+            {conclusion.pending.length} pendências públicas entre os chamados abertos no intervalo.
+            {" "}{conclusion.bug.current} chamados classificados como Bug e {conclusionTasks.representatives.length} Tasks vinculadas.
+            {conclusionProcess ? " O processo mais acionado foi " + conclusionProcess.name + ", com " + conclusionProcess.value + " abertura(s)." : ""}
+          </Typography>
+        </ExecutiveSection>
+      </Box>
+
+      <Box sx={{ mb: 2 }}>
+        <ExecutiveSection appearance="neutral" title="Distribuições complementares da carteira">
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" }, gap: 2, mb: 2 }}>
+            {!selectedClient && <SelectableDonut title="Participação por cliente" description="Distribuição dos atendimentos abertos no período."
+              action={periods.control("participation", "Participação por cliente")}
+              parts={chartParts(groupChartData(byClient, clientName, Infinity))}
+              onInspect={name => inspectCard("participation", "Cliente · " + name, byClient.filter(ticket => clientName(ticket) === name))} />}
+            <SelectableDonut title="Atendimentos por categoria" description="Categoria atual dos chamados abertos no intervalo."
+              action={periods.control("category-distribution", "Atendimentos por categoria")}
+              parts={chartParts(groupChartData(byCategory, categoryName, Infinity))}
+              onInspect={name => inspectCard("category-distribution", "Categoria · " + name, byCategory.filter(ticket => categoryName(ticket) === name))} />
+            <SelectableDonut title="Situação dos atendimentos" description="Situação atual dos chamados abertos no intervalo."
+              action={periods.control("ticket-status", "Situação dos atendimentos")}
+              parts={chartParts(groupChartData(byStatus, statusName, Infinity))}
+              onInspect={name => inspectCard("ticket-status", name, byStatus.filter(ticket => statusName(ticket) === name))} />
+            <Box sx={{ minWidth: 0, gridColumn: selectedClient ? "1 / -1" : "auto" }}>
+              <SelectableHorizontalBars title="Volume por responsável" description="Aberturas, agrupadas pelo responsável atual."
+                action={periods.control("owner-volume", "Volume por responsável")}
+                parts={chartParts(groupChartData(byOwner, ownerName, Infinity))}
+                onInspect={name => inspectCard("owner-volume", "Responsável · " + name, byOwner.filter(ticket => ownerName(ticket) === name))} />
+            </Box>
+          </Box>
+          <ExecutiveSection title="Insights complementares" action={periods.control("executive-insights", "Insights complementares")} compact>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" }, gap: 1.25 }}>
+              {executiveInsights.map(insight => <Typography key={insight} variant="body2" sx={{ p: 1.3, borderRadius: 1.5, bgcolor: "action.hover" }}>
+                {insight}
+              </Typography>)}
+            </Box>
+          </ExecutiveSection>
+        </ExecutiveSection>
+      </Box>
 
       {/* =================================================
           SEM DADOS
@@ -1854,7 +1186,7 @@ export function Clients() {
             borderRadius: 2,
           }}
         >
-          Nenhum atendimento com abertura no período foi encontrado para este recorte. Isso não significa ausência de pendências antigas — consulte o backlog público atual no painel superior.
+          Nenhum atendimento aberto no período geral {formatCoordinationRange(periods.general)}.
         </Alert>
       )}
 
@@ -1929,11 +1261,14 @@ export function Clients() {
               </Typography>
             </Box>
 
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`${clients.length} cliente(s)`}
-            />
+            <Stack direction="row" useFlexGap sx={{ gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+              <Chip size="small" variant="outlined" label={clients.length + " cliente(s)"} />
+              {periods.control("client-table", "Análise por Cliente")}
+            </Stack>
+          </Stack>
+          <Stack direction="row" useFlexGap sx={{ gap: .75, flexWrap: "wrap", mt: 1 }}>
+            <StatusPill tone={clientRiskSummary.high ? "error" : "neutral"} label={clientRiskSummary.high + " cliente(s) com risco alto"} />
+            <StatusPill tone={clientRiskSummary.moderate ? "warning" : "neutral"} label={clientRiskSummary.moderate + " cliente(s) em atenção"} />
           </Stack>
         </CardContent>
 
@@ -2033,7 +1368,7 @@ export function Clients() {
               {clients.slice(clientsPage * 10, clientsPage * 10 + 10).map(
                 (client) => {
                   const ticketsOfClient =
-                    scopedTickets.filter(
+                    tableTickets.filter(
                       (ticket) =>
                         (ticket.client ??
                           "Sem cliente") ===
@@ -2055,9 +1390,7 @@ export function Clients() {
                             client.client
                           }
                           onClick={() =>
-                            showClientTickets(
-                              client.client
-                            )
+                            inspectCard("client-table", client.client, ticketsOfClient)
                           }
                           sx={{
                             p: 0,
@@ -2120,7 +1453,7 @@ export function Clients() {
                           client.total
                         }
                         onClick={() =>
-                          showTickets(
+                          inspectCard("client-table",
                             `${client.client} - Todos`,
                             ticketsOfClient
                           )
@@ -2132,7 +1465,7 @@ export function Clients() {
                           client.open
                         }
                         onClick={() =>
-                          showTickets(
+                          inspectCard("client-table",
                             `${client.client} - Abertos`,
                             ticketsOfClient.filter(
                               isOpen
@@ -2152,7 +1485,7 @@ export function Clients() {
                             : "default"
                         }
                         onClick={() =>
-                          showTickets(
+                          inspectCard("client-table",
                             `${client.client} - Críticos`,
 
                             ticketsOfClient.filter(
@@ -2180,7 +1513,7 @@ export function Clients() {
                             : "default"
                         }
                         onClick={() =>
-                          showTickets(
+                          inspectCard("client-table",
                             `${client.client} - Parados`,
 
                             ticketsOfClient.filter(
@@ -2198,7 +1531,7 @@ export function Clients() {
                         }
                         severity="success"
                         onClick={() =>
-                          showTickets(
+                          inspectCard("client-table",
                             `${client.client} - Resolvidos`,
 
                             ticketsOfClient.filter(
@@ -2331,99 +1664,33 @@ export function Clients() {
       </Alert>
 
       {/* DRAWER - VISÃO GERENCIAL DO RECORTE */}
-      <Drawer anchor="right" open={Boolean(drilldown) && !selectedTicket} onClose={() => setDrilldown(null)}
-        slotProps={{paper:{sx:{...detailDrawerPaperSx,width:{xs:"100%",sm:620,md:680},maxWidth:"100vw"}}}}>
-        {drilldown && (() => {
-          const all = drilldown.tickets;
-          const openCount = all.filter(ticket => isOperationallyOpen(ticket)).length;
-          const resolvedCount = all.length - openCount;
-          const bugCount = all.filter(ticket => /bug/i.test(ticket.category ?? "")).length;
-          const filtered = all.filter(ticket => {
-            if (drilldownStatus === "open" && !isOperationallyOpen(ticket)) return false;
-            if (drilldownStatus === "resolved" && isOperationallyOpen(ticket)) return false;
-            const query = drilldownQuery.trim().toLocaleLowerCase("pt-BR");
-            return !query || [ticket.movideskId,ticket.subject,ticket.owner,ticket.status,ticket.category,ticket.service,ticket.client].some(value => String(value ?? "").toLocaleLowerCase("pt-BR").includes(query));
-          });
-          return <Box sx={{display:"flex",flexDirection:"column",height:"100%",minHeight:0}}>
-            <Box sx={{p:{xs:2,sm:3},pb:2,borderBottom:"1px solid",borderColor:"divider",background:"linear-gradient(125deg,rgba(16,185,129,.09),transparent 72%)"}}>
-              <Stack direction="row" spacing={2} sx={{justifyContent:"space-between",alignItems:"flex-start"}}>
-                <Box sx={{minWidth:0}}>
-                  <Typography variant="overline" color="success.main" sx={{fontWeight:900,letterSpacing:1.1}}>Análise de carteira · Clientes</Typography>
-                  <Typography variant="h6" sx={{fontWeight:900,lineHeight:1.3,mt:.5}}>{drilldown.title}</Typography>
-                  {drilldown.subtitle && <Typography variant="body2" color="text.secondary" sx={{mt:.5}}>{drilldown.subtitle}</Typography>}
-                </Box>
-                <IconButton onClick={() => setDrilldown(null)} aria-label="Fechar painel"><CloseOutlined /></IconButton>
-              </Stack>
-              <Box sx={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:1,mt:2.5}}>
-                {[
-                  {label:"Atendimentos",value:all.length,color:"primary.main"},
-                  {label:"Em aberto",value:openCount,color:"warning.main"},
-                  {label:"Concluídos",value:resolvedCount,color:"success.main"},
-                ].map(item=><Box key={item.label} sx={{border:"1px solid",borderColor:"divider",borderRadius:2,p:1.5,backgroundColor:"background.paper"}}>
-                  <Typography variant="caption" color="text.secondary">{item.label}</Typography>
-                  <Typography variant="h5" sx={{fontWeight:900,color:item.color}}>{item.value}</Typography>
-                </Box>)}
-              </Box>
-              <Stack direction="row" spacing={1} useFlexGap sx={{flexWrap:"wrap",alignItems:"center",mt:1.5}}>
-                <Chip size="small" variant="outlined" label={`${bugCount} bug(s)`}/>
-                <Chip size="small" variant="outlined" label={`${all.filter(ticket=>Boolean(ticket.taskNumber||ticket.azureWorkItem)).length} com Task`}/>
-                <Box sx={{flex:1}}/>
-                <ExportTicketsButton tickets={filtered} title={drilldown.title} subtitle={drilldown.subtitle??"Análise por cliente"}/>
-              </Stack>
-            </Box>
-            <Box sx={{px:{xs:2,sm:3},py:2,borderBottom:"1px solid",borderColor:"divider"}}>
-              <TextField fullWidth size="small" placeholder="Buscar ticket, assunto, analista, serviço..." value={drilldownQuery} onChange={event=>setDrilldownQuery(event.target.value)}
-                slotProps={{input:{startAdornment:<InputAdornment position="start"><SearchOutlined fontSize="small"/></InputAdornment>}}}/>
-              <Stack direction="row" spacing={.75} sx={{mt:1.25}}>
-                {([{key:"all",label:"Todos"},{key:"open",label:"Em aberto"},{key:"resolved",label:"Concluídos"}] as const).map(option=>
-                  <Chip key={option.key} size="small" clickable color={drilldownStatus===option.key?"primary":"default"} variant={drilldownStatus===option.key?"filled":"outlined"} label={option.label} onClick={()=>setDrilldownStatus(option.key)}/>)}
-                <Box sx={{flex:1}}/>
-                <Typography variant="caption" color="text.secondary" sx={{alignSelf:"center"}}>{filtered.length} de {all.length}</Typography>
-              </Stack>
-            </Box>
-            <Box sx={{flex:1,overflowY:"auto",px:{xs:2,sm:3},py:1.5}}>
-              {filtered.length===0 && <Alert severity="info">Nenhum atendimento encontrado para os filtros selecionados.</Alert>}
-              <Stack spacing={1.25}>
-                {filtered.map(ticket=><Card key={ticket.id} variant="outlined" sx={{borderRadius:2.5,transition:"border-color .15s,background-color .15s","&:hover":{borderColor:"primary.main",backgroundColor:"action.hover"}}}>
-                  <CardContent sx={{p:1.75,"&:last-child":{pb:1.75}}}>
-                    <Stack direction="row" spacing={1} sx={{justifyContent:"space-between",alignItems:"center"}}>
-                      <Typography variant="subtitle2" sx={{fontWeight:900}}>#{ticket.movideskId}</Typography>
-                      <Stack direction="row" spacing={.5} sx={{alignItems:"center"}}>
-                        <Chip size="small" color={isOperationallyOpen(ticket)?"warning":"success"} variant="outlined" label={ticket.status||"Sem status"}/>
-                        <IconButton size="small" aria-label="Copiar número do ticket" onClick={()=>void copyTicketNumber(ticket)}><ContentCopyOutlined fontSize="small"/></IconButton>
-                      </Stack>
-                    </Stack>
-                    <Typography variant="body2" sx={{fontWeight:800,mt:.7,lineHeight:1.45}}>{ticket.subject}</Typography>
-                    <Stack direction="row" spacing={.6} useFlexGap sx={{flexWrap:"wrap",mt:1}}>
-                      {ticket.category && <Chip size="small" label={ticket.category}/>}
-                      {ticket.urgency && <Chip size="small" variant="outlined" label={ticket.urgency}/>}
-                      {(ticket.taskNumber||ticket.azureWorkItem) && <Chip size="small" color="info" variant="outlined" label="Com Task"/>}
-                    </Stack>
-                    <Box sx={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:1,mt:1.5}}>
-                      <Box><Typography variant="caption" color="text.secondary">Responsável</Typography><Typography variant="body2" sx={{fontWeight:650,overflowWrap:"anywhere"}}>{ticket.owner||"Não atribuído"}</Typography></Box>
-                      <Box><Typography variant="caption" color="text.secondary">Abertura</Typography><Typography variant="body2">{formatDateTime(ticket.createdDate)}</Typography></Box>
-                    </Box>
-                    <Stack direction="row" spacing={1} sx={{mt:1.5}}>
-                      <Button size="small" variant="contained" onClick={()=>setSelectedTicket(ticket)}>Ver detalhes</Button>
-                      <Button size="small" variant="outlined" endIcon={<OpenInNewOutlined/>} onClick={()=>openMovideskTicket(ticket)}>Movidesk</Button>
-                    </Stack>
-                  </CardContent>
-                </Card>)}
-              </Stack>
-            </Box>
-            <Box sx={{p:1.5,borderTop:"1px solid",borderColor:"divider"}}>
-              <Button size="small" fullWidth variant="outlined" onClick={()=>navigate("/tickets")}>Abrir central de Tickets</Button>
-            </Box>
-          </Box>;
-        })()}
-      </Drawer>
+      <DetailDrawer
+        open={Boolean(drilldown) && !selectedTicket}
+        onClose={() => setDrilldown(null)}
+        eyebrow="Análise de carteira · Clientes"
+        title={drilldown?.title ?? "Atendimentos"}
+        subtitle={drilldown?.subtitle}
+        actions={drilldown && <>
+          <Chip size="small" variant="outlined" label={drilldown.tickets.filter(ticket => /bug/i.test(ticket.category ?? "")).length + " bug(s)"} />
+          <Chip size="small" variant="outlined" label={drilldown.tickets.filter(ticket => ticket.taskNumber || ticket.azureWorkItem).length + " com Task"} />
+        </>}
+        footer={<Button size="small" fullWidth variant="outlined" onClick={() => navigate("/tickets")}>Abrir central de Tickets</Button>}
+      >
+        {drilldown && <TicketDrilldownExplorer tickets={drilldown.tickets} onSelect={setSelectedTicket} onOpen={openMovideskTicket}
+          onCopy={copyTicketNumber} filters={{ value: drilldownFilters, onChange: setDrilldownFilters }}
+          emptyLabel="Nenhum atendimento encontrado para os filtros selecionados."
+          actions={filtered => <ExportTicketsButton tickets={filtered} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise por cliente"} />}
+          extra={ticket => <Stack direction="row" useFlexGap spacing={.75} sx={{ flexWrap: "wrap", alignItems: "center", mt: .85 }}>
+            <Typography variant="caption" color="text.secondary">Abertura em {formatDateTime(ticket.createdDate)}</Typography>
+            {(ticket.taskNumber || ticket.azureWorkItem) && <Chip size="small" color="info" variant="outlined" label="Com Task" />}
+          </Stack>} />}
+      </DetailDrawer>
 
       {/* =================================================
           DRAWER - DETALHE DO TICKET
       ================================================= */}
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={Boolean(
           selectedTicket
         )}
@@ -2432,64 +1699,12 @@ export function Clients() {
             null
           )
         }
-      slotProps={{ paper: { sx: detailDrawerPaperSx } }}
+        title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
+        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
       >
-        <Box
-          sx={{
-            width: {
-              xs: 320,
-              sm: 500,
-            },
-            p: 2.5,
-          }}
-        >
+        <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
             <>
-              <Stack
-                direction="row"
-                sx={{
-                  justifyContent:
-                    "space-between",
-
-                  alignItems:
-                    "flex-start",
-
-                  gap: 2,
-                }}
-              >
-                <Box>
-                  <Typography
-                    variant="h6"
-                  sx={{ fontWeight: 800 }}
-                  >
-                    Ticket #
-                    {
-                      selectedTicket.movideskId
-                    }
-                  </Typography>
-
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                  >
-                    {selectedTicket.protocol ??
-                      "Sem protocolo"}
-                  </Typography>
-                </Box>
-
-                <IconButton
-                  size="small"
-                  aria-label="Fechar detalhes do ticket"
-                  title="Fechar"
-                  onClick={() =>
-                    setSelectedTicket(
-                      null
-                    )
-                  }
-                >
-                  ✕
-                </IconButton>
-              </Stack>
 
               <Stack
                 direction="row"
@@ -2796,7 +2011,7 @@ export function Clients() {
             </>
           )}
         </Box>
-      </Drawer>
+      </DetailDrawer>
 
       <Snackbar
         open={Boolean(copyMessage)}
@@ -2818,158 +2033,14 @@ export function Clients() {
    LEGENDA COMPACTA DOS GRÁFICOS
 ========================================================= */
 
-function CompactPieLegend({data}:{data:PieDataItem[]}) {
-  // A legenda do PDF é informativa; somente gráficos ao vivo possuem filtros interativos.
-  const total=data.reduce((sum,item)=>sum+item.value,0);
-  return <Stack spacing={.85} sx={{minWidth:0}}>
-    {data.map((item,index)=><Stack key={item.name} direction="row" sx={{alignItems:"center",gap:1,minWidth:0}}>
-      <Box sx={{width:9,height:9,flexShrink:0,borderRadius:"50%",backgroundColor:PIE_COLORS[index%PIE_COLORS.length]}}/>
-      <Typography variant="caption" sx={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>{item.name}</Typography>
-      <Typography variant="caption" sx={{fontWeight:800,fontVariantNumeric:"tabular-nums"}}>
-        {item.value} · {total?(100*item.value/total).toLocaleString("pt-BR",{maximumFractionDigits:1}):0}%
-      </Typography>
-    </Stack>)}
-  </Stack>;
-}
-
-/* =========================================================
-   CARD DE MÉTRICA
-========================================================= */
-
-function ExecutiveMetric({
-  title,
-  value,
-  description,
-  info,
-  onClick,
-}: {
-  title: string;
-  value: string | number;
-  description: string;
-  info: MetricInfoDefinition;
-  onClick: () => void;
-}) {
-  return (
-    <StandardMetricCard
-      title={title}
-      value={value}
-      description={description}
-      info={info}
-      accentColor={aliareColors.green}
-      onClick={onClick}
-    />
-  );
-}
-
-function MetricCard({
-  title,
-  value,
-  description,
-  info,
-  severity = "default",
-  onClick,
-}: {
-  title: string;
-  value: number;
-  description: string;
-  info: MetricInfoDefinition;
-  severity?: "default" | "error" | "warning";
-  onClick?: () => void;
-}) {
-  const accentColor =
-    severity === "error"
-      ? semanticChartColors.overdue
-      : severity === "warning"
-      ? semanticChartColors.attention
-      : aliareColors.green;
-
-  return (
-    <StandardMetricCard
-      title={title}
-      value={value}
-      description={description}
-      info={info}
-      accentColor={accentColor}
-      onClick={onClick}
-    />
-  );
-}
-
-function StandardMetricCard({
-  title, value, description, info, accentColor, onClick,
-}: {
-  title: string; value: ReactNode; description: string; info: MetricInfoDefinition; accentColor: string; onClick?: () => void;
-}) {
-  return <ExecutiveKpiCard title={title} value={value} subtitle={description} info={`${info.summary} • ${info.calculation}`} metadata={{source:info.source,periodRule:info.periodRule,denominator:info.reference}} accent={accentColor} onClick={onClick} />;
-}
-
-
-function PresentationKpi({ title, value, detail, color, onClick }: {
-  title: string; value: ReactNode; detail: string; color: string; onClick: () => void;
-}) {
-  return <ExecutiveKpiCard title={title} value={value} subtitle={detail} accent={color} onClick={onClick}
-    info={`${title}. ${detail}. Indicador calculado a partir do snapshot sincronizado do Movidesk/HUB.`}
-    metadata={{source:"Movidesk / HUB",periodRule:"Recorte aplicado à apresentação do cliente."}} />;
-}
-
-function ExecutiveDonutPanel({ title, data, total }: { title: string; data: PieDataItem[]; total: number }) {
-  const safeTotal = Math.max(total, 0);
-  let accumulated = 0;
-  const segments = data.map((item, index) => {
-    const start = safeTotal > 0 ? (accumulated / safeTotal) * 100 : 0;
-    accumulated += item.value;
-    const end = safeTotal > 0 ? (accumulated / safeTotal) * 100 : 0;
-    return `${PIE_COLORS[index % PIE_COLORS.length]} ${start}% ${end}%`;
-  });
-  const chartBackground = segments.length
-    ? `conic-gradient(${segments.join(", ")})`
-    : "#e5e7eb";
-
-  return (
-    <Box sx={{ p: 2, border: "1px solid", borderColor: "divider", borderRadius: 2, minWidth: 0, bgcolor: "background.paper" }}>
-      <Typography sx={{ fontWeight: 850 }}>{title}</Typography>
-      {data.length ? (
-        <Box sx={{ mt: 1.5, display: "grid", gridTemplateColumns: { xs: "1fr", md: "220px minmax(0,1fr)" }, gap: 2.5, alignItems: "center" }}>
-          <Box sx={{ width: 170, height: 170, mx: "auto", borderRadius: "50%", background: chartBackground, position: "relative", printColorAdjust: "exact", WebkitPrintColorAdjust: "exact" }}>
-            <Box sx={{ position: "absolute", inset: 28, borderRadius: "50%", bgcolor: "background.paper", display: "grid", placeContent: "center", textAlign: "center" }}>
-              <Typography sx={{ fontWeight: 900, fontSize: "1.35rem", lineHeight: 1 }}>{safeTotal}</Typography>
-              <Typography variant="caption">total</Typography>
-            </Box>
-          </Box>
-          <CompactPieLegend data={data} />
-        </Box>
-      ) : (
-        <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: "center" }}>Sem dados no recorte.</Typography>
-      )}
-    </Box>
-  );
-}
-
-function ExecutiveBarPanel({ title, data, onClick }: { title: string; data: PieDataItem[]; onClick: (name: string) => void }) {
-  const maximum = Math.max(...data.map((item) => item.value), 1);
-  return (
-    <Box sx={{ p: 2, border: "1px solid", borderColor: "divider", borderRadius: 2, minWidth: 0, bgcolor: "background.paper" }}>
-      <Typography sx={{ fontWeight: 850 }}>{title}</Typography>
-      {data.length ? (
-        <Stack spacing={0.8} sx={{ mt: 1.5 }}>
-          {data.map((item, index) => (
-            <Box key={`${item.name}-${index}`} role={item.name !== "Outros" ? "button" : undefined} tabIndex={item.name !== "Outros" ? 0 : undefined}
-              onClick={() => item.name !== "Outros" && onClick(item.name)}
-              onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && item.name !== "Outros" && onClick(item.name)}
-              sx={{ display: "grid", gridTemplateColumns: { xs: "115px minmax(0,1fr) 30px", sm: "190px minmax(0,1fr) 38px" }, gap: 1, alignItems: "center", cursor: item.name !== "Outros" ? "pointer" : "default" }}>
-              <Typography variant="caption" title={item.name} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textAlign: "right" }}>{item.name}</Typography>
-              <Box sx={{ height: 20, borderRadius: 1, bgcolor: "rgba(0,138,104,.10)", overflow: "hidden" }}>
-                <Box sx={{ width: `${Math.max((item.value / maximum) * 100, item.value > 0 ? 3 : 0)}%`, height: "100%", borderRadius: 1, bgcolor: aliareColors.green, printColorAdjust: "exact", WebkitPrintColorAdjust: "exact" }} />
-              </Box>
-              <Typography variant="caption" sx={{ fontWeight: 850, textAlign: "right" }}>{item.value}</Typography>
-            </Box>
-          ))}
-        </Stack>
-      ) : (
-        <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: "center" }}>Sem dados no recorte.</Typography>
-      )}
-    </Box>
-  );
+function ClientPeriodNote({ title, action, children }: { title: string; action: ReactNode; children: ReactNode }) {
+  return <Box sx={{ p: 1.75, mt: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
+    <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: .75, mb: .5 }}>
+      <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>{title}</Typography>
+      {action}
+    </Stack>
+    <Typography variant="body2" color="text.secondary">{children}</Typography>
+  </Box>;
 }
 
 /* =========================================================
@@ -3142,40 +2213,52 @@ function normalize(
     .toLowerCase();
 }
 
-/* =========================================================
-   PERÍODO
-========================================================= */
-
-function startOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    0,
-    0,
-    0,
-    0
-  );
-
-  return result;
+const clientName = (ticket: Ticket) => ticket.client?.trim() || "Sem cliente";
+const ownerName = (ticket: Ticket) => ticket.owner?.trim() || "Sem responsável";
+function statusName(ticket: Ticket) {
+  const status = ticket.baseStatus;
+  if (isResolvedTicket(ticket)) return "Resolvidos";
+  if (status === "New") return "Novos";
+  if (status === "InAttendance") return "Em atendimento";
+  if (status === "Stopped") return "Parados";
+  return "Outras situações";
 }
 
-function endOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
+function chartParts(rows: PieDataItem[]) {
+  return rows.map((row, index) => ({ ...row, color: PIE_COLORS[index % PIE_COLORS.length]! }));
+}
 
-  result.setHours(
-    23,
-    59,
-    59,
-    999
-  );
+function isResolvedTicket(ticket: Ticket) {
+  return ticket.baseStatus === "Resolved" || ticket.baseStatus === "Closed";
+}
 
-  return result;
+function resolutionRate(rows: Ticket[]) {
+  return rows.length ? Math.round(rows.filter(isResolvedTicket).length / rows.length * 1000) / 10 : null;
+}
+
+const taskId = (ticket: Ticket) => ticket.azureWorkItem?.id ?? ticket.taskNumber;
+const hasTask = (ticket: Ticket) => Boolean(taskId(ticket));
+function taskSummary(rows: Ticket[]) {
+  const tickets = rows.filter(hasTask);
+  const byId = new Map<number, Ticket>();
+  for (const ticket of tickets) {
+    const id = taskId(ticket)!;
+    if (!byId.has(id) || ticket.azureWorkItem) byId.set(id, ticket);
+  }
+  const representatives = [...byId.values()];
+  const tasks = representatives.flatMap(ticket => ticket.azureWorkItem ? [ticket.azureWorkItem] : []);
+  return { tickets, representatives, tasks };
+}
+
+function measuredResolutions(rows: Ticket[]) {
+  const measured = rows.flatMap(ticket => {
+    const minutes = ticketResolutionMinutes(ticket);
+    return minutes === null ? [] : [{ ticket, minutes }];
+  });
+  return {
+    tickets: measured.map(item => item.ticket),
+    averageMinutes: measured.length ? Math.round(measured.reduce((sum, item) => sum + item.minutes, 0) / measured.length) : null,
+  };
 }
 
 /* =========================================================

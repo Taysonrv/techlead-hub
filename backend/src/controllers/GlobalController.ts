@@ -8,6 +8,7 @@ import { azureOperationalScope, ticketOperationalScope } from "../domain/Operati
 import { SimerMapService } from "../services/SimerMapService";
 import { SystemRuleService } from "../services/SystemRuleService";
 import { investigationIntelligenceService } from "../services/InvestigationIntelligenceService";
+import { hasInvestigationValue, investigationService } from "../domain/TicketInvestigation";
 import { calendarMeetingService } from "../services/CalendarMeetingService";
 
 
@@ -319,132 +320,143 @@ export class GlobalController {
 
   investigate = async (req: Request, res: Response) => {
     const raw = typeof req.query.q === "string" ? req.query.q.trim() : "";
-    const numeric = Number(raw.replace(/^#/, ""));
-    if (!raw || !Number.isSafeInteger(numeric)) return res.status(400).json({ message: "Informe o número do atendimento Movidesk." });
+    const reference = /^#?\s*(\d{1,10})$/.exec(raw);
+    const movideskId = Number(reference?.[1]);
+    if (!reference || movideskId < 1 || movideskId > 2_147_483_647) {
+      return res.status(400).json({ message: "Informe um número válido de atendimento Movidesk." });
+    }
 
     const ticket = await prisma.ticket.findFirst({
-      where: scopedTicketWhere({ movideskId: numeric }),
+      where: scopedTicketWhere({ movideskId }),
       select: {
-        movideskId: true, subject: true, status: true, baseStatus: true, category: true, cause: true, urgency: true,
+        movideskId: true, subject: true, status: true, category: true, cause: true, causeDetail: true, urgency: true,
         client: true, owner: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
-        createdDate: true, lastUpdate: true, resolvedDate: true, taskNumber: true, taskStatus: true, taskTitle: true,
-        registeredVersion: true, deliveredVersion: true,
+        createdDate: true, firstResponseDate: true, lastUpdate: true, resolvedDate: true, closedDate: true,
+        reopenedDate: true, canceledDate: true,
+        taskNumber: true, taskStatus: true, registeredVersion: true, deliveredVersion: true,
       },
     });
-    if (!ticket) return res.status(404).json({ message: "Atendimento não encontrado na base local." });
+    if (!ticket) return res.status(404).json({ message: "Atendimento não encontrado na carteira SIMER sincronizada." });
 
-    const serviceValues = [ticket.serviceThirdLevel, ticket.serviceSecondLevel, ticket.serviceFirstLevel, ticket.service].filter((v): v is string => Boolean(v?.trim()));
-    const words = ticket.subject.normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\W+/).filter((w) => w.length >= 5).slice(0, 5);
-    const similarOr: any[] = [
-      ...(ticket.client ? [{ client: { equals: ticket.client, mode: "insensitive" as const } }] : []),
-      ...(serviceValues.length ? serviceValues.map((value) => ({ serviceThirdLevel: { equals: value, mode: "insensitive" as const } })) : []),
-      ...words.map((word) => ({ subject: { contains: word, mode: "insensitive" as const } })),
+    const service = investigationService(ticket);
+    const similar = await investigationIntelligenceService.findSimilar(ticket);
+    const [workItems, intelligence] = await Promise.all([
+      investigationIntelligenceService.findWorkItems(ticket, similar),
+      investigationIntelligenceService.analyze(ticket, similar),
+    ]);
+    const directTasks = workItems.filter(item => item.direct);
+    const missingTask = Boolean(ticket.taskNumber && !directTasks.some(item => item.id === ticket.taskNumber));
+    const canReadKnowledge = hasRoutinePermission(req as AuthenticatedRequest, "known-problems");
+    const technicalText = [ticket.subject, service, ...directTasks.slice(0, 3).map(item => item.title)]
+      .filter(Boolean).join(" ");
+    const mapService = new SimerMapService();
+    const ruleService = new SystemRuleService();
+    const [mapResult, ruleResult, knowledgeResult] = await Promise.allSettled([
+      mapService.context(technicalText, 12),
+      ruleService.search(technicalText, 10),
+      canReadKnowledge ? investigationIntelligenceService.findKnownProblems(movideskId, directTasks.map(item => item.id)) : [],
+    ]);
+    const referencesUnavailable = [
+      ...(mapResult.status === "rejected" ? ["Mapa SIMER"] : []),
+      ...(ruleResult.status === "rejected" ? ["Regras do Sistema"] : []),
+      ...(knowledgeResult.status === "rejected" ? ["Problemas conhecidos"] : []),
     ];
-    const candidates = similarOr.length ? await prisma.ticket.findMany({
-      where: scopedTicketWhere({ AND: [ticketOperationalScope(), { movideskId: { not: ticket.movideskId } }, { isDeleted: false }, { OR: similarOr }] }),
-      select: { movideskId: true, subject: true, client: true, category: true, cause: true, status: true, service: true, serviceThirdLevel: true, taskNumber: true, deliveredVersion: true, createdDate: true },
-      orderBy: { createdDate: "desc" }, take: 80,
-    }) : [];
-
-    const norm=(v:string|null|undefined)=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
-    const targetWords=new Set(words.map(norm));
-    const similar=candidates.map((item)=>{
-      let score=0; const reasons:string[]=[]; const signals:Array<{key:string;label:string;weight:number;matched:boolean;detail?:string}>=[];
-      const add=(key:string,label:string,weight:number,matched:boolean,detail?:string)=>{signals.push({key,label,weight,matched,detail});if(matched){score+=weight;reasons.push(label.toLowerCase());}};
-      add("client","Mesmo cliente",15,Boolean(ticket.client&&norm(item.client)===norm(ticket.client)),item.client??undefined);
-      const targetService=norm(serviceValues[0]); const itemService=norm(item.serviceThirdLevel||item.service);
-      add("service","Mesmo serviço",30,Boolean(targetService&&itemService===targetService),item.serviceThirdLevel||item.service||undefined);
-      add("category","Mesma categoria",15,Boolean(ticket.category&&norm(item.category)===norm(ticket.category)),item.category??undefined);
-      add("cause","Mesma causa",10,Boolean(ticket.cause&&norm(item.cause)===norm(ticket.cause)),item.cause??undefined);
-      add("version","Mesma versão",10,Boolean(ticket.deliveredVersion&&norm(item.deliveredVersion)===norm(ticket.deliveredVersion)),item.deliveredVersion??undefined);
-      const common=[...targetWords].filter((word)=>norm(item.subject).includes(word)).length;
-      const subjectWeight=Math.min(20,common*5); signals.push({key:"subject",label:"Termos do assunto",weight:subjectWeight,matched:common>0,detail:common?`${common} termo(s) em comum`:undefined}); if(common){score+=subjectWeight;reasons.push(`${common} termo(s) do assunto`);}
-      const matchedWeight=signals.filter(x=>x.matched).reduce((sum,x)=>sum+x.weight,0);
-      return {...item,score,reasons,signals,explanation:{matchedSignals:signals.filter(x=>x.matched).length,matchedWeight,maxWeight:100}};
-    }).filter((item)=>item.score>=15).sort((a,b)=>b.score-a.score||b.createdDate.getTime()-a.createdDate.getTime()).slice(0,12);
-
-    const workItemIds=[ticket.taskNumber,...similar.map((x)=>x.taskNumber)].filter((v):v is number=>Number.isInteger(v));
-    const workItems=workItemIds.length?await prisma.azureWorkItem.findMany({where:scopedAzureWhere({AND:[azureOperationalScope(),{id:{in:[...new Set(workItemIds)]}}]}),select:{id:true,title:true,workItemType:true,state:true,client:true,module:true,process:true,registeredVersion:true,deliveredVersion:true,azureCreatedAt:true,activatedAt:true,stateChangedAt:true,azureChangedAt:true,azureClosedAt:true,remoteUrl:true}}):[];
-    const timeline=[
-      {date:ticket.createdDate,kind:"ticket-opened",title:`Atendimento #${ticket.movideskId} aberto`,source:"Movidesk",status:ticket.status,path:`/tickets?movidesk=${ticket.movideskId}`},
-      ...(ticket.lastUpdate?[{date:ticket.lastUpdate,kind:"ticket-updated",title:"Última atualização do atendimento",source:"Movidesk",status:ticket.status,path:`/tickets?movidesk=${ticket.movideskId}`}]:[]),
-      ...(ticket.resolvedDate?[{date:ticket.resolvedDate,kind:"ticket-resolved",title:"Atendimento resolvido",source:"Movidesk",status:"Resolvido",path:`/tickets?movidesk=${ticket.movideskId}`}]:[]),
-      ...workItems.flatMap(x=>{
-        const path=`${workItemPath(x.workItemType)}?task=${x.id}`;
-        const version=x.deliveredVersion??x.registeredVersion??null;
-        return [
-          ...(x.azureCreatedAt?[{date:x.azureCreatedAt,kind:"azure-created",title:`${x.workItemType} #${x.id} criada`,source:"Azure DevOps",status:x.state,path,version:null}]:[]),
-          ...(x.activatedAt?[{date:x.activatedAt,kind:"azure-activated",title:`${x.workItemType} #${x.id} ativada`,source:"Azure DevOps",status:x.state,path,version:null}]:[]),
-          ...(x.stateChangedAt?[{date:x.stateChangedAt,kind:"azure-state",title:`${x.workItemType} #${x.id} movimentada`,source:"Azure DevOps",status:x.state,path,version:null}]:[]),
-          ...(x.azureClosedAt?[{date:x.azureClosedAt,kind:"azure-closed",title:`${x.workItemType} #${x.id} concluída`,source:"Azure DevOps",status:x.state,path,version}]:[]),
-          ...(!x.azureClosedAt&&x.azureChangedAt?[{date:x.azureChangedAt,kind:"azure-updated",title:`${x.workItemType} #${x.id} atualizada`,source:"Azure DevOps",status:x.state,path,version}]:[])
-        ];
-      }),
-    ].sort((a,b)=>a.date.getTime()-b.date.getTime());
-
-    const completeness=[ticket.client,ticket.category,ticket.owner,serviceValues[0],ticket.taskNumber||"no-task"].filter(Boolean).length;
-    const technicalText=[ticket.subject,ticket.category,ticket.cause,...serviceValues,...workItems.map(x=>x.title)].filter(Boolean).join(" ");
-    const mapService=new SimerMapService(); const ruleService=new SystemRuleService();
-    const [mapItems,ruleItems]=await Promise.all([mapService.context(technicalText,18),ruleService.search(technicalText,18)]);
-    const correlations=await ruleService.correlate(technicalText,mapItems,12);
-    const evidence=correlations.slice(0,10).map((item:any)=>({
-      id:item.id, title:item.nodeText??item.name??item.path, path:item.path??null, mapName:item.mapName??null,
-      score:item.correlationScore??item.score??0, kind:item.nodeKind??"regra",
+    const mapItems = mapResult.status === "fulfilled" ? mapResult.value : [];
+    const ruleItems = ruleResult.status === "fulfilled" ? ruleResult.value : [];
+    const knownProblems = knowledgeResult.status === "fulfilled" ? knowledgeResult.value : [];
+    const correlations = mapItems.length && ruleItems.length ? await ruleService.correlate(technicalText, mapItems, 10) : [];
+    const evidence = (correlations.length ? correlations : mapItems).slice(0, 10).map(item => ({
+      id: item.id, title: item.nodeText ?? item.path, path: item.path ?? null, mapName: item.mapName ?? null,
+      score: item.correlationScore ?? item.score ?? 0, kind: item.nodeKind ?? "Mapa SIMER",
+      matchedTerms: item.correlationTerms ?? item.matchedTerms ?? [],
     }));
-    const anomalies:string[]=[];
-    if(similar.filter(x=>x.score>=45).length>=3) anomalies.push(`${similar.filter(x=>x.score>=45).length} casos possuem correlação forte com este atendimento.`);
-    if(ticket.taskNumber&&!workItems.some(x=>x.id===ticket.taskNumber)) anomalies.push("O atendimento possui número de Task, mas o Work Item não foi localizado na base Azure.");
-    if(!serviceValues[0]) anomalies.push("Serviço não classificado; a investigação técnica pode perder precisão.");
-    if(mapItems.length&&!ruleItems.length) anomalies.push("Há evidências no Mapa SIMER, mas nenhuma Regra do Sistema foi correlacionada.");
-    const intelligence=await investigationIntelligenceService.analyze(ticket,similar);
-    intelligence.signals.forEach(signal=>{if(signal.severity==="warning"&&!anomalies.includes(signal.detail))anomalies.push(signal.detail)});
-    const strongCases=similar.filter(x=>x.score>=45);
-    const strongClients=new Set(strongCases.map(x=>norm(x.client)).filter(Boolean));
-    const knownProblemCandidate={
-      eligible:strongCases.length>=3,
-      level:strongCases.length>=6&&strongClients.size>=2?"high":strongCases.length>=3?"medium":"low",
-      strongCases:strongCases.length,
-      clients:strongClients.size,
-      rationale:strongCases.length>=3
-        ? `${strongCases.length} caso(s) com correlação forte${strongClients.size>=2?` em ${strongClients.size} clientes`:""}; recomenda-se revisão humana antes de registrar como Problema Conhecido.`
-        : "A recorrência atual ainda não atingiu o critério mínimo de 3 casos com correlação forte.",
-      suggestedTitle:ticket.subject,
-      path:`/problemas-conhecidos?q=${encodeURIComponent(ticket.subject)}`,
-    };
-    const anomalyRadar=[
-      {key:"recurrence",label:"Recorrência forte",value:strongCases.length,status:strongCases.length>=3?"attention":"normal",detail:"Casos semelhantes com score de correlação ≥45."},
-      {key:"cross-client",label:"Transversalidade",value:strongClients.size,status:strongClients.size>=2?"attention":"normal",detail:"Quantidade de clientes distintos nos casos de correlação forte."},
-      {key:"version",label:"Concentração por versão",value:intelligence.versionSignal?.cases??0,status:intelligence.versionSignal?"attention":"normal",detail:intelligence.versionSignal?.text??"Sem concentração de versão suficiente no recorte."},
-      {key:"client-volume",label:"Pulso do cliente",value:intelligence.clientDna.serviceCases,status:intelligence.clientDna.serviceCases>=5?"attention":"normal",detail:`${intelligence.clientDna.serviceCases} ticket(s) do cliente no serviço atual no recorte analisado.`},
-      {key:"data-quality",label:"Qualidade do contexto",value:Math.round((completeness/5)*100),status:completeness<4?"attention":"normal",detail:"Completude de cliente, categoria, responsável, serviço e vínculo de desenvolvimento."},
+
+    const timeline: Array<{
+      date: Date; kind: string; title: string; source: string; path: string; status?: string; version?: string | null;
+    }> = [];
+    const ticketPath = `/operacao/tickets?movidesk=${movideskId}`;
+    const ticketStages = [
+      { date: ticket.createdDate, kind: "ticket-opened", title: "Atendimento aberto" },
+      { date: ticket.firstResponseDate, kind: "ticket-first-response", title: "Primeira resposta" },
+      { date: ticket.resolvedDate, kind: "ticket-resolved", title: "Atendimento resolvido" },
+      { date: ticket.closedDate, kind: "ticket-closed", title: "Atendimento fechado" },
+      { date: ticket.reopenedDate, kind: "ticket-reopened", title: "Atendimento reaberto" },
+      { date: ticket.canceledDate, kind: "ticket-canceled", title: "Atendimento cancelado" },
     ];
-    const technicalDna={
-      product:"SIMER",
-      client:ticket.client??null,
-      category:ticket.category??null,
-      cause:ticket.cause??null,
-      service:serviceValues[0]??null,
-      subject:ticket.subject,
-      version:ticket.deliveredVersion??ticket.registeredVersion??null,
-      task:ticket.taskNumber??null,
-      taskStatus:ticket.taskStatus??null,
-      recurrence:strongCases.length>=6?"alta":strongCases.length>=3?"moderada":strongCases.length?"baixa":"não detectada",
-      crossClient:strongClients.size>=2,
-      knownProblemCandidate:knownProblemCandidate.eligible,
-      evidenceCount:evidence.length,
-      ruleCount:ruleItems.length,
+    for (const stage of ticketStages) {
+      if (stage.date) timeline.push({ ...stage, date: stage.date, source: "Movidesk", path: ticketPath });
+    }
+    if (ticket.lastUpdate && !ticketStages.some(stage => stage.date?.getTime() === ticket.lastUpdate?.getTime())) {
+      timeline.push({ date: ticket.lastUpdate, kind: "ticket-updated", title: "Última atualização do atendimento", source: "Movidesk", status: ticket.status, path: ticketPath });
+    }
+    for (const item of directTasks) {
+      const path = `${workItemPath(item.workItemType)}?task=${item.id}`;
+      const stages = [
+        { date: item.azureCreatedAt, kind: "azure-created", title: `Tarefa #${item.id} criada` },
+        { date: item.activatedAt, kind: "azure-activated", title: `Tarefa #${item.id} ativada` },
+        { date: item.azureClosedAt, kind: "azure-closed", title: `Tarefa #${item.id} encerrada`, version: item.deliveredVersion },
+      ];
+      for (const stage of stages) {
+        if (stage.date) timeline.push({ ...stage, date: stage.date, source: "Azure DevOps", path });
+      }
+      const changedAt = item.stateChangedAt ?? item.azureChangedAt;
+      if (changedAt && !stages.some(stage => stage.date?.getTime() === changedAt.getTime())) {
+        timeline.push({ date: changedAt, kind: "azure-updated", title: `Movimentação registrada na tarefa #${item.id}`, source: "Azure DevOps", path });
+      }
+    }
+    timeline.sort((left, right) => left.date.getTime() - right.date.getTime());
+
+    const checks = { client: hasInvestigationValue(ticket.client), category: hasInvestigationValue(ticket.category), owner: hasInvestigationValue(ticket.owner), service: Boolean(service) };
+    const quality = { score: 25 * Object.values(checks).filter(Boolean).length, checks };
+    const diagnosticPlan: Array<{
+      key: string; title: string; status: "ready" | "attention" | "neutral"; detail: string;
+      section: "diagnosis" | "cases" | "links" | "references" | "record";
+    }> = [];
+
+    if (knownProblems[0]) diagnosticPlan.push({
+      key: "knowledge", title: "Conferir o problema conhecido vinculado", status: "ready", section: "references",
+      detail: `#${knownProblems[0].id} · ${knownProblems[0].title}. Compare o sintoma registrado com o que acontece neste atendimento.`,
+    });
+    if (missingTask) diagnosticPlan.push({
+      key: "development", title: "Validar o vínculo com o Azure", status: "attention", section: "links",
+      detail: `Confira a tarefa #${ticket.taskNumber} no Movidesk e na base sincronizada antes de avaliar uma entrega.`,
+    });
+    if (quality.score < 100) diagnosticPlan.push({
+      key: "classification", title: "Completar o contexto do atendimento", status: "attention", section: "diagnosis",
+      detail: "Confira os campos pendentes do cadastro para direcionar a busca pelo cenário correto.",
+    });
+    if (directTasks.some(item => item.deliveredVersion?.trim())) diagnosticPlan.push({
+      key: "version", title: "Comparar a versão em uso com a entrega", status: "ready", section: "links",
+      detail: "Confirme a versão do ambiente onde o sintoma ocorre e compare com a entrega registrada no Azure.",
+    });
+    if (intelligence.recurrence.strongCases) diagnosticPlan.push({
+      key: "history", title: "Comparar a reprodução entre chamados", status: "ready", section: "cases",
+      detail: "Compare os casos mais próximos e verifique se o sintoma se repete nas mesmas condições.",
+    });
+    if (ruleItems.length || evidence.length) diagnosticPlan.push({
+      key: "rule", title: "Confrontar o comportamento com a regra", status: "ready", section: "references",
+      detail: "Compare a etapa executada, a condição de entrada e o resultado esperado nas referências do SIMER.",
+    });
+    diagnosticPlan.push({
+      key: "reproduction", title: "Registrar o cenário de reprodução", status: "neutral", section: "record",
+      detail: "Anote o caminho da tela, a versão em uso, os passos e o que o sistema deveria fazer.",
+    });
+
+    const knownProblemCandidate = {
+      eligible: canReadKnowledge && knowledgeResult.status === "fulfilled" && !knownProblems.length && intelligence.recurrence.strongCases >= 3,
+      rationale: `${intelligence.recurrence.strongCases} casos próximos. Revise se compartilham o mesmo sintoma antes de registrar uma ocorrência.`,
+      path: `/problemas-conhecidos?q=${encodeURIComponent(ticket.subject)}`,
     };
-    const diagnosticPlan=[
-      {key:"classification",title:"Validar classificação",status:ticket.category&&serviceValues[0]?"ready":"attention",detail:ticket.category&&serviceValues[0]?"Categoria e Serviço disponíveis para confronto.":"Categoria ou Serviço incompleto; revisar antes de concluir a causa."},
-      {key:"rule",title:"Confrontar Regra do Sistema",status:ruleItems.length||evidence.length?"ready":"attention",detail:ruleItems.length||evidence.length?`${ruleItems.length} regra(s) e ${evidence.length} evidência(s) técnica(s) correlacionadas.`:"Nenhuma regra/evidência correlacionada automaticamente."},
-      {key:"history",title:"Comparar recorrências",status:similar.length?"ready":"neutral",detail:similar.length?`${similar.length} caso(s) semelhante(s) localizado(s).`:"Sem recorrência relevante no recorte atual."},
-      {key:"development",title:"Validar desenvolvimento",status:ticket.taskNumber?"ready":"neutral",detail:ticket.taskNumber?`Task #${ticket.taskNumber} vinculada ao atendimento.`:"Atendimento sem Task vinculada."},
-      {key:"data",title:"Validar dados no banco",status:"neutral",detail:"Use consultas somente leitura e parametrizadas para confirmar a evidência funcional antes de qualquer intervenção."},
-    ];
+
     return res.json({
-      ticket, workItems, similar, timeline, evidence, ruleItems:ruleItems.slice(0,10), anomalies, diagnosticPlan, intelligence, technicalDna, knownProblemCandidate, anomalyRadar,
-      quality: { score: Math.round((completeness/5)*100), checks: { client:Boolean(ticket.client), category:Boolean(ticket.category), owner:Boolean(ticket.owner), service:Boolean(serviceValues[0]), developmentLink:Boolean(ticket.taskNumber) } },
-      summary: { similarCases: similar.length, relatedWorkItems: workItems.length, technicalEvidence:evidence.length, rules:ruleItems.length, service: serviceValues[0]??null, version: ticket.deliveredVersion??ticket.registeredVersion??null },
+      ticket, workItems: workItems.map(item => ({ ...item, path: `${workItemPath(item.workItemType)}?task=${item.id}` })),
+      similar, timeline, evidence, ruleItems, knownProblems, referencesUnavailable, diagnosticPlan, intelligence,
+      knownProblemCandidate, quality,
+      summary: {
+        similarCases: similar.length, relatedWorkItems: workItems.length, directWorkItems: directTasks.length,
+        technicalEvidence: evidence.length, rules: ruleItems.length, service, version: ticket.deliveredVersion ?? ticket.registeredVersion,
+        missingTask,
+      },
     });
   };
 

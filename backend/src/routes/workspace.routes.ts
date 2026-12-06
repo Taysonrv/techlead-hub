@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { WorkspaceController } from "../controllers/WorkspaceController";
-import { requirePermission } from "../middlewares/roleMiddleware";
+import { requirePermission, requireRoles } from "../middlewares/roleMiddleware";
 
 const workspaceRoutes = Router();
 const controller = new WorkspaceController();
@@ -11,5 +11,9 @@ workspaceRoutes.patch("/my-operation/tickets/:id/status", requirePermission("my-
 workspaceRoutes.get("/technical-leadership", requirePermission("technical-leadership"), controller.technicalLeadership);
 workspaceRoutes.get("/analyst-time-productivity", requirePermission("performance"), controller.analystTimeProductivity);
 workspaceRoutes.get("/data-quality", requirePermission("data-quality"), controller.dataQuality);
+workspaceRoutes.get("/data-quality/weekly-review", requirePermission("data-quality"), controller.weeklyQualityReview);
+workspaceRoutes.get("/data-quality/weekly-review/schedule", requirePermission("data-quality"), controller.weeklyQualitySchedule);
+workspaceRoutes.put("/data-quality/weekly-review/schedule", requirePermission("data-quality"),
+  requireRoles("ADMIN", "COORDENADOR"), controller.updateWeeklyQualitySchedule);
 
 export { workspaceRoutes };

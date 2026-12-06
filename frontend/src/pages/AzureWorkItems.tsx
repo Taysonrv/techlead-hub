@@ -1,4 +1,4 @@
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
+import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
 import {
@@ -15,7 +15,6 @@ import {
   CircularProgress,
   Collapse,
   Divider,
-  Drawer,
   FormControl,
   IconButton,
   InputLabel,
@@ -39,7 +38,6 @@ import {
   AssignmentOutlined,
   BlockOutlined,
   BugReportOutlined,
-  CloseOutlined,
   ExpandMoreOutlined,
   InfoOutlined,
   HistoryOutlined,
@@ -90,8 +88,10 @@ import {
 import { subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { PageHeader } from "../components/PageHeader";
 import { CorrectionMonthlyPanel } from "../components/CorrectionMonthlyPanel";
+import { EvolutionCoverageButton } from "../components/EvolutionCoverageButton";
 import { ExecutiveSection } from "../components/ExecutiveSection";
 import { useTheme } from "@mui/material/styles";
+import { useAuth } from "../context/AuthContext";
 
 /*
  * Compatibilidade com a versão do MUI usada pelo projeto:
@@ -372,6 +372,7 @@ type PieDataItem = {
 const PAGE_SIZE =
   25;
 
+const ALL_SIMER_CLIENTS_LABEL = "Todos da carteira SIMER";
 
 const PIPELINE_STAGES: PipelineStage[] = [
   {
@@ -1237,6 +1238,7 @@ export function AzureWorkItems({
   type,
 }: Props) {
   const navigate = useNavigate();
+  const { isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [
@@ -1484,6 +1486,9 @@ export function AzureWorkItems({
     type ===
     "APOIO";
 
+  const isEvolution = type === "Evolução";
+  const clientOptions = filters?.clients ?? [];
+
   const title =
     isCorrection
       ? "Painel de Tasks de Correções"
@@ -1503,7 +1508,7 @@ export function AzureWorkItems({
       ? "Visão confiável e rastreável das Correções Clientes, com acompanhamento operacional e apuração do report mensal."
       : isSupport
         ? "Visão operacional e gerencial dos APOIOs vinculados aos atendimentos do Movidesk."
-        : "Visão operacional e gerencial das evoluções do SIMER sincronizadas com o Azure DevOps.";
+        : "Evoluções sincronizadas do Azure DevOps com cliente principal da carteira SIMER, de qualquer criador.";
 
   /* =======================================================
      CARREGAMENTO
@@ -2665,10 +2670,15 @@ export function AzureWorkItems({
           description={subtitle}
           meta={isCorrection
             ? "Report de Correções Clientes · apuração por snapshots e histórico do Azure DevOps"
-            : <>{formatNumber(summary?.total)} Work Item(s) sincronizado(s) • Dados locais sincronizados com Azure DevOps</>}
-          action={isCorrection
-            ? undefined
-            : <Button variant="outlined" disabled={refreshing} startIcon={refreshing ? <CircularProgress size={15} /> : <RefreshOutlined />} onClick={() => void loadAll()}>{refreshing ? "Atualizando" : "Recarregar"}</Button>}
+            : isEvolution
+              ? summary && `${formatNumber(summary.total)} evoluções no recorte atual`
+              : <>{formatNumber(summary?.total)} Work Item(s) sincronizado(s) • Dados locais sincronizados com Azure DevOps</>}
+          action={!isCorrection && (
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+              {isEvolution && isAdmin && <EvolutionCoverageButton />}
+              <Button variant="outlined" disabled={refreshing} startIcon={refreshing ? <CircularProgress size={15} /> : <RefreshOutlined />} onClick={() => void loadAll()}>{refreshing ? "Atualizando" : "Recarregar"}</Button>
+            </Stack>
+          )}
         />
 
         {error && (
@@ -3434,34 +3444,15 @@ export function AzureWorkItems({
 
                 <Autocomplete
                   size="small"
-                  options={
-                    filters?.clients ??
-                    []
-                  }
-                  value={
-                    client ||
-                    null
-                  }
-                  onChange={(
-                    _event,
-                    value,
-                  ) => {
-                    setPage(
-                      1,
-                    );
-
-                    setClient(
-                      value ??
-                      "",
-                    );
+                  options={isEvolution ? [ALL_SIMER_CLIENTS_LABEL, ...clientOptions] : clientOptions}
+                  value={client || (isEvolution ? ALL_SIMER_CLIENTS_LABEL : null)}
+                  disableClearable={isEvolution && !client}
+                  onChange={(_event, value) => {
+                    setPage(1);
+                    setClient(value === ALL_SIMER_CLIENTS_LABEL ? "" : value ?? "");
                   }}
-                  renderInput={(
-                    params,
-                  ) => (
-                    <TextField
-                      {...params}
-                      label="Cliente"
-                    />
+                  renderInput={params => (
+                    <TextField {...params} label={isEvolution ? "Cliente da carteira SIMER" : "Cliente"} />
                   )}
                 />
 
@@ -4098,7 +4089,8 @@ export function AzureWorkItems({
                                   5,
                               }}
                             >
-                              Nenhum Work Item encontrado para os filtros selecionados.
+                              {isEvolution ? "Nenhuma evolução encontrada para os filtros selecionados."
+                                : "Nenhum Work Item encontrado para os filtros selecionados."}
                             </TableCell>
                           </TableRow>
                         )}
@@ -4123,17 +4115,11 @@ export function AzureWorkItems({
                         "space-between",
                     }}
                   >
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                    >
-                      Página{" "}
-                      {list?.page ??
-                        1}{" "}
-                      de{" "}
-                      {list?.totalPages ??
-                        0}
-                    </Typography>
+                    {list && list.totalPages > 0 && (
+                      <Typography variant="caption" color="text.secondary">
+                        Página {list.page} de {list.totalPages}
+                      </Typography>
+                    )}
 
                     {(
                       list?.totalPages ??
@@ -4194,8 +4180,7 @@ export function AzureWorkItems({
           DRAWER DE DETALHE
       =================================================== */}
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={
           drawerOpen
         }
@@ -4203,77 +4188,25 @@ export function AzureWorkItems({
           closeDetail
         }
         ModalProps={{ disableEnforceFocus: true }}
-        slotProps={{ paper: { sx: detailDrawerPaperSx } }}
-      >
-        <Stack
-          sx={{
-            height:
-              "100%",
-          }}
-        >
-          <Box
-            sx={{
-              px: 2,
-              py: 1.35,
-              borderBottom:
-                "1px solid",
-              borderColor:
-                "divider",
-              position:
-                "sticky",
-              top:
-                0,
-              bgcolor:
-                "background.paper",
-              zIndex:
-                2,
-            }}
-          >
-            <Stack
-              direction="row"
-              spacing={1}
-              alignItems="center"
-              justifyContent="space-between"
-            >
-              <Box
-                sx={{
-                  minWidth:
-                    0,
-                }}
-              >
-                <Typography variant="overline" color="primary.main" sx={{ fontWeight: 900, fontSize: ".68rem", lineHeight: 1.2 }}>
-                  {selectedWorkItem?.workItemType ??
-                    type}
-                  {selectedWorkItem
-                    ? ` #${selectedWorkItem.id}`
-                    : ""}
-                </Typography>
-
-                <Typography
-                  variant="subtitle1"
-                  sx={{
-                    mt: .35,
-                    fontWeight: 850,
-                    fontSize: "1.08rem",
-                    lineHeight: 1.2,
-                    letterSpacing: "-.015em",
-                  }}
-                >
-                  {selectedWorkItem?.title ??
-                    "Carregando tarefa..."}
-                </Typography>
+        eyebrow={(selectedWorkItem?.workItemType ?? type) + (selectedWorkItem ? " #" + selectedWorkItem.id : "")}
+        title={selectedWorkItem?.title ?? "Carregando tarefa…"}
+        footer={selectedWorkItem && (
+            <Box>
+              <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 900, fontSize: ".65rem", lineHeight: 1 }}>Ações</Typography>
+              <Box sx={{ mt: .45, display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: .75 }}>
+                <Button size="small" fullWidth variant="outlined" startIcon={<ShareOutlined fontSize="small" />} sx={{ minHeight: 34, py: .4, fontSize: ".78rem" }} onClick={() => {
+                  const value = selectedWorkItem.workItemType.toLocaleLowerCase("pt-BR");
+                  const route = value.includes("apoio") ? "/apoios" : value.includes("evolu") ? "/evolucoes" : "/correcoes";
+                  window.dispatchEvent(new CustomEvent("techlead-hub:share-chat", { detail: { label: selectedWorkItem.workItemType, recordId: selectedWorkItem.id, title: selectedWorkItem.title, client: selectedWorkItem.client, status: selectedWorkItem.state, path: `${route}?task=${selectedWorkItem.id}` } }));
+                }}>Compartilhar</Button>
+                {selectedWorkItem.azureWebUrl && <Button size="small" fullWidth variant="outlined" startIcon={<OpenInNewOutlined fontSize="small" />} sx={{ minHeight: 34, py: .4, fontSize: ".78rem" }} component="a" href={selectedWorkItem.azureWebUrl} target="_blank" rel="noopener noreferrer">Abrir origem</Button>}
               </Box>
-
-              <IconButton
-                size="small"
-                aria-label="Fechar detalhes"
-                onClick={
-                  closeDetail
-                }
-              >
-                <CloseOutlined />
-              </IconButton>
-            </Stack>
+              <Button size="small" startIcon={<TaskAltOutlined />} onClick={closeDetail} sx={{ mt: .25, px: .6, minHeight: 28, alignSelf: "flex-start", fontSize: ".76rem" }}>Voltar à lista</Button>
+            </Box>
+          )}
+      >
+        <Stack spacing={1.5}>
+          <Box>
 
             {selectedWorkItem && (
               <Button size="small" sx={{ mt: .85, mb: .3, py: .55, px: 1.2, fontWeight: 800 }} variant={followedTasks.has(selectedWorkItem.id) ? "contained" : "outlined"}
@@ -4352,18 +4285,7 @@ export function AzureWorkItems({
             )}
           </Box>
 
-          <Box
-            sx={{
-              flex:
-                1,
-              overflowY:
-                "auto",
-              px:
-                2.5,
-              py:
-                2,
-            }}
-          >
+          <Box sx={{ minWidth: 0 }}>
             {detailLoading && (
               <Box
                 sx={{
@@ -5119,33 +5041,8 @@ export function AzureWorkItems({
             )}
           </Box>
 
-          {selectedWorkItem && (
-            <Box
-              sx={{
-                px: 2,
-                py: 1,
-                borderTop:
-                  "1px solid",
-                borderColor:
-                  "divider",
-                bgcolor:
-                  "background.paper",
-              }}
-            >
-              <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 900, fontSize: ".65rem", lineHeight: 1 }}>Ações</Typography>
-              <Box sx={{ mt: .45, display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: .75 }}>
-                <Button size="small" fullWidth variant="outlined" startIcon={<ShareOutlined fontSize="small" />} sx={{ minHeight: 34, py: .4, fontSize: ".78rem" }} onClick={() => {
-                  const value = selectedWorkItem.workItemType.toLocaleLowerCase("pt-BR");
-                  const route = value.includes("apoio") ? "/apoios" : value.includes("evolu") ? "/evolucoes" : "/correcoes";
-                  window.dispatchEvent(new CustomEvent("techlead-hub:share-chat", { detail: { label: selectedWorkItem.workItemType, recordId: selectedWorkItem.id, title: selectedWorkItem.title, client: selectedWorkItem.client, status: selectedWorkItem.state, path: `${route}?task=${selectedWorkItem.id}` } }));
-                }}>Compartilhar</Button>
-                {selectedWorkItem.azureWebUrl && <Button size="small" fullWidth variant="outlined" startIcon={<OpenInNewOutlined fontSize="small" />} sx={{ minHeight: 34, py: .4, fontSize: ".78rem" }} component="a" href={selectedWorkItem.azureWebUrl} target="_blank" rel="noopener noreferrer">Abrir origem</Button>}
-              </Box>
-              <Button size="small" startIcon={<TaskAltOutlined />} onClick={closeDetail} sx={{ mt: .25, px: .6, minHeight: 28, alignSelf: "flex-start", fontSize: ".76rem" }}>Voltar à lista</Button>
-            </Box>
-          )}
         </Stack>
-      </Drawer>
+      </DetailDrawer>
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { AnalyticalLinePlot } from "./AnalyticalLinePlot";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   Box, Button, IconButton, Stack, Tooltip, Typography,
 } from "@mui/material";
@@ -7,13 +7,23 @@ import ListAltOutlined from "@mui/icons-material/ListAltOutlined";
 
 type Part={name:string;value:number;color:string};
 type Series={key:string;name:string;color:string};
-type Period={month:string;[key:string]:string|number};
-type Props={title:string;description:string;embedded?:boolean};
+type Period={month:string;[key:string]:string|number|null};
+type Props={title:string;description:string;embedded?:boolean;action?:ReactNode};
 
 const readable=(count:number)=>count.toLocaleString("pt-BR");
 const percent=(part:number,total:number)=>total>0?(100*part/total).toLocaleString("pt-BR",{maximumFractionDigits:1})+"%":"0%";
 const surface={minWidth:0,p:2.25,border:"1px solid",borderColor:"divider",borderRadius:3,backgroundColor:"background.paper"};
 const empty=<Box sx={{minHeight:160,display:"grid",placeItems:"center"}}><Typography variant="body2" color="text.secondary">Nenhum campo selecionado ou sem dados para este período.</Typography></Box>;
+
+function ChartHeading({title,description,action}:Props){
+  return <>
+    {action ? <Stack direction="row" useFlexGap sx={{justifyContent:"space-between",alignItems:"flex-start",gap:.65,flexWrap:"wrap"}}>
+      {title&&<Typography variant="subtitle1" sx={{fontWeight:750}}>{title}</Typography>}
+      {action}
+    </Stack> : title && <Typography variant="subtitle1" sx={{fontWeight:750}}>{title}</Typography>}
+    {description&&<Typography variant="caption" color="text.secondary">{description}</Typography>}
+  </>;
+}
 
 /** Selectable fields are local to a chart and never rewrite source ticket totals. */
 function useSelection(keys:string[]){
@@ -31,12 +41,7 @@ function Selector({parts,visible,toggle,all,clear,onInspect}:{
   parts:Array<{name:string;color:string;detail?:string;key?:string}>;
   visible:Set<string>;toggle:(key:string)=>void;all:()=>void;clear:()=>void;onInspect?:(key:string)=>void;
 }){
-  return <Stack spacing={.65} sx={{mt:1.2}}>
-    <Stack direction="row" sx={{gap:.8,flexWrap:"wrap",alignItems:"center"}}>
-      <Button size="small" variant="text" onClick={all} sx={{textTransform:"none",fontWeight:700}}>Mostrar todos</Button>
-      <Button size="small" variant="text" color="inherit" onClick={clear} sx={{textTransform:"none"}}>Ocultar todos</Button>
-      <Typography variant="caption" color="text.secondary">Clique na legenda para ocultar ou reexibir</Typography>
-    </Stack>
+  return <Stack direction={{ xs: "column", md: "row" }} sx={{ mt: 1, gap: .65, alignItems: { md: "center" }, justifyContent: "space-between" }}>
     <Stack direction="row" sx={{gap:.4,flexWrap:"wrap",alignItems:"center",maxHeight:170,overflowY:"auto"}}>
       {parts.map(part=><Tooltip key={part.key??part.name} title={part.detail??""} disableHoverListener={!part.detail}>
         <Box component="span" sx={{display:"inline-flex",alignItems:"center",minWidth:0}}>
@@ -60,9 +65,13 @@ function Selector({parts,visible,toggle,all,clear,onInspect}:{
         </Box>
       </Tooltip>)}
     </Stack>
+    <Stack direction="row" sx={{gap:.5,flexWrap:"wrap",alignItems:"center",flexShrink:0}}>
+      <Button size="small" variant="text" onClick={all} sx={{textTransform:"none",fontWeight:700}}>Mostrar todos</Button>
+      <Button size="small" variant="text" color="inherit" onClick={clear} sx={{textTransform:"none"}}>Ocultar todos</Button>
+    </Stack>
   </Stack>;
 }
-export function SelectableDonut({title,description,parts,onInspect,embedded=false}:Props&{
+export function SelectableDonut({title,description,parts,onInspect,embedded=false,action}:Props&{
   parts:Part[];onInspect?:(name:string)=>void;
 }){
  const keys=useMemo(()=>parts.map(p=>p.name),[parts]);const choice=useSelection(keys);
@@ -70,8 +79,7 @@ export function SelectableDonut({title,description,parts,onInspect,embedded=fals
  const visibleTotal=visibleParts.reduce((sum,p)=>sum+p.value,0);
  let offset=0;const slices=visibleParts.map(part=>{const start=offset;offset+=part.value/Math.max(1,visibleTotal)*100;return {...part,start,end:offset};});
  return <Box sx={embedded?{minWidth:0}:surface}>
-  {title&&<Typography variant="subtitle1" sx={{fontWeight:750}}>{title}</Typography>}
-  {description&&<Typography variant="caption" color="text.secondary">{description}</Typography>}
+  <ChartHeading title={title} description={description} action={action}/>
   {visibleTotal>0?<Box sx={{minHeight:230,display:"grid",placeItems:"center",py:2}}>
    <Box role="img" aria-label={slices.map(p=>`${p.name}: ${p.value}`).join(", ")} title="Clique no segmento para consultar os registros"
     onClick={event=>{if(!onInspect)return;const rect=event.currentTarget.getBoundingClientRect();const dx=event.clientX-rect.left-rect.width/2,dy=event.clientY-rect.top-rect.height/2;const radius=Math.hypot(dx,dy);if(radius<rect.width*.31||radius>rect.width/2)return;const angle=((Math.atan2(dy,dx)*180/Math.PI+450)%360)/3.6;const part=slices.find(p=>angle>=p.start&&angle<p.end);if(part)onInspect(part.name);}}
@@ -85,12 +93,11 @@ export function SelectableDonut({title,description,parts,onInspect,embedded=fals
   <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:.7}}>Percentuais sobre os itens visíveis. O ícone ao lado do nome também abre os registros.</Typography>
  </Box>;
 }
-export function SelectableHorizontalBars({title,description,parts,onInspect,embedded=false}:Props&{parts:Part[];onInspect?:(name:string)=>void}){
+export function SelectableHorizontalBars({title,description,parts,onInspect,embedded=false,action}:Props&{parts:Part[];onInspect?:(name:string)=>void}){
  const keys=useMemo(()=>parts.map(p=>p.name),[parts]);const choice=useSelection(keys);
  const visible=parts.filter(p=>choice.visible.has(p.name));const total=visible.reduce((sum,p)=>sum+p.value,0);const maximum=Math.max(1,...visible.map(p=>p.value));
  return <Box sx={embedded?{minWidth:0}:surface}>
-  {title&&<Typography variant="subtitle1" sx={{fontWeight:750}}>{title}</Typography>}
-  {description&&<Typography variant="caption" color="text.secondary">{description}</Typography>}
+  <ChartHeading title={title} description={description} action={action}/>
   <Stack direction="row" sx={{gap:1,mt:1,mb:1,flexWrap:"wrap"}}><Button size="small" onClick={choice.all}>Mostrar todos</Button><Button size="small" color="inherit" onClick={choice.clear}>Ocultar todos</Button></Stack>
   {parts.length?<Stack spacing={1.2} sx={{maxHeight:380,overflowY:"auto",pr:.5}}>
    {parts.map(p=><Box key={p.name} sx={{minWidth:0}}>
@@ -111,13 +118,26 @@ export function SelectableHorizontalBars({title,description,parts,onInspect,embe
   <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>Clique no nome para ocultar ou reexibir; na barra, consulte os registros.</Typography>
  </Box>;
 }
-export function SelectableLines({title,description,data,series,onInspect,embedded=false}:Props&{data:Period[];series:Series[];onInspect?:(period:string,seriesKey:string)=>void}){
- const keys=useMemo(()=>series.map(s=>s.key),[series]);const choice=useSelection(keys);
- return <Box sx={embedded?{minWidth:0}:surface}>
-  {title&&<Typography variant="subtitle1" sx={{fontWeight:750}}>{title}</Typography>}
-  {description&&<Typography variant="caption" color="text.secondary">{description}</Typography>}
-  <AnalyticalLinePlot data={data.map(row=>({...row,key:row.month,label:typeof row.label==="string"?row.label:row.month}))} series={series.filter(s=>choice.visible.has(s.key))} onInspect={onInspect}/>
-  {onInspect&&<Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>Clique no ponto do gráfico para consultar o período e a série.</Typography>}
-  <Selector parts={series.map(s=>({name:s.name,key:s.key,color:s.color}))} visible={choice.visible} toggle={choice.toggle} all={choice.all} clear={choice.clear}/>
- </Box>;
+export function SelectableLines({title,description,data,series,onInspect,embedded=false,percent,emptyMessage,action}:Props&{
+  data:Period[];series:Series[];onInspect?:(period:string,seriesKey:string)=>void;percent?:boolean;emptyMessage?:string;
+}){
+  const keys = useMemo(() => series.map(s => s.key), [series]);
+  const choice = useSelection(keys);
+  return <Box sx={embedded ? {minWidth:0} : surface}>
+    <ChartHeading title={title} description={description} action={action}/>
+    <AnalyticalLinePlot
+      data={data.map(row => ({...row, key:row.month, label:typeof row.label==="string" ? row.label : row.month}))}
+      series={series.filter(item => choice.visible.has(item.key))}
+      onInspect={onInspect}
+      percent={percent}
+      emptyMessage={emptyMessage}
+    />
+    {data.length > 0 && <>
+      {onInspect && <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>
+        Selecione uma medição para consultar os registros.
+      </Typography>}
+      <Selector parts={series.map(s => ({name:s.name,key:s.key,color:s.color}))} visible={choice.visible}
+        toggle={choice.toggle} all={choice.all} clear={choice.clear}/>
+    </>}
+  </Box>;
 }

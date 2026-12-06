@@ -1,3 +1,4 @@
+import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
 import { FavoriteAction } from "../components/FavoriteAction";
@@ -10,7 +11,6 @@ import {
   CardContent,
   Chip,
   Divider,
-  Drawer,
   IconButton,
   Popover,
   Stack,
@@ -57,7 +57,6 @@ import { PeriodFilter } from "../components/PeriodFilter";
 import { PageHeader } from "../components/PageHeader";
 import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
 import { analyticalPanelSx } from "../theme/layoutTokens";
 import { useTheme } from "@mui/material/styles";
 import { ExecutiveSection } from "../components/ExecutiveSection";
@@ -79,6 +78,7 @@ import {
   type DeadlineLevel,
   type ServiceLevelResult,
 } from "../utils/serviceLevel";
+import { formatSlaCompliance } from "../utils/coordinationSlaHealth";
 import { calculateTimestampSla } from "../utils/timestampSla";
 import { auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
 
@@ -674,7 +674,11 @@ export function Performance() {
       {executiveQuality && <>
         <PerformanceKpi title="Nota CSAT média" value={executiveQuality.csat.summary.responses ? executiveQuality.csat.summary.average.toLocaleString("pt-BR",{maximumFractionDigits:2}) : "—"} description={`${executiveQuality.csat.summary.responses} resposta(s) · ${executiveQuality.csat.summary.positivePct}% notas 4–5`} accent={aliareColors.green} info={{ title:"CSAT", summary:"Média das avaliações de satisfação vinculadas aos tickets SIMER.", calculation:"Média das notas respondidas; o percentual positivo considera notas 4 e 5.", source:"Pesquisa de Satisfação Movidesk", reference:"MovideskSurveyResponse", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
         <PerformanceKpi title="OLA Suporte" value={executiveQuality.sla.summary.bugsWithTask ? `${Math.round(executiveQuality.sla.summary.supportWithinOla/executiveQuality.sla.summary.bugsWithTask*1000)/10}%` : "—"} description="Ticket → abertura da Task" accent={aliareColors.info} info={{ title:"OLA Suporte", summary:"Cumprimento do prazo interno da etapa de suporte antes do encaminhamento ao desenvolvimento.", calculation:"Ticket aberto → abertura da Task, conforme meta da prioridade.", source:"Movidesk + Azure DevOps", reference:"Timestamps do Ticket e da Task", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
-        <PerformanceKpi title="OLA Desenvolvimento" value={executiveQuality.sla.summary.concluded ? `${Math.round(executiveQuality.sla.summary.factoryWithinOla/executiveQuality.sla.summary.concluded*1000)/10}%` : "—"} description="Task → conclusão no Azure" accent={aliareColors.green} info={{ title:"OLA Desenvolvimento", summary:"Cumprimento do prazo interno da etapa de desenvolvimento.", calculation:"Abertura da Task → estado Concluída, conforme meta da prioridade.", source:"Azure DevOps", reference:"Timestamps da Task", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
+        <PerformanceKpi title="OLA Desenvolvimento"
+          value={formatSlaCompliance(executiveQuality.sla.summary.factoryWithinOla, executiveQuality.sla.summary.bugsWithTask)}
+          description="Tasks abertas e concluídas" accent={aliareColors.green}
+          info={{ title:"OLA Desenvolvimento", summary:"Cumprimento do prazo interno da etapa de desenvolvimento.", calculation:"Da abertura da Task até a conclusão. Para Tasks abertas, considera o tempo até o fim do período.", source:"Azure DevOps", reference:"Timestamps da Task", periodRule:"Visão consolidada dos últimos 180 dias." }}
+          onClick={()=>navigate("/coordenacao")} />
         <PerformanceKpi title="SLA ponta a ponta" value={executiveQuality.sla.summary.concluded ? `${Math.round(executiveQuality.sla.summary.totalWithinSla/executiveQuality.sla.summary.concluded*1000)/10}%` : "—"} description="Suporte + Desenvolvimento" accent={aliareColors.warning} info={{ title:"SLA ponta a ponta", summary:"Cumprimento do prazo total do fluxo dos tickets vinculados ao desenvolvimento.", calculation:"Tempo de Suporte + tempo de Desenvolvimento, conforme meta da prioridade.", source:"Movidesk + Azure DevOps", reference:"Ticket → Task → Concluída", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
       </>}
       </KpiGrid>
@@ -1371,71 +1375,20 @@ export function Performance() {
               />
       </Card>
 
-      <Drawer
-        anchor="right"
+      <DetailDrawer
         open={Boolean(drilldown)}
         onClose={() => setDrilldown(null)}
-        slotProps={{
-          paper: {
-            sx: {
-              ...detailDrawerPaperSx,
-              p: 0,
-              overflow: "hidden",
-            },
-          },
-        }}
+        title={drilldown?.title ?? "Atendimentos"}
+        subtitle={drilldown?.subtitle ?? "Atendimentos que compõem este indicador"}
+        actions={drilldown && <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise de desempenho"} /></Box>}
       >
-        <Box sx={{ width: "100%", maxWidth: "100%", height: "100%", overflowY: "auto", overflowX: "hidden", p: { xs: 1.75, sm: 2.5 }, boxSizing: "border-box" }}>
-          {drilldown && (
-            <>
-              <Stack
-                direction="row"
-                sx={{
-                  justifyContent: "space-between",
-                  alignItems: "flex-start",
-                  gap: 2,
-                }}
-              >
-                <Box>
-                  <Typography
-                    sx={{
-                      fontSize: "1.2rem",
-                      fontWeight: 800,
-                      letterSpacing: "-0.02em",
-                    }}
-                  >
-                    {drilldown.title}
-                  </Typography>
-
-                  <Typography variant="caption" color="text.secondary">
-                    {drilldown.subtitle ?? "Atendimentos que compõem este indicador"}
-                  </Typography>
-                </Box>
-
-                <Chip
-                  size="small"
-                  label={`${drilldown.tickets.length} ticket(s)`}
-                  sx={{
-                    color: aliareColors.greenDark,
-                    backgroundColor: "rgba(24,199,122,0.06)",
-                  }}
-                />
-              </Stack>
-
-              <Box sx={{ mt: 1.5 }}><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise de desempenho"} /></Box>
-
-              <Divider sx={{ my: 2 }} />
-
-              <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
-                extra={(ticket) => <Stack direction="row" spacing={1} sx={{alignItems:"center",justifyContent:"space-between",mt:1}}>
-                  <Typography variant="caption" color="text.secondary">Solução: {formatRemainingTime(ticket)}</Typography>
-                  <DeadlineMiniChip bucket={getDeadlineBucketFromTicket(ticket)}/>
-                </Stack>}
-              />
-            </>
-          )}
-        </Box>
-      </Drawer>
+        {drilldown && <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
+        extra={(ticket) => <Stack direction="row" spacing={1} sx={{alignItems:"center",justifyContent:"space-between",mt:1}}>
+          <Typography variant="caption" color="text.secondary">Solução: {formatRemainingTime(ticket)}</Typography>
+          <DeadlineMiniChip bucket={getDeadlineBucketFromTicket(ticket)}/>
+        </Stack>}
+      />}
+      </DetailDrawer>
     </Box>
   );
 }
@@ -2039,20 +1992,23 @@ function CardSectionHeader({
   info: CardInfo;
 }) {
   return (
-    <Stack id={"section-" + encodeURIComponent(title)} direction="row" spacing={1.25} sx={{ alignItems: "center", justifyContent: "space-between", minWidth: 0 }}>
+    <Stack id={"section-" + encodeURIComponent(title)} direction="row" useFlexGap spacing={1}
+      sx={{ alignItems: "flex-start", justifyContent: "space-between", width: { xs: "100%", sm: "auto" }, maxWidth: "100%", minWidth: 0 }}>
       <Stack direction="row" spacing={1.1} sx={{ alignItems: "center", minWidth: 0 }}>
-        <Box sx={{ width: 40, height: 40, flex: "0 0 auto", display: "grid", placeItems: "center", borderRadius: 1.8, color: "primary.main", bgcolor: "action.hover", border: "1px solid", borderColor: "divider" }}><InsightsOutlined fontSize="small" /></Box>
+        <Box sx={{ width: { xs: 32, sm: 40 }, height: { xs: 32, sm: 40 }, flex: "0 0 auto", display: "grid", placeItems: "center", borderRadius: 1.8, color: "var(--hub-action-text)", bgcolor: "action.hover", border: "1px solid", borderColor: "divider" }}><InsightsOutlined fontSize="small" /></Box>
         <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 850, fontSize: "1.02rem", letterSpacing: "-.015em" }}>
-          {title}
-        </Typography>
-
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .15 }}>
-          {subtitle}
-        </Typography>
-      </Box>
+          <Typography sx={{ fontWeight: 850, fontSize: "1.02rem", letterSpacing: "-.015em", overflowWrap: "anywhere" }}>
+            {title}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .15, overflowWrap: "anywhere" }}>
+            {subtitle}
+          </Typography>
+        </Box>
       </Stack>
-      <Stack direction="row" spacing={.5} sx={{ alignItems: "center" }}><FavoriteAction title={title} targetId={"section-" + encodeURIComponent(title)} /><CardInfoButton info={info} /></Stack>
+      <Stack direction="row" spacing={.4} sx={{ alignItems: "center", flexShrink: 0 }}>
+        <FavoriteAction title={title} targetId={"section-" + encodeURIComponent(title)} />
+        <CardInfoButton info={info} />
+      </Stack>
     </Stack>
   );
 }

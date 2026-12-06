@@ -25,8 +25,10 @@ import {
   Sidebar,
 } from "./components/Sidebar";
 import { GlobalTopBar } from "./components/GlobalTopBar";
+import { HubUsageTracker } from "./components/HubUsageTracker";
 import { ReleaseHighlights } from "./components/ReleaseHighlights";
 import { isBackendUnavailable } from "./services/api";
+import { canAccessRoutine } from "./utils/routineAccess";
 
 import {
   ProtectedRoute,
@@ -74,6 +76,8 @@ function LegacyRedirect({ to }: { to: string }) {
   return <Navigate to={`${to}${location.search}${location.hash}`} replace />;
 }
 
+const workspacePadding = { xs: 1.5, sm: 2, md: 2.5, lg: 3, xl: 4 } as const;
+
 /* =========================================================
    LAYOUT AUTENTICADO
 ========================================================= */
@@ -99,6 +103,7 @@ function AuthenticatedLayout({
   }, []);
   const [forbiddenMessage, setForbiddenMessage] = useState<string | null>(null);
   const [backendUnavailable, setBackendUnavailable] = useState(isBackendUnavailable);
+  const [controlsContainer, setControlsContainer] = useState<HTMLDivElement | null>(null);
   const location = useLocation();
   const isChat = location.pathname === "/chat";
   const fixedWorkspace = isChat;
@@ -118,6 +123,7 @@ function AuthenticatedLayout({
       "/gestao-inteligencia/coordenacao": "Gestão · Coordenação",
       "/gestao-inteligencia/lideranca": "Gestão · Liderança Técnica",
       "/analistas": "Analistas",
+      "/visao-operacional/resultados-equipe": "Resultados da Equipe",
       "/clientes": "Clientes",
       "/desempenho": "Desempenho",
       "/atencao": "Pontos de Atenção",
@@ -170,7 +176,7 @@ function AuthenticatedLayout({
             backgroundColor: "background.default",
           }}
         >
-          <Sidebar />
+          <Sidebar controlsContainer={controlsContainer} />
           <ReleaseHighlights />
 
           <Box
@@ -181,10 +187,11 @@ function AuthenticatedLayout({
               maxWidth: "100%",
               minHeight: fixedWorkspace ? 0 : "100vh",
               height: fixedWorkspace ? "100dvh" : "auto",
+              display: isChat ? "flex" : "block",
+              flexDirection: "column",
               boxSizing: "border-box",
               overflowY: isChat ? "hidden" : fixedWorkspace ? "auto" : undefined,
               backgroundColor: "background.default",
-              backgroundImage: (theme) => theme.palette.mode === "dark" ? "radial-gradient(circle at 88% 0%, rgba(84,73,255,.07), transparent 26%), linear-gradient(145deg,rgba(7,19,33,.98),rgba(9,25,43,.98))" : "none",
               color: "text.primary",
               transition: "background-color .2s ease, color .2s ease",
               overflowX: "hidden",
@@ -200,39 +207,28 @@ function AuthenticatedLayout({
               },
             }}
           >
-<Box sx={isChat ? { position: "relative", zIndex: (theme) => theme.zIndex.appBar, px: { xs: 1.5, sm: 2, md: 2.5, lg: 3, xl: 4 }, pt: { xs: 1.5, sm: 2, md: 2.5, lg: 3, xl: 3.5 }, height: { xs: 128, lg: 70 }, boxSizing: "border-box", overflow: "visible", pointerEvents: "none", "& .MuiTextField-root, & input, & button, & [role='button']": { pointerEvents: "auto" } } : { px: { xs: 1.5, sm: 2, md: 2.5, lg: 3, xl: 4 } }}><GlobalTopBar /></Box>
+            <Box sx={{ px: workspacePadding, pt: isChat ? { xs: 1.5, sm: 2 } : 0, mb: { xs: 1.5, md: 2 }, minWidth: 0, flexShrink: 0 }}>
+              <GlobalTopBar controlsRef={setControlsContainer} />
+            </Box>
             {backendUnavailable && (
               <Alert severity="error" variant="outlined"
-                sx={isChat
-                  ? { position: "fixed", top: { xs: 132, lg: 74 }, left: { xs: 12, sm: 16 }, right: { xs: 12, sm: 16 }, zIndex: (theme) => theme.zIndex.snackbar, borderRadius: 2, boxShadow: "0 14px 34px rgba(0,0,0,.18)" }
-                  : { mx: { xs: 1.5, sm: 2, md: 2.5, lg: 3, xl: 4 }, mb: 1.25, borderRadius: 2 }
-                }>
+                sx={{ mx: workspacePadding, mb: 1.25, flexShrink: 0 }}>
                 <b>Backend indisponível.</b>{" "}Algumas informações podem não carregar até a comunicação com a API ser restabelecida.
               </Alert>
             )}
-            {forbiddenMessage && <Alert severity="warning" sx={{ mx: { xs: 1.5, sm: 2, md: 2.5, lg: 3, xl: 4 }, mb: 2, borderRadius: 2.5 }} onClose={() => setForbiddenMessage(null)}>{forbiddenMessage}</Alert>}
+            {forbiddenMessage && <Alert severity="warning" sx={{ mx: workspacePadding, mb: 1.25, flexShrink: 0 }} onClose={() => setForbiddenMessage(null)}>{forbiddenMessage}</Alert>}
             <Box
               className="techlead-page-surface futuristic-page"
               sx={{
                 width: "100%",
                 maxWidth: "100%",
-                px: isChat ? 0 : { xs: 1.5, sm: 2, md: 2.5, lg: 3, xl: 4 },
+                px: isChat ? 0 : workspacePadding,
                 pb: isChat ? 0 : { xs: 3, md: 4 },
                 minHeight: isChat ? 0 : "calc(100vh - 96px)",
-                height: isChat ? { xs: "calc(100dvh - 128px)", lg: "calc(100dvh - 70px)" } : "auto",
+                flex: isChat ? "1 1 0" : undefined,
                 overflow: isChat ? "hidden" : "visible",
                 boxSizing: "border-box",
                 position: "relative",
-                "&::before": (theme) => ({
-                  content: '""',
-                  position: "fixed",
-                  pointerEvents: "none",
-                  inset: "96px 0 24px 0",
-                  borderRadius: 16,
-                  border: theme.palette.mode === "dark" ? "1px solid rgba(74,139,199,.055)" : "1px solid transparent",
-                  background: theme.palette.mode === "dark" ? "linear-gradient(145deg,rgba(9,29,48,.16),rgba(10,23,43,.04))" : "transparent",
-                  boxShadow: theme.palette.mode === "dark" ? "inset 0 1px rgba(255,255,255,.012)" : "none",
-                }),
                 "& > *": { position: "relative", zIndex: 1 },
                 "& .MuiCard-root": { contain: "layout paint", minWidth: 0 },
                 "& .MuiPaper-root": { minWidth: 0 },
@@ -243,11 +239,8 @@ function AuthenticatedLayout({
                 }),
                 "& .MuiCardContent-root": { minWidth: 0 },
                 "& .MuiCard-root + .MuiCard-root": { scrollMarginTop: 96 },
-                "& .MuiButton-root": { whiteSpace: "nowrap" },
                 "& .MuiPagination-root": { maxWidth: "100%", overflowX: "auto", scrollbarWidth: "thin" },
                 "& .MuiPagination-ul": { flexWrap: "nowrap", width: "max-content", minWidth: "100%" },
-                "& .MuiTablePagination-root": { overflowX: "auto" },
-                "& .MuiTablePagination-toolbar": { minWidth: "max-content" },
                 "& .MuiButton-root .MuiButton-startIcon, & .MuiButton-root .MuiButton-endIcon": { flexShrink: 0 },
                 "& .MuiIconButton-root": { flexShrink: 0 },
                 "& .MuiTypography-root": { textWrap: "pretty" },
@@ -264,15 +257,6 @@ function AuthenticatedLayout({
                 "& .MuiCard-root[role='button']:active, & .MuiCardActionArea-root:active": {
                   transform: "translateY(0)",
                 },
-                "& .MuiTableContainer-root": { overflowX: "auto", overflowY: "visible", overscrollBehaviorX: "contain", scrollbarGutter: "stable" },
-                "& .MuiTableContainer-root table": { minWidth: "max-content" },
-                "& .MuiTableContainer-root .MuiTableCell-root": { maxWidth: 420 },
-                "& .MuiTableContainer-root .MuiTableCell-root > .MuiTypography-root": { overflowWrap: "anywhere" },
-                "& .MuiTableHead-root .MuiTableCell-root": {
-                  letterSpacing: ".015em",
-                  fontWeight: 800,
-                },
-                "& .MuiDrawer-paperAnchorRight": { contain: "paint" },
                 "& .MuiAlert-root": { contain: "paint" },
                 "& .recharts-wrapper, & .recharts-surface": {
                   textRendering: "geometricPrecision",
@@ -322,7 +306,6 @@ function AuthenticatedLayout({
                 "@media (max-width: 700px)": {
                   "& .recharts-cartesian-axis-tick-value": { fontSize: "10px" },
                   "& .MuiCardContent-root": { padding: "16px" },
-                  "& .MuiTableCell-root": { paddingTop: 10, paddingBottom: 10 },
                 },
                 "@media (prefers-reduced-motion: reduce)": {
                   "& *, & *::before, & *::after": { transitionDuration: "0.01ms !important", animationDuration: "0.01ms !important", animationIterationCount: "1 !important", scrollBehavior: "auto !important" },
@@ -341,9 +324,6 @@ function AuthenticatedLayout({
                   strokeOpacity: theme.palette.mode === "dark" ? .65 : .5,
                 }),
                 "& .MuiTableRow-root": { transition: "background-color .14s ease, box-shadow .14s ease" },
-                "& .MuiTableCell-root": { verticalAlign: "middle" },
-                "& .MuiTableCell-head": { whiteSpace: "nowrap" },
-                "& .MuiTableBody-root .MuiTableRow-root:last-of-type .MuiTableCell-root": { borderBottom: 0 },
                 "& .MuiChip-root": { maxWidth: "100%" },
                 "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis" },
                 "& .MuiCardContent-root > .MuiStack-root": { maxWidth: "100%" },
@@ -371,16 +351,11 @@ function AuthenticatedLayout({
    ROTA EXCLUSIVA ADMIN
 ========================================================= */
 
-const DEFAULT_ANALYST_PERMISSIONS = ["dashboard","tickets","my-operation","known-problems","attention","data-quality","clients","simer-map","performance","reports","corrections","evolutions","support","versions","knowledge"];
 function RoutineAccess({ permission, children }: { permission: string; children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <Box sx={{ minHeight: "100vh", display: "grid", placeItems: "center" }}><CircularProgress size={30} sx={{ color: aliareColors.green }} /></Box>;
   if (!user) return <Navigate to="/login" replace />;
-  if (user.role === "ADMIN") return children;
-  const allowed = Array.isArray(user.permissions)
-    ? user.permissions.includes(permission)
-    : (user.role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission)) || DEFAULT_ANALYST_PERMISSIONS.includes(permission);
-  if (allowed) return children;
+  if (canAccessRoutine(user, permission)) return children;
   return (
     <Box sx={{ minHeight: "100vh", display: "grid", placeItems: "center", p: 3, bgcolor: "background.default" }}>
       <Box sx={{ width: "100%", maxWidth: 560 }}>
@@ -461,6 +436,7 @@ function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <HubUsageTracker />
         <Suspense fallback={<Box sx={{ minHeight: "calc(100vh - 96px)", px: { xs: 1.5, md: 3 }, pt: 2 }}><Box sx={{ width: "34%", minWidth: 220, height: 18, borderRadius: 1, bgcolor: "action.hover", mb: 1.25 }} /><Box sx={{ width: "58%", height: 12, borderRadius: 1, bgcolor: "action.hover", mb: 2 }} /><Box sx={{ height: 220, borderRadius: 3, bgcolor: "action.hover" }} /></Box>}>
         <Routes>
           <Route

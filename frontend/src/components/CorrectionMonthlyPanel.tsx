@@ -1,10 +1,32 @@
+import { DetailDrawer } from "./DetailDrawer";
 import { KpiGrid } from "./KpiGrid";
 import { useEffect, useMemo, useState } from "react";
 import { isAxiosError } from "axios";
 import {
-  Alert, Autocomplete, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, Drawer,
-  FormControl, IconButton, InputLabel, MenuItem, Select, Stack as MuiStack, Table, TableBody,
-  TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip as MuiTooltip, Typography,
+  Alert,
+  Autocomplete,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  Divider,
+  FormControl,
+  IconButton,
+  InputLabel,
+  MenuItem,
+  Select,
+  Stack as MuiStack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Tooltip as MuiTooltip,
+  Typography,
   useTheme,
 } from "@mui/material";
 import {
@@ -19,8 +41,7 @@ import { api, getApiErrorMessage } from "../services/api";
 import { aliareColors } from "../theme/theme";
 import { chartPalette, semanticChartColors } from "../theme/chartPalette";
 import { KpiCard } from "./KpiCard";
-import { DetailFieldGrid, DetailPanelHeader, DetailSection } from "./DetailPanel";
-import { detailDrawerPaperSx } from "../theme/layoutTokens";
+import { DetailFieldGrid, DetailSection } from "./DetailPanel";
 import { ExportCorrectionTasksButton } from "./ExportCorrectionTasksButton";
 import { correctionReportLink, parseCorrectionReportSelection } from "../utils/correctionReportSelection";
 import { useAuth } from "../context/AuthContext";
@@ -591,7 +612,7 @@ export function CorrectionMonthlyPanel() {
     </Alert>}
     {report?.quality&&(!report.quality.historicalMetricsReliable||!!report.quality.historicalScopeError||connectionBlocked)&&
       <Alert severity={connectionBlocked?"error":"warning"}
-        action={connectionBlocked&&user?.role==="ADMIN"?<Button color="inherit" size="small" onClick={()=>navigate(`/configuracoes?reportMonth=${month}`)}>Validar integração</Button>:undefined}>
+        action={connectionBlocked&&user?.role==="ADMIN"?<Button color="inherit" size="small" onClick={()=>navigate(`/configuracoes?reportMonth=${month}#integracoes`)}>Validar integração</Button>:undefined}>
         <b>{report.quality.refreshing?"Conferindo histórico no Azure.":connectionBlocked?"Conexão Azure bloqueada.":"Prévia mensal · histórico incompleto."}</b>{" "}
         {report.quality.refreshing
           ?"A última apuração permanece disponível enquanto a consulta termina."
@@ -867,14 +888,13 @@ export function CorrectionMonthlyPanel() {
           </CardContent>
         </Card>
 
-        <Drawer anchor="right" open={drawerOpen} onClose={()=>setDrawerOpen(false)}
-          slotProps={{paper:{sx:detailDrawerPaperSx}}}>
-          <DetailPanelHeader
-            eyebrow={`Correções Clientes · ${month}`}
-            title={drawerTitle}
-            identifier={`${drawerRows.length} task(s) no recorte`}
-            onClose={()=>setDrawerOpen(false)}
-          />
+        <DetailDrawer
+          open={drawerOpen}
+          onClose={()=>setDrawerOpen(false)}
+          eyebrow={`Correções Clientes · ${month}`}
+          title={drawerTitle}
+          subtitle={`${drawerRows.length} task(s) no recorte`}
+        >
 
           <Stack direction={{xs:"column",sm:"row"}} spacing={0.8} sx={{mb:2}}>
             <ExportCorrectionTasksButton
@@ -959,7 +979,7 @@ export function CorrectionMonthlyPanel() {
               {!drawerRows.length&&<Alert severity="info">Nenhuma Task encontrada neste recorte.</Alert>}
             </Stack>
           </DetailSection>
-        </Drawer>
+        </DetailDrawer>
       </>
     }
   </Box>;

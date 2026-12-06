@@ -1,7 +1,6 @@
 import { AddOutlined, CalendarMonthOutlined, ChevronLeft, ChevronRight, DarkModeOutlined, DeleteOutlineOutlined, DownloadOutlined, LightModeOutlined, OpenInNewOutlined, SearchOutlined, VideoCallOutlined } from "@mui/icons-material";
 import { Alert, Autocomplete, Badge, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, InputAdornment, List, ListItemButton, ListItemText, MenuItem, Paper, Popover, Stack, TextField, Typography } from "@mui/material";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api, getApiErrorMessage } from "../services/api";
 import { aliareColors } from "../theme/theme";
@@ -33,7 +32,7 @@ type CalendarWeather = {
 };
 type DesktopUpdateState = { status: "idle" | "disabled" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "error"; availableVersion: string | null; percent?: number; message?: string | null };
 
-export function GlobalTopBar() {
+export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement> }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { mode, toggleMode } = useColorMode();
@@ -46,7 +45,6 @@ export function GlobalTopBar() {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [selectedDate, setSelectedDate] = useState(() => dateKey(new Date()));
-  const [calendarPortal, setCalendarPortal] = useState<HTMLElement | null>(null);
   const [calendarVersion, setCalendarVersion] = useState(0);
   const [weatherCityInput, setWeatherCityInput] = useState("");
   const [calendarWeather, setCalendarWeather] = useState<CalendarWeather | null>(null);
@@ -65,10 +63,6 @@ export function GlobalTopBar() {
   const openingMeetingIdRef = useRef<number | null>(null);
   const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
 
-
-  useEffect(() => {
-    setCalendarPortal(document.getElementById("global-calendar-slot"));
-  }, []);
 
   useEffect(() => {
     const updates = window.techLeadHub?.updates;
@@ -110,15 +104,24 @@ export function GlobalTopBar() {
 
   useEffect(() => {
     if (query.trim().length < 2) { setResults([]); setSearching(false); setSearchError(""); return; }
+    const controller = new AbortController();
+    setResults([]);
     setSearching(true);
     setSearchError("");
     const timer = window.setTimeout(async () => {
       try {
-        const response = await api.get<{ items: SearchItem[] }>("/global/search", { params: { q: query.trim() } });
-        setResults(response.data.items);
-      } catch { setResults([]); setSearchError("Não foi possível realizar a pesquisa. Verifique se o backend foi recompilado."); } finally { setSearching(false); }
+        const response = await api.get<{ items: SearchItem[] }>("/global/search", { params: { q: query.trim() }, signal: controller.signal });
+        if (!controller.signal.aborted) setResults(response.data.items);
+      } catch {
+        if (!controller.signal.aborted) setSearchError("Não foi possível realizar a pesquisa. Tente novamente.");
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
+      }
     }, 280);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [query]);
 
   useEffect(() => {
@@ -336,11 +339,24 @@ export function GlobalTopBar() {
   }
 
   return (
-    <Box sx={{ position: "relative", zIndex: (theme) => theme.zIndex.appBar, pt: { xs: 6.5, lg: 0 }, mb: 3, minHeight: 58, height: "auto", opacity: 1, transform: "translateY(0)", overflow: "visible", boxSizing: "border-box", bgcolor: "transparent", pointerEvents: "none" }}>
-      <Box ref={searchContainerRef} sx={{ position: "relative", width: { xs: "100%", lg: "calc(100% - 500px)" }, maxWidth: 740, minWidth: 0, maxInlineSize: "100%", mr: "auto", minHeight: 48, pointerEvents: "auto" }}>
-          <TextField id="global-search" inputRef={searchInputRef} fullWidth size="small" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Busque telas, rotinas, cards, tickets, clientes, tarefas ou versões..." slotProps={{ htmlInput: { "aria-label": "Busca global do Hub" }, input: { startAdornment: <InputAdornment position="start"><SearchOutlined fontSize="small" /></InputAdornment>, endAdornment: searching ? <CircularProgress size={16} /> : <Box component="span" sx={{px:.7,py:.25,border:"1px solid",borderColor:"divider",borderRadius:1,color:"text.secondary",fontSize:".68rem",fontWeight:800,whiteSpace:"nowrap"}}>Ctrl K</Box>, sx: { height: 48, bgcolor: "background.paper", borderRadius: "var(--hub-radius-lg)", boxShadow: "var(--hub-shadow-card)", border: "1px solid", borderColor: "divider" } } }} data-accessibility-patched="global-search" />
+    <Box component="header" sx={{ position: "relative", zIndex: (theme) => theme.zIndex.appBar, minWidth: 0 }}>
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) auto" }, alignItems: "center", gap: { xs: 1, md: 2 } }}>
+        <Box ref={searchContainerRef} sx={{ position: "relative", width: "100%", maxWidth: 740, minWidth: 0 }}>
+          <TextField id="global-search" inputRef={searchInputRef} fullWidth size="small" value={query}
+            onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Buscar no Hub"
+            slotProps={{
+              htmlInput: { "aria-label": "Busca global do Hub" },
+              input: {
+                startAdornment: <InputAdornment position="start"><SearchOutlined fontSize="small" /></InputAdornment>,
+                endAdornment: searching ? <CircularProgress size={16} /> : <Box component="kbd" sx={{
+                  display: { xs: "none", sm: "inline" }, px: .7, py: .25, border: "1px solid", borderColor: "divider",
+                  borderRadius: 1, color: "text.secondary", fontSize: ".68rem", fontWeight: 750, whiteSpace: "nowrap",
+                }}>Ctrl K</Box>,
+                sx: { height: { xs: 42, sm: 46 }, bgcolor: "background.paper", borderRadius: "var(--hub-radius-md)" },
+              },
+            }} data-accessibility-patched="global-search" />
           {query.trim().length >= 2 && (
-            <Paper elevation={8} sx={{ position: "absolute", top: 46, left: 0, right: 0, maxHeight: 430, overflowY: "auto", border: "1px solid", borderColor: "divider", zIndex: 20 }}>
+            <Paper elevation={8} sx={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, maxHeight: "min(430px, 60dvh)", overflowY: "auto", border: "1px solid", borderColor: "divider", zIndex: 20 }}>
               {results.length ? <List dense disablePadding>{results.map((item) => {
                 const details = item.details ? [
                   item.details.openedAt && `Aberto ${new Date(item.details.openedAt).toLocaleDateString("pt-BR")}`,
@@ -348,27 +364,44 @@ export function GlobalTopBar() {
                   item.details.taskNumber && `Task #${item.details.taskNumber}${item.details.taskState ? ` · ${item.details.taskState}` : ""}`,
                   item.details.deliveredVersion && `Versão entregue ${item.details.deliveredVersion}`,
                 ].filter(Boolean).join(" · ") : "";
-                return <ListItemButton key={item.id} onClick={() => go(item.path)} sx={{ py: .65, alignItems: "flex-start" }}>
-                  <Box sx={{ minWidth: 88, pt: .15 }}><Typography variant="caption" sx={{ color: item.type === "Card" ? "info.main" : item.type === "Tela" ? "success.main" : item.type === "Rotina" ? "warning.main" : aliareColors.greenDark, fontWeight: 800 }}>{item.type}</Typography></Box>
+                return <ListItemButton key={item.id} onClick={() => go(item.path)} sx={{ py: .7, gap: 1, alignItems: "flex-start", flexDirection: { xs: "column", sm: "row" } }}>
+                  <Box sx={{ minWidth: { sm: 78 }, pt: .15 }}><Typography variant="caption" color="text.secondary" sx={{ fontWeight: 750 }}>{item.type}</Typography></Box>
                   <ListItemText
                     primary={item.title}
                     secondary={<Box sx={{ minWidth: 0 }}>
                       <Typography component="span" variant="caption" noWrap sx={{ display: "block", fontSize: ".7rem", color: "text.secondary" }}>{item.subtitle}</Typography>
                       {details && <Typography component="span" variant="caption" noWrap title={details} sx={{ display: "block", fontSize: ".66rem", lineHeight: 1.3, color: "text.secondary", opacity: .82 }}>{details}</Typography>}
                     </Box>}
-                    slotProps={{ primary: { noWrap: true, sx: { fontSize: ".82rem", fontWeight: 700 } } }}
+                    sx={{ m: 0, minWidth: 0, width: "100%" }}
+                    slotProps={{ primary: { sx: { fontSize: ".82rem", fontWeight: 700, overflowWrap: "anywhere" } } }}
                   />
                 </ListItemButton>;
               })}</List> : !searching && <Typography variant="body2" color={searchError ? "error" : "text.secondary"} sx={{ p: 2 }}>{searchError || "Nenhum resultado encontrado."}</Typography>}
             </Paper>
           )}
+        </Box>
+        <Box role="group" aria-label="Ações do Hub" sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: { xs: .5, sm: .75 }, minWidth: 0 }}>
+          <TopBarActionButton
+            title={mode === "dark" ? "Usar modo claro" : "Usar modo escuro"}
+            aria-label={mode === "dark" ? "Ativar modo claro" : "Ativar modo escuro"}
+            onClick={toggleMode}
+          >
+            {mode === "dark" ? <LightModeOutlined /> : <DarkModeOutlined />}
+          </TopBarActionButton>
+          <TopBarActionButton title="Calendário e reuniões" aria-label="Abrir calendário e reuniões" aria-haspopup="dialog"
+            aria-expanded={Boolean(calendarAnchor)} active={Boolean(calendarAnchor)}
+            onClick={(event: MouseEvent<HTMLElement>) => { setSelectedDate(dateKey(new Date())); setCalendarAnchor(event.currentTarget); }}>
+            <Badge color="success" variant={events.length ? "dot" : "standard"}><CalendarMonthOutlined /></Badge>
+          </TopBarActionButton>
+          <Box ref={controlsRef} sx={{ display: "contents" }} />
+        </Box>
       </Box>
 
       {updateState && ["available", "downloading", "downloaded"].includes(updateState.status) && (
         <Alert
           severity={updateState.status === "downloaded" ? "success" : "info"}
           variant="outlined"
-          sx={{ mt: 1, width: { xs: "100%", lg: "calc(100% - 500px)" }, maxWidth: 620, minWidth: 0, maxInlineSize: "100%", pointerEvents: "auto", borderRadius: 2, py: .25, "& .MuiAlert-message": { width: "100%" } }}
+          sx={{ mt: 1, maxWidth: 740, minWidth: 0, borderRadius: 2, py: .25, flexWrap: "wrap" }}
           action={
             updateState.status === "available" || updateState.status === "downloaded"
               ? <Button size="small" color="inherit" onClick={() => void handleUpdateAction()}>{updateState.status === "downloaded" ? "Instalar e reiniciar" : "Baixar"}</Button>
@@ -384,17 +417,6 @@ export function GlobalTopBar() {
           </Typography>
         </Alert>
       )}
-
-      {calendarPortal && createPortal(<>
-        <TopBarActionButton
-          title={mode === "dark" ? "Usar modo claro" : "Usar modo escuro"}
-          aria-label={mode === "dark" ? "Ativar modo claro" : "Ativar modo escuro"}
-          onClick={toggleMode}
-        >
-          {mode === "dark" ? <LightModeOutlined /> : <DarkModeOutlined />}
-        </TopBarActionButton>
-        <TopBarActionButton title="Calendário e reuniões" aria-label="Abrir calendário e reuniões" aria-haspopup="dialog" aria-expanded={Boolean(calendarAnchor)} active={Boolean(calendarAnchor)} onClick={(event: MouseEvent<HTMLElement>) => { setSelectedDate(dateKey(new Date())); setCalendarAnchor(event.currentTarget); }}><Badge color="success" variant={events.length ? "dot" : "standard"}><CalendarMonthOutlined /></Badge></TopBarActionButton>
-</>, calendarPortal)}
 
       <Popover open={Boolean(calendarAnchor)} anchorEl={calendarAnchor} onClose={() => setCalendarAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }} slotProps={{ paper: { sx: { mt: 1, width: { xs: 340, sm: 420 }, maxWidth: "calc(100vw - 24px)", maxHeight: "calc(100dvh - 90px)", borderRadius: 2 } } }}>
         <Box sx={{ p: 1.5 }}>

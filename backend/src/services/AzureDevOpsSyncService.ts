@@ -19,6 +19,7 @@ import {
   enqueueCreatedSupportTask,
   enqueueSupportTaskReturnedToRegistro,
 } from "./TeamsWorkflowEvents";
+import { systemConfigurationService } from "./SystemConfigurationService";
 
 /* =========================================================
    TIPOS
@@ -612,6 +613,8 @@ export class AzureDevOpsSyncService {
       this.normalizeIds(
         discovery.ids,
       );
+
+    if (ids.length) await systemConfigurationService.refreshTeamsWorkflows();
 
     return this.syncIdsInBatches({
       ids,

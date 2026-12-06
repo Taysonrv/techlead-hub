@@ -1,3 +1,4 @@
+import { prisma } from "../database/prisma";
 import {
   Router,
 } from "express";
@@ -56,6 +57,7 @@ import { globalRoutes } from "./global.routes";
 import { knowledgeRoutes } from "./knowledge.routes";
 import { systemSettingsRoutes } from "./system-settings.routes";
 import { sessionRoutes } from "./session.routes";
+import { hubUsageRoutes } from "./hub-usage.routes";
 import { movideskRoutes } from "./movidesk.routes";
 import { chatRoutes } from "./chat.routes";
 import { coordinationRoutes } from "./coordination.routes";
@@ -121,6 +123,7 @@ routes.use("/api/global", globalRoutes);
 routes.use("/api/knowledge", knowledgeRoutes);
 routes.use("/api/system-settings", systemSettingsRoutes);
 routes.use("/api/sessions", sessionRoutes);
+routes.use("/api/hub-usage", hubUsageRoutes);
 routes.use("/api/chat", chatRoutes);
 routes.use("/api/coordination", coordinationRoutes);
 routes.use("/api/team-results/meetings", teamResultsMeetingRoutes);
@@ -190,6 +193,29 @@ routes.get(
   "/api/dashboard/tickets",
   requireAnyPermission("dashboard", "tickets", "attention", "clients", "performance", "coordination"),
   dashboard.tickets,
+);
+
+routes.get(
+  "/api/dashboard/source-freshness",
+  requireAnyPermission("dashboard"),
+  async (_request, response) => {
+    const [movidesk, azure] = await Promise.all([
+      prisma.importRun.findFirst({
+        where: { source: "MOVIDESK_API", status: "SUCCESS", finishedAt: { not: null } },
+        orderBy: { finishedAt: "desc" },
+        select: { finishedAt: true },
+      }),
+      prisma.azureSyncRun.findFirst({
+        where: { status: "SUCCESS", finishedAt: { not: null } },
+        orderBy: { finishedAt: "desc" },
+        select: { finishedAt: true },
+      }),
+    ]);
+    response.json({
+      movidesk: movidesk?.finishedAt ?? null,
+      azure: azure?.finishedAt ?? null,
+    });
+  },
 );
 
 routes.get(
