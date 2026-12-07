@@ -1,6 +1,6 @@
 import {
-  azureOperationalScope, resolveSimerClient, resolveSupportCreator, scopedAzureWhere, scopedTicketWhere,
-  SIMER_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames,
+  type PortfolioPhase, azureOperationalScope, resolveSimerClient, resolveSupportCreator, scopedAzureWhere, scopedTicketWhere,
+  PRODUCTION_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames,
 } from "../domain/OperationalScope";
 import { azureDevOpsConfiguration } from "./AzureDevOpsClient";
 import {
@@ -197,12 +197,13 @@ export class AzureWorkItemService {
   public async getById(
     id:
       number,
+    phase: PortfolioPhase = "production",
   ) {
     const workItem =
       await prisma.azureWorkItem.findFirst({
         where: scopedAzureWhere({
           id,
-        }),
+        }, phase),
         select:
           this.detailSelect(),
       });
@@ -241,7 +242,7 @@ export class AzureWorkItemService {
                 ),
                 ...this.participantTicketIds(workItem.participantMovideskTickets).map((movideskId) => ({ movideskId })),
               ],
-        }),
+        }, false, phase),
         orderBy: [
           {
             createdDate:
@@ -277,7 +278,7 @@ export class AzureWorkItemService {
             where: scopedAzureWhere({
               id:
                 workItem.parentId,
-            }),
+            }, phase),
             select:
               this.relationWorkItemSelect(),
           })
@@ -288,7 +289,7 @@ export class AzureWorkItemService {
         where: scopedAzureWhere({
           parentId:
             workItem.id,
-        }),
+        }, phase),
         orderBy: [
           {
             azureChangedAt:
@@ -2100,7 +2101,7 @@ export class AzureWorkItemService {
       types: uniqueStrings(types.map((item)=>item.workItemType)),
       states: uniqueStrings(states.map((item)=>item.state)),
       assignedTo: uniqueStrings(assignedTo.map((item)=>item.assignedToName)),
-      clients: listPortfolio ? [...SIMER_CLIENTS] : uniqueStrings([
+      clients: listPortfolio ? [...PRODUCTION_CLIENTS] : uniqueStrings([
         ...clients.map((item)=>item.client),
         ...participantClientRows.flatMap((item)=>this.participantClientNames(item.participantClients)),
       ].map(resolveSimerClient)),

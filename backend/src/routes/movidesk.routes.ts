@@ -2,7 +2,7 @@ import { Router } from "express";
 import { MovideskController } from "../controllers/MovideskController";
 import { requirePermission } from "../middlewares/roleMiddleware";
 import { prisma } from "../database/prisma";
-import { SIMER_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, resolveSimerClient } from "../domain/OperationalScope";
+import { PRODUCTION_CLIENTS, PRODUCTION_CLIENT_NAMES, resolveProductionClient, movideskDashboardScope } from "../domain/OperationalScope";
 import { OPEN_TICKET_BASE_STATES } from "../domain/OperationalLifecycleRules";
 
 export const movideskRoutes = Router();
@@ -71,22 +71,22 @@ movideskRoutes.get("/preview", requirePermission("imports"), controller.preview.
  */
 movideskRoutes.get("/closure-requests/clients", requirePermission("attention"), (_request, response) => {
   // Fonte única de verdade utilizada pela operação SIMER; não listar contatos.
-  return response.json({ clients: [...SIMER_CLIENTS] });
+  return response.json({ clients: [...PRODUCTION_CLIENTS] });
 });
 
 movideskRoutes.get("/closure-requests", requirePermission("attention"), async (request, response) => {
   const client = typeof request.query.client === "string" ? request.query.client.trim() : "Bom Jesus";
   const allClients = client === "__all__";
-  const canonical = allClients ? null : resolveSimerClient(client);
+  const canonical = allClients ? null : resolveProductionClient(client);
   const allowedNames = allClients
-    ? SIMER_CLIENT_SCOPE_NAMES
-    : SIMER_CLIENT_SCOPE_NAMES.filter((name) => resolveSimerClient(name) === canonical);
+    ? PRODUCTION_CLIENT_NAMES
+    : PRODUCTION_CLIENT_NAMES.filter((name) => resolveProductionClient(name) === canonical);
   if (!allClients && (!canonical || client.length > 120)) {
     return response.status(400).json({ message: "Informe um cliente válido." });
   }
   try {
     const tickets = await prisma.ticket.findMany({
-      where: { client: { in: allowedNames, mode: "insensitive" }, isDeleted: false },
+      where: { AND: [movideskDashboardScope()], client: { in: allowedNames, mode: "insensitive" }, isDeleted: false },
       select: {
         id: true, movideskId: true, subject: true, client: true, contact: true,
         status: true, baseStatus: true, closedDate: true, canceledDate: true, owner: true, ownerTeam: true,

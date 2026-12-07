@@ -1,5 +1,5 @@
 import { prisma } from "../database/prisma";
-import { SUPPORT_ANALYSTS, SIMER_CLIENTS, CONDITIONAL_SUPPORT_CLIENTS, resolveSimerClient } from "../domain/OperationalScope";
+import { PRODUCTION_CLIENTS, movideskDashboardScope, portfolioNames, resolveProductionClient } from "../domain/OperationalScope";
 import { buildBomJesusExecutiveAudit } from "./BomJesusExecutiveAudit";
 import { normalizeDomainText, mapPriority } from "../domain/TicketClassificationRules";
 import type { SlaTier } from "../domain/AliareSlaRules";
@@ -10,16 +10,13 @@ const text = (value: string | null | undefined) => normalizeDomainText(value);
 const includesAny = (value: string, terms: string[]) => terms.some(term => value.includes(term));
 const bugWords = ["bug", "defeito", "correcao"];
 const improvementWords = ["melhoria", "evolucao", "blindagem", "adequacao"];
-export const DEFAULT_EXECUTIVE_CLIENT: string = SIMER_CLIENTS[0];
+export const DEFAULT_EXECUTIVE_CLIENT: string = PRODUCTION_CLIENTS[0]!;
 export const ALL_EXECUTIVE_CLIENTS = "__ALL__" as const;
-export const ALL_EXECUTIVE_CLIENTS_LABEL = "Todos os clientes da carteira SIMER";
-export const EXECUTIVE_CLIENT_CATALOG: readonly string[] = [...SIMER_CLIENTS,...CONDITIONAL_SUPPORT_CLIENTS];
+export const ALL_EXECUTIVE_CLIENTS_LABEL = "Todos os clientes em produção";
+export const EXECUTIVE_CLIENT_CATALOG: readonly string[] = PRODUCTION_CLIENTS;
 export function resolveExecutiveClient(value: string | null | undefined): string | null {
   if(value===ALL_EXECUTIVE_CLIENTS) return ALL_EXECUTIVE_CLIENTS;
-  const regular=resolveSimerClient(value);
-  if(regular) return regular;
-  const normalized=value?.trim().toLocaleUpperCase("pt-BR");
-  return CONDITIONAL_SUPPORT_CLIENTS.find(client=>client===normalized)??null;
+  return resolveProductionClient(value);
 }
 const vistraWords = ["vistra"];
 const reportWords = ["relatorio", "dashboard", "painel"];
@@ -58,18 +55,10 @@ export async function clientExecutiveReport(
   if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start > end ||
       (end.getTime() - start.getTime()) > 366 * 86400000) throw new Error("Período inválido ou superior a 366 dias.");
   const tickets = await prisma.ticket.findMany({
-    // Mesma base da tela Clientes: cliente exato + responsabilidade atual de analista SIMER.
-    where: {
-      ...(client===ALL_EXECUTIVE_CLIENTS
-        ? { OR: [
-            {client: {in:[...SIMER_CLIENTS],mode:"insensitive" as const}},
-            ...CONDITIONAL_SUPPORT_CLIENTS.map(name=>({client:{startsWith:name,mode:"insensitive" as const}})),
-          ]}
-        : {client: CONDITIONAL_SUPPORT_CLIENTS.some(name=>name===client)
-          ? {startsWith:client,mode:"insensitive" as const}
-          : {equals:client,mode:"insensitive" as const}}),
-      owner: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" },
-      createdDate: { gte: start, lte: end }, isDeleted: false },
+    where: { AND: [
+      movideskDashboardScope(), { createdDate: { gte: start, lte: end } },
+      ...(client === ALL_EXECUTIVE_CLIENTS ? [] : [{ client: { in: portfolioNames(client), mode: "insensitive" as const } }]),
+    ] },
     select: {
       movideskId: true, subject: true, client: true, owner: true, ownerTeam: true,
       createdDate: true, status: true, baseStatus: true, urgency: true,
@@ -191,13 +180,9 @@ export async function clientExecutiveReport(
   return {
     generatedAt: new Date().toISOString(), clientFilter: displayClient,
     clientKey: client, scope: { client: displayClient, periodStart: startDate, periodEnd: endDate,
-      filter: "CLIENTES_SIMER", rule: client===ALL_EXECUTIVE_CLIENTS
-        ? "Todas as contas da carteira permitida + suporte SIMER; sem outros clientes"
-        : CONDITIONAL_SUPPORT_CLIENTS.some(name=>name===client)
-        ? "Prefixo explícito SIAGRI SISTEMAS + responsável SIMER (regra condicional da tela Clientes)"
-        : "Cliente exato + atual responsável SIMER (mesmo critério da tela Clientes)" },
+      filter: "PRODUCAO_SIMER", rule: "Tickets públicos de clientes em produção atendidos pelas equipes do Suporte SIMER" },
     startDate, endDate, executive,
-    methodology: "Escopo: cliente exato selecionado ou toda a carteira autorizada SIMER, responsabilidade de analistas SIMER, mesmas datas locais da tela Clientes. Bugs reais = tickets vinculados a Work Items de correção do Azure (ex.: Correção Clientes); código numérico do campo Tipo Task no Movidesk não classifica sozinho. Categoria: transições detectadas entre observações sincronizadas, sem reconstrução fictícia da abertura. OLA/SLA: Aliare 2026 v1.0, perfil Padrão/VIP, calendário Bug seg–sex 08–18h, feriados nacionais 2026 e pausas registradas em histórico de status. Criação da Task é PROXY de passagem ao Desenvolvimento, não confirmação do envio; conclusão Azure é referência de encerramento. Perfil, pausas, feriados locais e prioridade histórica precisam de conferência. Todos os desvios apresentados são preliminares.",
+    methodology: "Escopo: cliente selecionado ou carteira em produção, equipes de Suporte SIMER, mesmas datas locais da tela Clientes. Bugs reais = tickets vinculados a Work Items de correção do Azure (ex.: Correção Clientes); código numérico do campo Tipo Task no Movidesk não classifica sozinho. Categoria: transições detectadas entre observações sincronizadas, sem reconstrução fictícia da abertura. OLA/SLA: Aliare 2026 v1.0, perfil Padrão/VIP, calendário Bug seg–sex 08–18h, feriados nacionais 2026 e pausas registradas em histórico de status. Criação da Task é PROXY de passagem ao Desenvolvimento, não confirmação do envio; conclusão Azure é referência de encerramento. Perfil, pausas, feriados locais e prioridade histórica precisam de conferência. Todos os desvios apresentados são preliminares.",
     totals: {
       tickets: rows.length, possibleBugs: rows.filter(x => x.classification === "Possível bug — validar").length,
       currentImprovements: rows.filter(x => x.classification === "Melhoria atual — validar origem").length,

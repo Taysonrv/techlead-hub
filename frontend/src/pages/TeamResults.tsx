@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, Chip, FormControl, MenuItem, Select, Stack, TextField, Typography, Alert } from "@mui/material";
 import { useTicketSnapshot } from "../hooks/useTicketSnapshot";
 import { ContentState } from "../components/ContentState";
-import { isTicketCancelled } from "../utils/operationalMetrics";
+import { isReportClosed } from "../utils/operationalMetrics";
 import { FavoriteAction } from "../components/FavoriteAction";
 import { SectionInfo } from "../components/SectionInfo";
 import { PageHeader } from "../components/PageHeader";
@@ -204,7 +204,7 @@ export default function TeamResults() {
       const interval = rangeFor(kind, "", "", range?.end ?? new Date())!;
       const publicTickets = scope.filter(t => t.ticketType === 2);
       const opened = publicTickets.filter(t => inRange(t.createdDate, interval.start, interval.end));
-      const closed = publicTickets.filter(t => inRange(t.closedDate, interval.start, interval.end) && !isTicketCancelled(t));
+      const closed = publicTickets.filter(t => inRange(t.resolvedDate, interval.start, interval.end) && isReportClosed(t));
       const resolved = publicTickets.filter(t => inRange(t.resolvedDate, interval.start, interval.end));
       return { name: kind === "week" ? "Semana" : kind === "month" ? "Mês" : "Semestre", opened, closed, resolved };
     });
@@ -284,7 +284,7 @@ export default function TeamResults() {
         <Metric title="Backlog atual" value={results.backlog.length} onClick={() => setDetail({ title: "Backlog atual", tickets: results.backlog })} subtitle="Estoque público ativo hoje" />
         <Metric title="Pendentes do período" value={results.pendingOpened.length} onClick={() => setDetail({ title: "Pendentes do período", tickets: results.pendingOpened })} subtitle="Abertos no intervalo e ainda pendentes" />
         <Metric title="Parados" value={results.stopped.length} onClick={() => setDetail({ title: "Parados", tickets: results.stopped })} subtitle="Parte do backlog atual" />
-        <Metric title="CSAT" onClick={() => setDetail({ title: "Avaliações de satisfação", tickets: results.satisfaction })} value={results.satisfaction.length ? `${(100 * results.good / results.satisfaction.length).toFixed(1).replace(".",",")}%` : "—"} subtitle={`${results.satisfaction.length} avaliações disponíveis`} />
+        <Metric title="CSAT" onClick={() => setDetail({ title: "Avaliações de satisfação", tickets: results.satisfaction })} value={results.satisfactionCount ? `${(100 * results.good / results.satisfactionCount).toFixed(1).replace(".",",")}%` : "—"} subtitle={`${results.satisfactionCount} avaliações disponíveis`} />
         <Metric title="SLA primeira resposta" value={results.responseSla.percentage == null ? "—" : results.responseSla.percentage.toLocaleString("pt-BR") + "%"} subtitle={results.responseSla.measured + " tickets medidos"} onClick={() => setDetail({ title: "SLA de primeira resposta", tickets: results.responseSla.measuredTickets })} />
         <Metric title="SLA atendimento" value={results.solutionSla.percentage == null ? "—" : results.solutionSla.percentage.toLocaleString("pt-BR") + "%"} subtitle={results.solutionSla.measured + " tickets medidos"} onClick={() => setDetail({ title: "SLA de atendimento", tickets: results.solutionSla.measuredTickets })} />
       </KpiGrid>
@@ -364,8 +364,8 @@ export default function TeamResults() {
       </Box>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "repeat(3, minmax(0, 1fr))" }, gap: 2, mb: 2 }}>
         <Section id="team-results-csat-detail" title="CSAT · Satisfação">
-          <Typography variant="h4" sx={{ fontWeight: 800 }}>{results.satisfaction.length ? (100 * results.good / results.satisfaction.length).toFixed(1).replace(".", ",") + "%" : "—"}</Typography>
-          <Typography variant="body2" color="text.secondary">{results.good} positivas de {results.satisfaction.length} avaliações disponíveis</Typography>
+          <Typography variant="h4" sx={{ fontWeight: 800 }}>{results.satisfactionCount ? (100 * results.good / results.satisfactionCount).toFixed(1).replace(".", ",") + "%" : "—"}</Typography>
+          <Typography variant="body2" color="text.secondary">{results.good} positivas de {results.satisfactionCount} avaliações disponíveis</Typography>
           <Button onClick={() => setDetail({ title: "Avaliações de satisfação", tickets: results.satisfaction })}>Ver avaliações</Button>
         </Section>
         {([{ id: "team-results-response-sla", label: "SLA · Primeira resposta", sla: results.responseSla }, { id: "team-results-solution-sla", label: "SLA · Atendimento", sla: results.solutionSla }]).map(item => <Section key={item.id} id={item.id} title={item.label}>

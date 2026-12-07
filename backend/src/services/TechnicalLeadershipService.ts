@@ -1,7 +1,7 @@
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import { prisma } from "../database/prisma";
 import type { Prisma } from "@prisma/client";
-import { SIMER_CLIENTS, SUPPORT_ANALYSTS, OPERATIONAL_SCOPE_START, coordinationAzureScope, coordinationTicketScope } from "../domain/OperationalScope";
+import { PRODUCTION_CLIENTS, SUPPORT_ANALYSTS, OPERATIONAL_SCOPE_START, coordinationAzureScope, coordinationTicketScope } from "../domain/OperationalScope";
 import { OPERATIONAL_AGING, daysBefore, hoursBefore, isOperationalTicketFinalized, isOperationalTicketOpen, isTerminalWorkItemState, normalizeOperationalText, ticketLastMovement, workItemLastMovement } from "../domain/OperationalLifecycleRules";
 import { classifyLeadershipSla, inclusiveCalendarDays, TECHNICAL_LEADERSHIP_AUDIT_SIGNALS, TECHNICAL_LEADERSHIP_THRESHOLDS, leadershipAuditConfidence, recurrenceAction, recurrenceConfidence, recurrenceGapConfidence, recurrenceGapImpact, recurrencePattern, recurrenceReading, recurrenceReadingAction, recurrenceTrend, volumeGapImpact } from "../domain/TechnicalLeadershipRules";
 
@@ -471,7 +471,7 @@ export class TechnicalLeadershipService {
       weekly,
       analytics,
       recommendations,
-      filters: { clients: [...SIMER_CLIENTS], users: [...SUPPORT_ANALYSTS] },
+      filters: { clients: [...PRODUCTION_CLIENTS], users: [...SUPPORT_ANALYSTS] },
     };
     technicalLeadershipCache.set(cacheKey, { expiresAt: Date.now() + 30_000, value: result });
     return result;

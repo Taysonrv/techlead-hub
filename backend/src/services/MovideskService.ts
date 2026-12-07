@@ -1,4 +1,4 @@
-import { scopedTicketWhere, ticketOperationalScope, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
+import { scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
 import axios from "axios";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -143,7 +143,7 @@ export class MovideskService {
   }
 
   private remoteClientScopeFilters() {
-    const clients = SIMER_CLIENTS.map(
+    const clients = SIMER_CLIENT_SCOPE_NAMES.map(
       (client) => `c/organization/businessName eq ${this.odataString(client)}`,
     ).join(" or ");
     const conditionalOwner = SUPPORT_ANALYSTS.map((name) => `owner/businessName eq ${this.odataString(name)}`).join(" or ");
@@ -287,7 +287,6 @@ export class MovideskService {
     const tickets = await prisma.ticket.findMany({
       where: scopedTicketWhere({
         createdDate: { gte: start, lte: end },
-        client: { in: [...SIMER_CLIENTS], mode: "insensitive" },
         isDeleted: false,
       }),
       select: {
@@ -374,10 +373,10 @@ export class MovideskService {
     if (!ids.length) throw new Error("Informe ao menos um ticket válido para o diagnóstico.");
 
     const local = await prisma.ticket.findMany({
-      where: scopedTicketWhere({
+      where: scopedSyncTicketWhere({
         movideskId: { in: ids },
         createdDate: { gte: SYNC_SCOPE_START },
-        client: { in: [...SIMER_CLIENTS], mode: "insensitive" },
+        client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" },
       }),
       select: {
         movideskId: true, createdDate: true, lastUpdate: true, category: true,
@@ -570,11 +569,11 @@ export class MovideskService {
   async diagnoseTicketEnrichment(ticketId?: number | null) {
     const scopedTicket = ticketId
       ? await prisma.ticket.findFirst({
-          where: scopedTicketWhere({ movideskId: ticketId, createdDate: { gte: SYNC_SCOPE_START }, client: { in: [...SIMER_CLIENTS], mode: "insensitive" } }),
+          where: scopedSyncTicketWhere({ movideskId: ticketId, createdDate: { gte: SYNC_SCOPE_START }, client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } }),
           select: { movideskId: true, client: true, contact: true },
         })
       : await prisma.ticket.findFirst({
-          where: scopedTicketWhere({ createdDate: { gte: SYNC_SCOPE_START }, client: { in: [...SIMER_CLIENTS], mode: "insensitive" } }),
+          where: scopedSyncTicketWhere({ createdDate: { gte: SYNC_SCOPE_START }, client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } }),
           orderBy: { lastUpdate: "desc" },
           select: { movideskId: true, client: true, contact: true },
         });
@@ -785,9 +784,9 @@ export class MovideskService {
     try {
       completed = await this.hasCompletedBaseline();
       [tickets, scopedTickets, linkedTasks, lastImport, lastIncremental] = await Promise.all([
-        prisma.ticket.count({ where: scopedTicketWhere() }),
-        prisma.ticket.count({ where: scopedTicketWhere({ createdDate: { gte: SYNC_SCOPE_START }, client: { in: [...SIMER_CLIENTS], mode: "insensitive" } }) }),
-        prisma.ticket.count({ where: scopedTicketWhere({ taskNumber: { not: null }, createdDate: { gte: SYNC_SCOPE_START }, client: { in: [...SIMER_CLIENTS], mode: "insensitive" } }) }),
+        prisma.ticket.count({ where: scopedSyncTicketWhere() }),
+        prisma.ticket.count({ where: scopedSyncTicketWhere({ createdDate: { gte: SYNC_SCOPE_START }, client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } }) }),
+        prisma.ticket.count({ where: scopedSyncTicketWhere({ taskNumber: { not: null }, createdDate: { gte: SYNC_SCOPE_START }, client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } }) }),
         prisma.importRun.findFirst({
           where: { source: "MOVIDESK_API" },
           orderBy: { startedAt: "desc" },
@@ -870,7 +869,7 @@ export class MovideskService {
   async recentEnrichments(limit = 10) {
     const safeLimit = Math.max(1, Math.min(50, Number.isSafeInteger(limit) ? limit : 10));
     const rows = await prisma.movideskTicketEnrichment.findMany({
-      where: { ticket: ticketOperationalScope() },
+      where: { ticket: scopedSyncTicketWhere() },
       orderBy: [{ enrichedAt: "desc" }, { id: "desc" }],
       take: safeLimit,
       include: {
@@ -968,9 +967,9 @@ export class MovideskService {
     const candidates = await prisma.ticket.findMany({
       where: {
         AND: [
-          ticketOperationalScope(),
+          scopedSyncTicketWhere(),
           { createdDate: { gte: since } },
-          { client: { in: [...SIMER_CLIENTS], mode: "insensitive" } },
+          { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
           { isDeleted: false },
           {
             OR: [
@@ -1081,7 +1080,7 @@ export class MovideskService {
       where: {
         AND: [
           { createdDate: { gte: SYNC_SCOPE_START } },
-          { client: { in: [...SIMER_CLIENTS], mode: "insensitive" } },
+          { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
           { category: { in: ["Problema", "Dúvida", "Duvida"], mode: "insensitive" } },
           { rawData: { not: Prisma.JsonNull } },
           { isDeleted: false },
@@ -1124,10 +1123,10 @@ export class MovideskService {
 
   async classificationCoverage() {
     const tickets = await prisma.ticket.findMany({
-      where: scopedTicketWhere({
+      where: scopedSyncTicketWhere({
         AND: [
           { createdDate: { gte: SYNC_SCOPE_START } },
-          { client: { in: [...SIMER_CLIENTS], mode: "insensitive" } },
+          { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
           { category: { in: ["Problema", "Dúvida", "Duvida"], mode: "insensitive" } },
           { isDeleted: false },
         ],
@@ -1202,7 +1201,7 @@ export class MovideskService {
   }
 
   async dataCoverage() {
-    const total = await prisma.ticket.count({ where: scopedTicketWhere() });
+    const total = await prisma.ticket.count({ where: scopedSyncTicketWhere() });
     const fields = [
       "client", "contact", "owner", "ownerTeam", "category", "cause", "reason", "urgency",
       "serviceFirstLevel", "serviceSecondLevel", "serviceThirdLevel", "businessArea",
@@ -1211,24 +1210,24 @@ export class MovideskService {
     ] as const;
     const coverage: Record<string, number> = {};
     for (const field of fields) {
-      coverage[field] = await prisma.ticket.count({ where: scopedTicketWhere({ [field]: { not: null } }) });
+      coverage[field] = await prisma.ticket.count({ where: scopedSyncTicketWhere({ [field]: { not: null } }) });
     }
     const [deleted, withRawData, actionCount, appointmentCount, ownerHistoryCount, statusHistoryCount, ticketsWithActions, ticketsWithAppointments, enrichmentCheckpoints, enrichmentErrors] = await Promise.all([
-      prisma.ticket.count({ where: scopedTicketWhere({ isDeleted: true }, true) }),
-      prisma.ticket.count({ where: scopedTicketWhere({ rawData: { not: Prisma.DbNull } }) }),
-      prisma.movideskTicketAction.count({ where: { ticket: ticketOperationalScope() } }),
-      prisma.movideskTimeAppointment.count({ where: { action: { ticket: ticketOperationalScope() }, createdByName: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" } } }),
-      prisma.movideskOwnerHistory.count({ where: { ticket: ticketOperationalScope() } }),
-      prisma.movideskStatusHistory.count({ where: { ticket: ticketOperationalScope() } }),
-      prisma.ticket.count({ where: scopedTicketWhere({ actions: { some: {} } }) }),
-      prisma.ticket.count({ where: scopedTicketWhere({ actions: { some: { timeAppointments: { some: {} } } } }) }),
-      prisma.movideskTicketEnrichment.count({ where: { ticket: ticketOperationalScope() } }),
-      prisma.movideskTicketEnrichment.count({ where: { ticket: ticketOperationalScope(), lastError: { not: null } } }),
+      prisma.ticket.count({ where: scopedSyncTicketWhere({ isDeleted: true }, true) }),
+      prisma.ticket.count({ where: scopedSyncTicketWhere({ rawData: { not: Prisma.DbNull } }) }),
+      prisma.movideskTicketAction.count({ where: { ticket: scopedSyncTicketWhere() } }),
+      prisma.movideskTimeAppointment.count({ where: { action: { ticket: scopedSyncTicketWhere() }, createdByName: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" } } }),
+      prisma.movideskOwnerHistory.count({ where: { ticket: scopedSyncTicketWhere() } }),
+      prisma.movideskStatusHistory.count({ where: { ticket: scopedSyncTicketWhere() } }),
+      prisma.ticket.count({ where: scopedSyncTicketWhere({ actions: { some: {} } }) }),
+      prisma.ticket.count({ where: scopedSyncTicketWhere({ actions: { some: { timeAppointments: { some: {} } } } }) }),
+      prisma.movideskTicketEnrichment.count({ where: { ticket: scopedSyncTicketWhere() } }),
+      prisma.movideskTicketEnrichment.count({ where: { ticket: scopedSyncTicketWhere(), lastError: { not: null } } }),
     ]);
     const enrichmentStates = await prisma.ticket.findMany({
-      where: scopedTicketWhere({
+      where: scopedSyncTicketWhere({
         createdDate: { gte: SYNC_SCOPE_START },
-        client: { in: [...SIMER_CLIENTS], mode: "insensitive" },
+        client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" },
         isDeleted: false,
       }),
       select: {
@@ -1496,7 +1495,7 @@ export class MovideskService {
       const status = typeof row.status === "string" ? row.status : null;
       const created = typeof row.createdDate === "string" ? new Date(row.createdDate) : null;
       const permitted = Boolean(created && !Number.isNaN(created.getTime()) && created >= SYNC_SCOPE_START &&
-        isSupportAnalyst(owner) && (isSimerClient(client) || isConditionalSupportTicket(client, owner)));
+        (isSimerClient(client) || isConditionalSupportTicket(client, owner)));
       if (!permitted) { results.push({ id, outcome: "FORA_DO_ESCOPO", client, owner, status }); continue; }
       if (!apply) { results.push({ id, outcome: "APTO_PARA_IMPORTACAO", client, owner, status }); continue; }
       const imported = await new MovideskJsonImportService().execute(
@@ -1692,11 +1691,7 @@ export class MovideskService {
   async syncTicketEnrichment(limit = 100) {
     const safeLimit = Math.min(Math.max(Math.trunc(limit) || 100, 1), 500);
     const enrichmentCandidates = await prisma.ticket.findMany({
-      where: {
-        createdDate: { gte: SYNC_SCOPE_START },
-        client: { in: [...SIMER_CLIENTS], mode: "insensitive" },
-        isDeleted: false,
-      },
+      where: scopedSyncTicketWhere(),
       orderBy: [{ lastUpdate: "desc" }, { movideskId: "desc" }],
       select: {
         id: true,

@@ -2,7 +2,7 @@ import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope"
 import { isBug, isConcluded, mapPriority, SLA_PRIORITY } from "../domain/TicketClassificationRules";
 import { slaBusinessMinutes } from "../domain/SlaCalendarRules";
 import { prisma } from "../database/prisma";
-import { SIMER_CLIENTS, SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, coordinationAzureScope, coordinationTicketScope, simerClientTicketScope, ticketOperationalScope } from "../domain/OperationalScope";
+import { PRODUCTION_CLIENTS, SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, coordinationAzureScope, coordinationTicketScope, ticketOperationalScope } from "../domain/OperationalScope";
 import { SIMER_SERVICE_CATALOG, suggestSimerService, type SimerServiceCatalogItem } from "../domain/SimerServiceCatalog";
 import { coordinationAzurePriorityPredicate, coordinationOpenAzurePredicate, coordinationOpenTicketPredicate, coordinationTicketPriorityPredicate, type CoordinationPriorityKind } from "../domain/CoordinationPredicates";
 import { productivityExpectedHours, sameOperationalPerson } from "../domain/ProductivityRules";
@@ -233,7 +233,7 @@ export class CoordinationService {
     const since = coordinationDateBoundary(startDate) ?? new Date(Date.now() - safeDays * 86400000);
     const until = coordinationDateBoundary(endDate, true);
     const responses = await prisma.movideskSurveyResponse.findMany({
-      where: { responseDate: { gte: since, ...(until ? { lte: until } : {}) }, ticketId: { not: null }, type: 2 },
+      where: { responseDate: { gte: since, ...(until ? { lte: until } : {}) }, ticketId: { not: null }, type: 2, value: {gte:1,lte:5} },
       orderBy: { responseDate: "desc" },
     });
     const ticketIds = [...new Set(responses.map((item) => item.ticketId).filter((id): id is number => id !== null))];
@@ -292,11 +292,11 @@ export class CoordinationService {
         responseDate: dates,
         ticketId: { not: null },
         type: 2,
+        value: {gte: 1, lte: 5},
         ...(filters.value ? { value: filters.value } : {}),
-        ...(filters.minValue ? { value: { gte: filters.minValue } } : {}),
+        ...(filters.minValue ? { value: { gte: filters.minValue, lte: 5 } } : {}),
       },
       orderBy: { responseDate: "desc" },
-      take: 500,
     });
     const ids = [...new Set(responses.map((item) => item.ticketId).filter((id): id is number => id !== null))];
     const tickets = ids.length ? await prisma.ticket.findMany({
@@ -318,7 +318,7 @@ export class CoordinationService {
       if (filters.commentsOnly && !response.commentary?.trim()) return [];
       return [{ id:response.id, ticketId:response.ticketId, subject:ticket.subject, client:ticket.client, owner:ticket.owner, taskNumber:ticket.taskNumber, service, value:response.value, commentary:response.commentary, responseDate:response.responseDate }];
     });
-    return { periodDays:safeDays, total:items.length, truncated:responses.length===500, items };
+    return { periodDays:safeDays, total:items.length, truncated:items.length>500, items:items.slice(0,500) };
   }
 
   async slaDevelopmentFlow(days = 180, startDate?: string, endDate?: string) {
@@ -327,7 +327,7 @@ export class CoordinationService {
     const since = customStart ?? new Date(Date.now() - Math.min(Math.max(days, 1), 730) * 86400000);
     const until = customEnd ?? new Date();
     const tickets = await prisma.ticket.findMany({
-      where: scopedTicketWhere({ AND: [{ isDeleted: false, createdDate: { gte: since, lte: until } }, simerClientTicketScope()] }),
+      where: scopedTicketWhere({ createdDate: { gte: since, lte: until } }),
       select: { movideskId:true, subject:true, category:true, client:true, owner:true, urgency:true, createdDate:true, taskNumber:true, taskStatus:true, taskTitle:true, taskType:true }
     });
     const bugTickets = tickets.filter(ticket => isBug(ticket.category, ticket.taskType));
@@ -507,11 +507,9 @@ export class CoordinationService {
     const cacheKey = `services:${since.toISOString()}:${until.toISOString()}:${filters.client?.toLocaleLowerCase("pt-BR") ?? ""}:${filters.analyst?.toLocaleLowerCase("pt-BR") ?? ""}`;
     const cached = cacheGet<any>(cacheKey);
     if (cached) return cached;
-    const scope = simerClientTicketScope();
     const [allTickets, officialServices] = await Promise.all([prisma.ticket.findMany({
       where: scopedTicketWhere({
         AND: [
-          scope,
           { isDeleted: false, createdDate: { gte: previousSince } },
           ...(filters.client ? [{ client: { equals: filters.client, mode: "insensitive" as const } }] : []),
           ...(filters.analyst ? [{ owner: { equals: filters.analyst, mode: "insensitive" as const } }] : []),
@@ -649,7 +647,7 @@ export class CoordinationService {
     const appointments = await prisma.movideskTimeAppointment.findMany({
       where: {
         date: { gte: start, lte: end },
-        action: { ticket: ticketOperationalScope() },
+        action: { isDeleted: false, ticket: { isDeleted: false } },
         createdByName: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" },
       },
       select: { accountedTime: true, createdByName: true },
@@ -1012,7 +1010,7 @@ export class CoordinationService {
       scope: {
         coordinator: SUPPORT_COORDINATOR,
         analysts: [...SUPPORT_ANALYSTS],
-        clients: [...SIMER_CLIENTS],
+        clients: [...PRODUCTION_CLIENTS],
       }
     }, 30_000);
   }

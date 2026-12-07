@@ -29,6 +29,13 @@ test('CSAT usa resposta da pesquisa, somente público e nota válida',()=>{
  const a=buildTeamResults(rows,start,end);assert.equal(a.satisfaction.length,1);assert.equal(a.good,1);
 });
 test('fechamentos cancelados não entram e comparação tem duração equivalente',()=>{
- const a=buildTeamResults([row(1,{closedDate:'2026-11-05T00:00:00-03:00',baseStatus:'Canceled'}),row(2,{closedDate:'2026-11-05T00:00:00-03:00',baseStatus:'Closed'})],start,end);
+ const a=buildTeamResults([row(1,{closedDate:'2026-11-05T00:00:00-03:00',baseStatus:'Canceled'}),row(2,{resolvedDate:'2026-11-05T00:00:00-03:00',closedDate:'2026-12-01T00:00:00-03:00',baseStatus:'Closed'})],start,end);
  assert.equal(a.closed.length,1);assert.equal(a.comparison.previousEnd.getTime()-a.comparison.previousStart.getTime(),end.getTime()-start.getTime());
+});
+
+test('duas pesquisas de um atendimento geram dois votos e uma única evidência',()=>{
+ const result=buildTeamResults([row(1,{createdDate:'2026-09-02',surveyResponses:[
+  {value:5,responseDate:'2026-11-05'},{value:2,responseDate:'2026-11-06'},{value:1,responseDate:'2026-10-25'}
+ ]})],start,end);
+ assert.equal(result.good,1);assert.equal(result.satisfactionCount,2);assert.equal(result.satisfaction.length,1);
 });

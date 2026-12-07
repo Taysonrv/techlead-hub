@@ -81,7 +81,7 @@ test("CSAT e primeiro contato possuem trilha completa do Movidesk ao card",()=>{
  assert.ok(snapshot.includes("reopenedDate:"));
  assert.ok(importer.includes('typeof row.resolvedInFirstCall === "boolean"'));
  assert.ok(audit.includes('const firstCallMeasured = current.resolved.filter'));
- assert.ok(audit.includes('inRange(ticket.satisfactionDate)'));
+ assert.ok(audit.includes('summarizeSurveys(valid, bounds)'));
  assert.ok(audit.includes('inRange(ticket.reopenedDate)'));
 });
 
@@ -113,7 +113,7 @@ test("indicadores de SLA mantêm a régua visual do Dashboard",()=>{
  assert.ok(meeting.includes('metadata={{ source: "Movidesk"'));
 });
 test("cliente e período possuem rótulos alinhados e a seleção do cliente não é excessivamente larga",()=>{
- assert.match(page, /<Autocomplete\s+id="clients-client-selector"[\s\S]*?renderInput=\{params=><TextField \{\.\.\.params\}\s+label="Cliente da carteira SIMER"/);
+ assert.match(page, /<Autocomplete\s+id="clients-client-selector"[\s\S]*?renderInput=\{params=><TextField \{\.\.\.params\}\s+label="Cliente em produção"/);
  assert.ok(page.includes('maxWidth:{xs:"100%",xl:620}'));
  assert.match(page, /gridTemplateColumns:\s*\{\s*xs:\s*"minmax\(0,1fr\)"/);
 });

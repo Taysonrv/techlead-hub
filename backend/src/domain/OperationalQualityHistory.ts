@@ -2,7 +2,7 @@ import { normalizeOperationalText } from "./OperationalLifecycleRules";
 import { qualityClientKey, qualityOwnerKey } from "./OperationalQualityEvidence";
 import { weeklyQualityIssues } from "./WeeklyQualityRules";
 
-export const operationalQualityHistoryScope = "SIMER_QUALITY_DAILY_V1";
+export const operationalQualityHistoryScope = "SIMER_PRODUCTION_QUALITY_DAILY_V2";
 export const criticalQualityIssues = ["ticketClosedTaskOpen", "ticketOpenTaskWithoutDelivery", "danglingTaskTickets", "firstResponseOverdue"] as const;
 
 type Dimensions = { clients: string[]; users: string[]; types: string[] };

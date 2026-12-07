@@ -734,7 +734,7 @@ export class AzureWorkItemController {
 
       const result =
         await this.service.getById(
-          id,
+          id, req.query.portfolio === "implementation" ? "implementation" : "production",
         );
 
       if (!result) {
