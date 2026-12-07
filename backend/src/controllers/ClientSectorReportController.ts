@@ -1,7 +1,7 @@
 import type { Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { coordinationDateBoundary } from "../domain/CoordinationPeriod";
-import { OPERATIONAL_SCOPE_START, resolveSimerClient } from "../domain/OperationalScope";
+import { OPERATIONAL_SCOPE_START, resolveProductionClient } from "../domain/OperationalScope";
 import { ClientSectorReportService } from "../services/ClientSectorReportService";
 import { exportClientSectorExecutivePdf } from "../services/ClientSectorExecutivePdf";
 import { exportSectorWorkbook } from "../services/ClientSectorReportExport";
@@ -13,7 +13,7 @@ export class ClientSectorReportController {
   private readonly service = new ClientSectorReportService();
 
   options = async (request: AuthenticatedRequest, response: Response) => {
-    const client = resolveSimerClient(read(request.query, "client"));
+    const client = resolveProductionClient(read(request.query, "client"));
     if (!client) return response.status(400).json({ message: "Selecione um cliente da carteira SIMER." });
     return response.json(await this.service.options(client));
   };
@@ -23,7 +23,7 @@ export class ClientSectorReportController {
   pdf = (request: AuthenticatedRequest, response: Response) => this.generate(request, response, "pdf");
 
   private async generate(request: AuthenticatedRequest, response: Response, format: "json" | "xlsx" | "pdf") {
-    const client = resolveSimerClient(read(request.query, "client"));
+    const client = resolveProductionClient(read(request.query, "client"));
     const sector = read(request.query, "sector");
     const from = read(request.query, "from");
     const to = read(request.query, "to");

@@ -57,6 +57,7 @@ test("fallback usa StateChangeDate e restringe todas as dimensões à carteira S
   prisma.azureWorkItem.findMany = (async () => [
     item(1, "COAP", "Concluído", changedAt),
     item(2, "COOPERATIVA AGROPECUARIA COMAG", "Cancelado", changedAt),
+    item(8, "COPERAMA", "Cancelado", changedAt),
     item(3, "COOPERATIVA BOM JESUS - LAPA-PR", "Registro", changedAt),
     item(4, "Cliente fora da carteira", "Concluído", changedAt),
     ...["Joel Kunrath", "Carina Silva", "Renan Stein", "Lucas Lima"].map((createdByName, index) =>
@@ -88,7 +89,7 @@ test("fallback usa StateChangeDate e restringe todas as dimensões à carteira S
   assert.equal(report.cards.canceled, 1);
   assert.equal(report.cards.inRegistration, 1);
   assert.equal(report.cards.backlogCurrent, 0);
-  assert.equal(report.rows.some(row => row.id === 4 || row.id >= 80), false);
+  assert.equal(report.rows.some(row => row.id === 2 || row.id === 4 || row.id >= 80), false);
   assert.equal(report.filters.clients.includes("Cliente fora da carteira"), false);
   assert.equal(report.pipeline.reduce((sum, entry) => sum + entry.total, 0), 5);
   assert.equal(report.rows.find(row => row.id === 1)?.client, "COAP - SORRISO-MT");

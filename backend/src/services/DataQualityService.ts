@@ -10,7 +10,7 @@ import {
   criticalQualityIssues, matchesQualityScope, operationalQualityHistoryScope,
   qualityDimensions, qualityHistoryCells, qualityTrendPoint,
 } from "../domain/OperationalQualityHistory";
-import { resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS } from "../domain/OperationalScope";
+import { resolveSimerClient, scopedAzureWhere, scopedTicketWhere, PRODUCTION_CLIENTS, SUPPORT_ANALYSTS } from "../domain/OperationalScope";
 import { SIMER_SERVICE_CATALOG, suggestSimerService } from "../domain/SimerServiceCatalog";
 import { groupWeeklyQualityItems, qualityCalendarDate, weeklyQualityIssues, type WeeklyQualityIssue } from "../domain/WeeklyQualityRules";
 import { reviewTicketClassification } from "./TicketClassificationReview";
@@ -18,7 +18,7 @@ import { reviewTicketClassification } from "./TicketClassificationReview";
 const qualityIssues = [...weeklyQualityIssues, "completedWithoutVersion"] as const;
 type QualityIssue = typeof qualityIssues[number];
 const filters = {
-  clients: [...SIMER_CLIENTS],
+  clients: [...PRODUCTION_CLIENTS],
   users: [...SUPPORT_ANALYSTS],
   types: ["Correção Clientes", "Evolução", "APOIO"],
 };

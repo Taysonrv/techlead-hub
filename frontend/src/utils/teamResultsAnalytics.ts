@@ -1,4 +1,4 @@
-import {isOperationallyOpen,isTicketCancelled} from './operationalMetrics';
+import {isOperationallyOpen,isReportClosed,summarizeSurveys} from './operationalMetrics';
 import {calculateTimestampSla} from './timestampSla';
 export type TeamTicket={id?:number;movideskId:number;createdDate:string;resolvedDate?:string|null;closedDate?:string|null;status?:string|null;baseStatus?:string|null;canceledDate?:string|null;ticketType?:number|null;isWithSimer?:boolean;owner?:string|null;satisfactionScore?:number|null;satisfactionDate?:string|null;firstResponseDate?:string|null;firstResponseDueDate?:string|null;dueDate?:string|null};
 export const localDateKey=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -25,19 +25,19 @@ export function buildTeamResults<T extends TeamTicket>(scope:T[],start:Date,end:
  const publicTickets=scope.filter(t=>t.ticketType===2);
  const opened=publicTickets.filter(t=>withinTeamPeriod(t.createdDate,start,end));
  const resolved=publicTickets.filter(t=>withinTeamPeriod(t.resolvedDate,start,end));
- const closed=publicTickets.filter(t=>withinTeamPeriod(t.closedDate,start,end)&&!isTicketCancelled(t));
+ const closed=publicTickets.filter(t=>withinTeamPeriod(t.resolvedDate,start,end)&&isReportClosed(t));
  const backlog=publicTickets.filter(isOperationallyOpen),pendingOpened=opened.filter(isOperationallyOpen);
  const stopped=backlog.filter(t=>(t.baseStatus??'').trim().toLowerCase()==='stopped');
  const responseSla=calculateTimestampSla(opened,'response'),solutionSla=calculateTimestampSla(resolved,'solution');
  const agents=new Map<string,{name:string;opened:number;resolved:number;backlog:number}>();
  for(const t of publicTickets){const name=t.owner?.trim()||'Sem responsável';const item=agents.get(name)??{name,opened:0,resolved:0,backlog:0};if(withinTeamPeriod(t.createdDate,start,end))item.opened++;if(withinTeamPeriod(t.resolvedDate,start,end))item.resolved++;if(isOperationallyOpen(t))item.backlog++;agents.set(name,item);}
- const satisfaction=publicTickets.filter(t=>typeof t.satisfactionScore==='number'&&Number.isFinite(t.satisfactionScore)&&t.satisfactionScore>=1&&t.satisfactionScore<=5&&withinTeamPeriod(t.satisfactionDate,start,end));
+ const csat=summarizeSurveys(publicTickets,{start,end});
  const timeline=buildTeamTimeline(opened,resolved,start,end);
  const duration=end.getTime()-start.getTime()+1,previousEnd=new Date(start.getTime()-1),previousStart=new Date(start.getTime()-duration);
  const previous=publicTickets;
  return {opened,resolved,closed,backlog,pendingOpened,stopped,responseSla,solutionSla,
   missingType:scope.filter(t=>t.ticketType==null&&isOperationallyOpen(t)).length,
   team:[...agents.values()].sort((a,b)=>b.resolved-a.resolved||a.name.localeCompare(b.name,'pt-BR')),
-  chart:timeline.buckets,grain:timeline.grain,satisfaction,good:satisfaction.filter(t=>t.satisfactionScore!>=4).length,
-  comparison:{previousStart,previousEnd,opened:previous.filter(t=>withinTeamPeriod(t.createdDate,previousStart,previousEnd)).length,resolved:previous.filter(t=>withinTeamPeriod(t.resolvedDate,previousStart,previousEnd)).length,closed:previous.filter(t=>withinTeamPeriod(t.closedDate,previousStart,previousEnd)&&!isTicketCancelled(t)).length}};
+  chart:timeline.buckets,grain:timeline.grain,satisfaction:csat.tickets,satisfactionCount:csat.measured,good:csat.positive,
+  comparison:{previousStart,previousEnd,opened:previous.filter(t=>withinTeamPeriod(t.createdDate,previousStart,previousEnd)).length,resolved:previous.filter(t=>withinTeamPeriod(t.resolvedDate,previousStart,previousEnd)).length,closed:previous.filter(t=>withinTeamPeriod(t.resolvedDate,previousStart,previousEnd)&&isReportClosed(t)).length}};
 }

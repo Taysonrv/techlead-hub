@@ -57,7 +57,7 @@ import { ExportTicketsButton } from "../components/ExportTicketsButton";
 import { useFilters } from "../context/FiltersContext";
 import { aliareColors } from "../theme/theme";
 import { calculateTimestampSla } from "../utils/timestampSla";
-import { auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
+import { summarizeSurveys, auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
 import { calculateServiceLevel } from "../utils/serviceLevel";
 import {
   chartPalette,
@@ -339,6 +339,7 @@ export function Dashboard() {
     end: endOfDay(effectiveEndDate),
   }), [effectiveStartDate, effectiveEndDate]);
 
+  const csat = useMemo(() => summarizeSurveys(tickets, periodBounds), [tickets, periodBounds]);
   const operationalCohorts = useMemo(
     () => buildOperationalCohorts(tickets, periodBounds, "allImported"),
     [tickets, periodBounds],
@@ -522,8 +523,8 @@ export function Dashboard() {
     });
 
     closedInPeriod.forEach((ticket) => {
-      if (!ticket.closedDate) return;
-      const date = new Date(ticket.closedDate);
+      if (!ticket.resolvedDate) return;
+      const date = new Date(ticket.resolvedDate);
       if (Number.isNaN(date.getTime())) return;
       const key = formatIsoDate(date);
       closed.set(key, (closed.get(key) ?? 0) + 1);
@@ -982,17 +983,17 @@ export function Dashboard() {
     {
       title: "Abertos no Período",
       value: summary.abertosNoPeriodo,
-      description: "Inclui tickets públicos e internos da base importada",
+      description: "Atendimentos públicos de clientes em produção",
       severity: "default" as Severity,
       info: {
         title: "Abertos no Período",
-        summary: "Inclui tickets públicos e internos com data de abertura no período, independentemente do responsável atual.",
-        calculation: "createdDate no período, sem restringir pelo responsável atual.",
+        summary: "Atendimentos públicos de clientes em produção nas equipes SIMER do relatório.",
+        calculation: "Data de abertura no período e carteira de produção.",
         source: "Movidesk",
         reference: "Ticket.createdDate",
         periodRule: "Respeita integralmente o período global selecionado.",
       },
-      onClick: () => showTickets("Abertos no Período", openedInPeriod, "Inclui tickets públicos e internos da base importada"),
+      onClick: () => showTickets("Abertos no Período", openedInPeriod, "Atendimentos públicos de clientes em produção"),
     },
     {
       title: "Pendentes no Período",
@@ -1050,12 +1051,12 @@ export function Dashboard() {
       info: {
         title: "Fechados",
         summary: "Tickets fechados no período; atendimentos cancelados são excluídos.",
-        calculation: "Contagem dos tickets com closedDate dentro do período, excluindo cancelados.",
+        calculation: "Tickets resolvidos no período com situação atual Fechado.",
         source: "Movidesk",
-        reference: "Ticket.closedDate",
-        periodRule: "Usa a data de fechamento, e não a data de abertura.",
+        reference: "Ticket.resolvedDate · status Fechado",
+        periodRule: "Usa a data de resolução e a situação atual do ticket.",
       },
-      onClick: () => showTickets("Tickets fechados no período", closedInPeriod, "Data de fechamento dentro do período selecionado"),
+      onClick: () => showTickets("Tickets fechados no período", closedInPeriod, "Resolução no período e situação Fechado"),
     },
     {
       title: "SLA 1ª Resposta",
@@ -1083,7 +1084,7 @@ export function Dashboard() {
         summary: "Percentual de tickets concluídos até o prazo de solução informado.",
         calculation: "Tickets concluídos no prazo ÷ tickets com timestamps válidos × 100.",
         source: "Movidesk · timestamps e prazos sincronizados",
-        reference: "resolvedDate/closedDate ≤ dueDate",
+        reference: "resolvedDate ≤ dueDate",
         periodRule: "Considera tickets resolvidos no período selecionado, independentemente da data de abertura.",
         notes: "Registros sem medição ficam fora do denominador.",
       },
@@ -1091,11 +1092,8 @@ export function Dashboard() {
     },
     {
       title: "CSAT",
-      value: (() => {
-        const values=filteredTickets.map((ticket)=>ticket.satisfactionScore).filter((value): value is number => typeof value === "number");
-        return values.length ? `${(values.filter((value)=>value >= 4).length / values.length * 100).toLocaleString("pt-BR",{maximumFractionDigits:1})}%` : "—";
-      })(),
-      description: `${filteredTickets.filter((ticket)=>ticket.satisfactionScore != null).length} avaliação(ões) · notas 4–5`,
+      value: csat.percentage === null ? "—" : `${csat.percentage.toLocaleString("pt-BR")}%`,
+      description: `${csat.measured} avaliações no período · ${csat.positive} positivas`,
       severity: "success" as Severity,
       info: {
         title: "CSAT",
@@ -1105,7 +1103,7 @@ export function Dashboard() {
         reference: "MovideskSurveyResponse → Ticket.movideskId",
         periodRule: "Respeita o período e os filtros aplicados ao Dashboard.",
       },
-      onClick: () => showTickets("Tickets com avaliação CSAT", filteredTickets.filter((ticket)=>ticket.satisfactionScore != null), "Pesquisa de Satisfação Movidesk"),
+      onClick: () => showTickets("Tickets com avaliação CSAT", csat.tickets, "Pesquisa de Satisfação Movidesk"),
     },
   ];
 
@@ -1163,7 +1161,7 @@ export function Dashboard() {
       <PageHeader
         eyebrow="Operação"
         title="Dashboard"
-        description="Visão consolidada da operação de suporte"
+        description="Indicadores de suporte dos clientes SIMER em produção"
         meta={<>{periodLabel(period)}{" • "}{filteredTickets.length} ticket(s) analisado(s){lastLoadedAt>0&&` · Leitura do Hub às ${new Date(lastLoadedAt).toLocaleTimeString("pt-BR")}`}</>}
         action={<PeriodFilter />}
       />
@@ -1261,7 +1259,7 @@ export function Dashboard() {
                       <Area type="linear" dataKey="resolved" name="Resolvidos" stroke={semanticChartColors.positive} strokeWidth={2.4} fill="url(#resolvedFlow)" activeDot={{ r: 6, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Resolvidos em ${formatShortDate(day)}`, resolvedInPeriod.filter((ticket) => Boolean(ticket.resolvedDate) && formatIsoDate(new Date(ticket.resolvedDate!)) === day), "Tickets resolvidos no dia selecionado"); } }} />
                     )}
                     {!flowHidden.has("closed") && (
-                      <Area type="linear" dataKey="closed" name="Fechados" stroke={closedFlowColor} strokeWidth={2.8} fill="url(#closedFlow)" activeDot={{ r: 6, fill: closedFlowColor, stroke: isDark ? "#0A192A" : "#FFFFFF", strokeWidth: 2, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Fechados em ${formatShortDate(day)}`, closedInPeriod.filter((ticket) => Boolean(ticket.closedDate) && formatIsoDate(new Date(ticket.closedDate!)) === day), "Tickets fechados no dia selecionado"); } }} />
+                      <Area type="linear" dataKey="closed" name="Fechados" stroke={closedFlowColor} strokeWidth={2.8} fill="url(#closedFlow)" activeDot={{ r: 6, fill: closedFlowColor, stroke: isDark ? "#0A192A" : "#FFFFFF", strokeWidth: 2, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Fechados em ${formatShortDate(day)}`, closedInPeriod.filter((ticket) => Boolean(ticket.resolvedDate) && formatIsoDate(new Date(ticket.resolvedDate!)) === day), "Tickets fechados no dia selecionado"); } }} />
                     )}
                   </AreaChart>
                 </ResponsiveContainer>

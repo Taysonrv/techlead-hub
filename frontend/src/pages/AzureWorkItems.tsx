@@ -2525,6 +2525,7 @@ export function AzureWorkItems({
       async (
         id:
           number,
+        portfolio: "production" | "implementation" = "production",
       ) => {
         try {
           setDrawerOpen(
@@ -2545,7 +2546,7 @@ export function AzureWorkItems({
 
           const response =
             await api.get<AzureWorkItemDetail>(
-              `/azure-work-items/${id}`,
+              `/azure-work-items/${id}`, { params: { portfolio } },
             );
 
           setSelectedWorkItem(
@@ -2575,7 +2576,7 @@ export function AzureWorkItems({
     const taskParam = Number(searchParams.get("task"));
 
     if (Number.isInteger(taskParam) && taskParam > 0) {
-      void openDetail(taskParam).finally(() => {
+      void openDetail(taskParam, searchParams.get("carteira") === "implantacao" ? "implementation" : "production").finally(() => {
         const next = new URLSearchParams(searchParams);
         next.delete("task");
         setSearchParams(next, { replace: true });
@@ -3452,7 +3453,7 @@ export function AzureWorkItems({
                     setClient(value === ALL_SIMER_CLIENTS_LABEL ? "" : value ?? "");
                   }}
                   renderInput={params => (
-                    <TextField {...params} label={isEvolution ? "Cliente da carteira SIMER" : "Cliente"} />
+                    <TextField {...params} label="Cliente em produção" />
                   )}
                 />
 

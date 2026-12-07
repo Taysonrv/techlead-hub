@@ -1,6 +1,6 @@
 import { clientDateBounds, previousClientRange } from "./clientPeriods";
 import { groupCoordinationTimeline, type CoordinationRange } from "./coordinationPeriod";
-import { buildOperationalCohorts } from "./operationalMetrics";
+import { buildOperationalCohorts, summarizeSurveys } from "./operationalMetrics";
 import { calculateTimestampSla } from "./timestampSla";
 
 export type WeeklyTicket = {
@@ -86,10 +86,7 @@ export function buildClientMeetingAnalytics<T extends WeeklyTicket>(
   };
   const firstCallMeasured = current.resolved.filter(ticket => typeof ticket.resolvedInFirstCall === "boolean");
   const firstCallCount = firstCallMeasured.filter(ticket => ticket.resolvedInFirstCall === true).length;
-  const surveys = valid.filter(ticket => typeof ticket.satisfactionScore === "number"
-    && ticket.satisfactionScore >= 1 && ticket.satisfactionScore <= 5);
-  const csatTickets = surveys.filter(ticket => inRange(ticket.satisfactionDate));
-  const csatPositive = csatTickets.filter(ticket => (ticket.satisfactionScore ?? 0) >= 4).length;
+  const csat = summarizeSurveys(valid, bounds);
 
   return {
     range,
@@ -109,10 +106,7 @@ export function buildClientMeetingAnalytics<T extends WeeklyTicket>(
       count: firstCallCount, measured: firstCallMeasured.length, eligible: current.resolved.length, tickets: firstCallMeasured,
       percentage: firstCallMeasured.length ? Math.round(firstCallCount / firstCallMeasured.length * 1000) / 10 : null,
     },
-    csat: {
-      positive: csatPositive, measured: csatTickets.length, tickets: csatTickets,
-      percentage: csatTickets.length ? Math.round(csatPositive / csatTickets.length * 1000) / 10 : null,
-    },
+    csat,
     reopened: valid.filter(ticket => inRange(ticket.reopenedDate)),
   };
 }

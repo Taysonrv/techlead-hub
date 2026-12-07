@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { azureOperationalScope, coordinationAzureScope, coordinationTicketScope, resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS, ticketOperationalScope } from "../src/domain/OperationalScope";
+import { COMAG_PRODUCTION_START, PRODUCTION_CLIENTS, movideskDashboardScope, azureOperationalScope, coordinationAzureScope, coordinationTicketScope, resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS, ticketOperationalScope } from "../src/domain/OperationalScope";
 import { knownProblemBelongsToScope } from "../src/services/KnownProblemScopeService";
 
 // Avalia os operadores usados pelo escopo em registros de carteiras diferentes.
@@ -21,12 +21,12 @@ function matches(row: Record<string, unknown>, where: any): boolean {
     return true;
   });
 }
-const ticket = { client: SIMER_CLIENTS[0], owner: SUPPORT_ANALYSTS[5], service: "SIMER", ownerTeam: "SIMER | Suporte N3", createdDate: new Date("2026-09-01"), isDeleted: false };
-const task = { client: SIMER_CLIENTS[0], createdByName: "Tayson Araujo", assignedToName: "DESENVOLVEDOR", workItemType: "Correção Clientes", movideskTicket: 123 };
+const ticket = { ticketType: 2, client: SIMER_CLIENTS[0], owner: SUPPORT_ANALYSTS[5], service: "SIMER", ownerTeam: "SIMER | Suporte N3", createdDate: new Date("2026-09-01"), isDeleted: false };
+const task = { azureCreatedAt: new Date("2026-11-01"), client: SIMER_CLIENTS[0], createdByName: "Tayson Araujo", assignedToName: "DESENVOLVEDOR", workItemType: "Correção Clientes", movideskTicket: 123 };
 
-test("tickets require the portfolio and support owner even inside a SIMER team", () => {
+test("indicadores exigem cliente em produção, equipe atual elegível e atendimento público", () => {
   assert.equal(matches(ticket, ticketOperationalScope()), true);
-  for (const bad of [{ client: "OUTRO CLIENTE" }, { owner: "OUTRO ANALISTA" }, { owner: null }, { isDeleted: true }, { service: "SIAGRI WEB" }]) {
+  for (const bad of [{ client: "OUTRO CLIENTE" }, { ownerTeam: "Produto" }, { ticketType: 1 }, { client: "SIAGRI SISTEMAS" }, { isDeleted: true }, {client: "CAMP"}]) {
     assert.equal(matches({ ...ticket, ...bad }, ticketOperationalScope()), false, JSON.stringify(bad));
   }
 });
@@ -94,7 +94,7 @@ test("o sino associa os quatro nomes do Hub aos respectivos APOIOs e correções
 
 test("optional OR filters and direct IDs cannot override the required portfolio", () => {
   const filter = { OR: [{ id: 123 }, { client: "OUTRO CLIENTE" }] };
-  assert.equal(matches({ ...ticket, id: 123, owner: "OUTRO ANALISTA" }, scopedTicketWhere(filter)), false);
+  assert.equal(matches({ ...ticket, id: 123, ownerTeam: "Produto" }, scopedTicketWhere(filter)), false);
   assert.equal(matches({ ...task, id: 123, client: "OUTRO CLIENTE" }, scopedAzureWhere(filter)), false);
   assert.equal(matches({ ...task, id: 123 }, scopedAzureWhere(filter)), true);
 });
@@ -152,7 +152,7 @@ test("direct ticket investigation returns 404 outside the operational portfolio"
   const { prisma } = await import("../src/database/prisma");
   const { GlobalController } = await import("../src/controllers/GlobalController");
   const original = prisma.ticket.findFirst;
-  const record = { ...ticket, movideskId: 123, owner: "OUTRO ANALISTA" };
+  const record = { ...ticket, movideskId: 123, ownerTeam: "Produto" };
   prisma.ticket.findFirst = (async (args: any) => matches(record, args.where) ? record : null) as typeof original;
   let status = 200;
   const response = { status(code: number) { status = code; return this; }, json() { return this; } };
@@ -180,7 +180,7 @@ test("ticket investigation keeps the timeline scoped to direct Movidesk and Azur
     target,
     { ...target, movideskId: 8101, subject: "Baixa do título em borderô", taskNumber: 51 },
     { ...target, movideskId: 8102, subject: "Atualizar cadastro de pagamentos", taskNumber: null },
-    { ...target, movideskId: 8103, owner: "OUTRO ANALISTA" },
+    { ...target, movideskId: 8103, ownerTeam: "Produto" },
   ];
   const workItems = [
     { ...task, id: 41, movideskTicket: 8100, title: "Corrigir a baixa no Financeiro", state: "Fechado", azureCreatedAt: new Date("2026-09-02T10:00Z"), azureClosedAt: new Date("2026-09-07T13:00Z"), deliveredVersion: "7.18.42-rc" },
@@ -271,8 +271,8 @@ test("Azure client filters match registered primary aliases and complete partici
     const service = new AzureWorkItemService();
     for (const client of [SIMER_CLIENTS[0], "BOM JESUS"]) {
       const result = await service.list({ type: "Evolução", client });
-      assert.equal(result.total, 4);
-      assert.deepEqual(result.items.map(item => item.id), [1, 2, 3, 6]);
+      assert.equal(result.total, 3);
+      assert.deepEqual(result.items.map(item => item.id), [1, 2, 6]);
     }
   } finally {
     prisma.azureWorkItem.findMany = originalFindMany;
@@ -281,14 +281,14 @@ test("Azure client filters match registered primary aliases and complete partici
   }
 });
 
-test("Evolution filter options include the whole SIMER portfolio with an empty dataset", async () => {
+test("Evolution filter options include the production SIMER portfolio with an empty dataset", async () => {
   const { prisma } = await import("../src/database/prisma");
   const { AzureWorkItemService } = await import("../src/services/AzureWorkItemService");
   const original = prisma.azureWorkItem.findMany;
   prisma.azureWorkItem.findMany = (async () => []) as typeof original;
   try {
     const options = await new AzureWorkItemService().filters("Evolução");
-    assert.deepEqual(options.clients, [...SIMER_CLIENTS]);
+    assert.deepEqual(options.clients, [...PRODUCTION_CLIENTS]);
   } finally {
     prisma.azureWorkItem.findMany = original;
   }
@@ -334,4 +334,29 @@ test("Evolution coverage reconciles the unfiltered list, the local scope and Azu
     prisma.azureWorkItem.count = originalCount;
     prisma.$transaction = originalTransaction;
   }
+});
+
+test("carteiras disjuntas e virada de produção da COMAG no horário de Brasília", () => {
+  for (const [client, date, production] of [
+    ["COMAG", new Date(COMAG_PRODUCTION_START.getTime() - 1), false],
+    ["COMAG", COMAG_PRODUCTION_START, true],
+    ["CAMP", COMAG_PRODUCTION_START, false],
+    ["COAGRO", COMAG_PRODUCTION_START, false],
+    ["COOAZUL", COMAG_PRODUCTION_START, false],
+    ["COAP", COMAG_PRODUCTION_START, true],
+    ["BOM JESUS", COMAG_PRODUCTION_START, true],
+    ["COPERAMA", COMAG_PRODUCTION_START, true],
+  ] as const) {
+    const row = { ...ticket, client, createdDate:date, owner: null };
+    assert.equal(matches(row, movideskDashboardScope()), production, client);
+    assert.equal(matches(row, movideskDashboardScope("implementation")), !production, client);
+    assert.equal(matches({ ...task, client, azureCreatedAt:date }, azureOperationalScope()), production, client);
+  }
+});
+test("salvaguarda de Coordenação e tickets abertos pela equipe em nome do cliente", () => {
+  const coordination = { ...ticket, ownerTeam:"SUPORTE SIMER | COORDENAÇÃO" };
+  assert.ok(matches(coordination, movideskDashboardScope()));
+  assert.equal(matches({...coordination, owner:"WELLINGTON ALVES GOLD"}, movideskDashboardScope()), false);
+  assert.ok(matches({...coordination, owner:null, movideskId:839948}, movideskDashboardScope()));
+  assert.ok(matches({...ticket, owner:null, ownerTeam:"SUPORTE SIMER | BDS", createdBy:SUPPORT_ANALYSTS[0]}, movideskDashboardScope()));
 });

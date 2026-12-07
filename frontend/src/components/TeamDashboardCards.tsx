@@ -3,7 +3,7 @@ import { Box, Card, CardContent, Chip, MenuItem, Stack, TextField, Typography } 
 import { operationalPeriodOptions } from "../context/FiltersContext";
 import { InsightsOutlined, PendingActionsOutlined, TrendingDownOutlined, TrendingUpOutlined } from "@mui/icons-material";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { isOperationallyOpen } from "../utils/operationalMetrics";
+import { isOperationallyOpen, isReportClosed, summarizeSurveys } from "../utils/operationalMetrics";
 import { analyticalPanelSx } from "../theme/layoutTokens";
 import { FavoriteAction } from "./FavoriteAction";
 
@@ -192,16 +192,15 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
   const chartGrid = isDark ? "rgba(148,163,184,.18)" : "#E4E7EC";
   const chartText = isDark ? "#C8D5E3" : "#526477";
   const tooltipStyle = { backgroundColor: isDark ? "#0B1E30" : "#FFFFFF", color: isDark ? "#EAF4FF" : "#15263A", border: `1px solid ${isDark ? "rgba(56,189,248,.32)" : "#D8E3EC"}`, borderRadius: 12, boxShadow: isDark ? "0 18px 38px rgba(0,0,0,.38)" : "0 14px 34px rgba(15,23,42,.14)" };
-  const hasEvaluation = (ticket: DashboardTicket) => ticket.satisfactionScore != null || Boolean(ticket.satisfactionDate || ticket.satisfactionComment?.trim());
   const agents = useMemo(() => {
     const byOwner = new Map<string, { owner: string; resolved: number; closed: number; pending: number; evaluated: number }>();
     for (const ticket of tickets) {
       const owner = ticket.owner?.trim() || "Sem responsável";
       const item = byOwner.get(owner) ?? { owner, resolved: 0, closed: 0, pending: 0, evaluated: 0 };
       if (between(ticket.resolvedDate, agentBounds)) item.resolved++;
-      if (between(ticket.closedDate, agentBounds)) item.closed++;
+      if (isReportClosed(ticket) && between(ticket.resolvedDate, agentBounds)) item.closed++;
       if (pending(ticket)) item.pending++;
-      if (hasEvaluation(ticket) && between(ticket.satisfactionDate || ticket.closedDate || ticket.resolvedDate, agentBounds)) item.evaluated++;
+      item.evaluated += summarizeSurveys([ticket], agentBounds).measured;
       byOwner.set(owner, item);
     }
     return [...byOwner.values()].filter((item) => item.resolved || item.closed || item.evaluated).sort((a, b) => b.resolved - a.resolved);
@@ -254,8 +253,11 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
     onOpenTickets(date ? `Backlog estimado em ${date.toLocaleDateString("pt-BR")}` : "Backlog atual", selected.map((ticket) => ticket.movideskId), date ? "Estimativa pelas datas de abertura e conclusão; reaberturas podem alterar o total." : "Tickets atualmente pendentes na base importada.");
   };
   const openAgent = (owner: string, metric: "resolved" | "closed" | "evaluated") => {
-    const field = metric === "resolved" ? "resolvedDate" : "closedDate";
-    const selected = tickets.filter((ticket) => (ticket.owner?.trim() || "Sem responsável") === owner && (metric === "evaluated" ? hasEvaluation(ticket) && between(ticket.satisfactionDate || ticket.closedDate || ticket.resolvedDate, agentBounds) : between(ticket[field], agentBounds)));
+    const selected = tickets.filter(ticket => {
+      if ((ticket.owner?.trim() || "Sem responsável") !== owner) return false;
+      if (metric === "evaluated") return summarizeSurveys([ticket], agentBounds).measured > 0;
+      return between(ticket.resolvedDate, agentBounds) && (metric === "resolved" || isReportClosed(ticket));
+    });
     onOpenTickets(`${metric === "resolved" ? "Resolvidos" : metric === "closed" ? "Fechados" : "Avaliados"} · ${owner}`, selected.map((ticket) => ticket.movideskId), "Responsável atual do ticket; o agente que executou a ação pode ser diferente.");
   };
 

@@ -3,7 +3,7 @@ import { prisma } from "../database/prisma";
 import { deliveryVersions } from "../domain/AzureDeliveryVersion";
 import { coordinationDateBoundary } from "../domain/CoordinationPeriod";
 import { isReportProblemCategory, managementFilterLabels, managementReportTitles, type ReportFilters, type ReportScope } from "../domain/ManagementReport";
-import { OPERATIONAL_SCOPE_START, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS } from "../domain/OperationalScope";
+import { OPERATIONAL_SCOPE_START, scopedAzureWhere, scopedTicketWhere, PRODUCTION_CLIENTS, SUPPORT_ANALYSTS } from "../domain/OperationalScope";
 import { REPORT_ADJUSTMENT_LABEL, reportAdjustmentType } from "../domain/ReportAdjustment";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { exportManagementWorkbook } from "../services/ExecutiveReportService";
@@ -30,7 +30,7 @@ export class ReportController {
       ]);
       const categoryValues = categories.flatMap(item => item.category ? [item.category] : []);
       return response.json({
-        clients: SIMER_CLIENTS, analysts: SUPPORT_ANALYSTS,
+        clients: PRODUCTION_CLIENTS, analysts: SUPPORT_ANALYSTS,
         categories: groupedTypeOptions(categoryValues),
         problemCategories: categoryValues.filter(isReportProblemCategory),
         ticketStatuses: statuses.map(item => item.status),

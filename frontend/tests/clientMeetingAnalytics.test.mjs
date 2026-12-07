@@ -96,10 +96,10 @@ test("SLA usa somente registros mensuráveis e os mesmos tickets do detalhe", ()
 
 test("reabertura mantém evento de resolução e cancelamento fica fora dos encerramentos", () => {
   const reopened = row(21, oct, { resolvedDate: "2026-11-02T11:00:00-03:00", reopenedDate: "2026-11-03T11:00:00-03:00" });
-  const closed = row(22, nov, { baseStatus: "Closed", closedDate: "2026-11-09T12:00:00-03:00" });
+  const closed = row(22, nov, { baseStatus: "Closed", resolvedDate: nov, closedDate: "2026-11-09T12:00:00-03:00" });
   const cancelled = row(23, nov, { baseStatus: "Canceled", closedDate: "2026-11-09T12:00:00-03:00", canceledDate: "2026-11-09T12:00:00-03:00" });
   const result = withinNovember([reopened, closed, cancelled]);
-  assert.deepEqual(ids(result.resolved.currentTickets), [21]);
+  assert.deepEqual(ids(result.resolved.currentTickets), [21, 22]);
   assert.deepEqual(ids(result.reopened), [21]);
   assert.deepEqual(ids(result.closed), [22]);
   assert.deepEqual(ids(result.pending), []);

@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { filterKnownProblemsToScope } from "./KnownProblemScopeService";
-import { scopedAzureNotificationWhere, scopedAzureWhere, scopedTicketWhere, supportCreatorNames } from "../domain/OperationalScope";
+import { scopedAzureNotificationWhere, scopedAzureWhere, movideskDashboardScope, implementationLinkQuery, supportCreatorNames } from "../domain/OperationalScope";
 import { canAccessRoutine } from "../middlewares/roleMiddleware";
 import { weeklyQualityReviewService } from "./WeeklyQualityReviewService";
 import {
@@ -197,16 +197,18 @@ export class NotificationService {
 
     const relatedTickets =
       await prisma.ticket.findMany({
-        where: scopedTicketWhere({
+        where: {
           AND: [
+            { OR: [movideskDashboardScope(), movideskDashboardScope("implementation")] },
             {
               owner: identityName,
             },
             { isDeleted: false },
             { baseStatus: { in: ["New", "InAttendance", "Stopped"] } },
           ],
-        }),
+        },
         select: {
+          client: true, createdDate: true,
           taskNumber: true,
           movideskId: true,
           subject: true,
@@ -279,7 +281,7 @@ export class NotificationService {
           take: 40,
           select: {
             id: true,
-            workItemType: true,
+            workItemType: true, client:true, azureCreatedAt:true,
             title: true,
             state: true,
             azureChangedAt: true,
@@ -372,7 +374,7 @@ export class NotificationService {
           : `${item.workItemType} atualizada`,
         message: `#${item.id} · ${item.title}`,
         occurredAt,
-        path: `${route}?task=${item.id}`,
+        path: `${route}?task=${item.id}${implementationLinkQuery(item.client,item.azureCreatedAt)}`,
         workItemId: item.id,
       } satisfies AppNotification;
     });
@@ -440,7 +442,7 @@ export class NotificationService {
           title: "Prazo vencido na sua operação",
           message: `#${ticket.movideskId} · ${ticket.subject}`,
           occurredAt: ticket.dueDate,
-          path: `/tickets?movidesk=${ticket.movideskId}`,
+          path: `/tickets?movidesk=${ticket.movideskId}${implementationLinkQuery(ticket.client,ticket.createdDate)}`,
         });
       }
       if (ticket.lastUpdate && ticket.lastUpdate < staleBefore) {
@@ -451,7 +453,7 @@ export class NotificationService {
           title: "Atendimento sem movimento há 72h",
           message: `#${ticket.movideskId} · ${ticket.subject}`,
           occurredAt,
-          path: `/tickets?movidesk=${ticket.movideskId}`,
+          path: `/tickets?movidesk=${ticket.movideskId}${implementationLinkQuery(ticket.client,ticket.createdDate)}`,
         });
       }
       return alerts;
