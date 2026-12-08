@@ -26,6 +26,7 @@ const task = { azureCreatedAt: new Date("2026-11-01"), client: SIMER_CLIENTS[0],
 
 test("indicadores exigem cliente em produção, equipe atual elegível e atendimento público", () => {
   assert.equal(matches(ticket, ticketOperationalScope()), true);
+  assert.ok(matches({ ...ticket, ownerTeam: "SUPORTE SIMER| LEGISLAÇÃO | N3" }, ticketOperationalScope()));
   for (const bad of [{ client: "OUTRO CLIENTE" }, { ownerTeam: "Produto" }, { ticketType: 1 }, { client: "SIAGRI SISTEMAS" }, { isDeleted: true }, {client: "CAMP"}]) {
     assert.equal(matches({ ...ticket, ...bad }, ticketOperationalScope()), false, JSON.stringify(bad));
   }
