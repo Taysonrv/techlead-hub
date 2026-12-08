@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { normalizeOperationalText } from "../domain/OperationalLifecycleRules";
 import {
-  hasOverdueCustomerReturn, hasQualityDeliveryVersion, hasQualityField, isQualitySupportTask,
+  closedTicketHasActiveTask, hasOverdueCustomerReturn, hasQualityDeliveryVersion, hasQualityField, isQualitySupportTask,
   overdueQualityFirstResponse, qualityClientKey, qualityLastMovement, qualityRecordedHistory,
   qualityTaskActive, qualityTaskCompleted, qualityTicketFinalized, qualityTicketIsWaiting, qualityTicketOpen,
 } from "../domain/OperationalQualityEvidence";
@@ -24,7 +24,7 @@ const filters = {
 };
 
 const ticketSelect = {
-  id: true, movideskId: true, subject: true, taskNumber: true, taskType: true, ticketType: true, createdDate: true,
+  id: true, movideskId: true, subject: true, taskNumber: true, taskStatus: true, taskType: true, ticketType: true, createdDate: true,
   status: true, baseStatus: true, client: true, owner: true, category: true, cause: true, reason: true,
   service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
   deliveredVersion: true, lastActionDate: true, lastUpdate: true, reopenedDate: true, rawData: true,
@@ -305,7 +305,7 @@ export class DataQualityService {
       const add = (issue: WeeklyQualityIssue, evidence: string, details?: Partial<Sample>) =>
         occurrences[issue].push({ ...selectedTask, ...details, dimensions, evidence });
 
-      if (development && !open && qualityTaskActive(development.state)
+      if (development && !open && closedTicketHasActiveTask(ticket, development)
         && hasExclusiveTicketFlow(development, ticket, ticketByTask.get(development.id) ?? [])) {
         add("ticketClosedTaskOpen", `Atendimento ${ticket.status} e Tarefa #${development.id} em ${development.state}.`);
       }

@@ -504,8 +504,8 @@ export class NotificationService {
         key: `weekly-quality:${date}`,
         kind: "OPERATION_ALERT",
         title: "Revisão de pendências · Qualidade Operacional",
-        message: `Sua fila tinha ${digest.pendingItems} registro(s) e ${digest.issues} pendência(s) na revisão de ${date.split("-").reverse().join("/")}. Abra para consultar os casos atuais.`,
-        occurredAt: digest.run.publishedAt,
+        message: `Lembrete de ${date.split("-").reverse().join("/")}. Sua fila atual tem ${digest.pendingItems} registro(s) e ${digest.issues} pendência(s).`,
+        occurredAt: digest.publishedAt,
         path: "/pendencias-riscos/qualidade?review=mine",
       });
     }

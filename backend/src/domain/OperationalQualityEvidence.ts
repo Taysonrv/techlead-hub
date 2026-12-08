@@ -31,12 +31,27 @@ export function isQualitySupportTask(item: { workItemType: string }) {
   return norm(item.workItemType) === "apoio";
 }
 
+function taskStateLabel(state: string | null | undefined) {
+  return norm(state).replace(/^\d+\s*[-–—.:)]\s*/, "");
+}
+
 export function qualityTaskCompleted(state: string) {
-  return !cancelled.test(norm(state)) && (isTerminalWorkItemState(state) || closed.test(norm(state)));
+  const label = taskStateLabel(state);
+  return !cancelled.test(label) && (isTerminalWorkItemState(label) || closed.test(label));
 }
 
 export function qualityTaskActive(state: string) {
-  return Boolean(norm(state)) && !cancelled.test(norm(state)) && !qualityTaskCompleted(state);
+  const label = taskStateLabel(state);
+  return Boolean(label) && !cancelled.test(label) && !qualityTaskCompleted(label);
+}
+
+export function closedTicketHasActiveTask(
+  ticket: { taskNumber: number | null; taskStatus: string | null },
+  task: { id: number; state: string },
+) {
+  if (!qualityTaskActive(task.state)) return false;
+  const recorded = ticket.taskNumber === task.id ? taskStateLabel(ticket.taskStatus) : "";
+  return !cancelled.test(recorded) && !closed.test(recorded) && !isTerminalWorkItemState(recorded);
 }
 
 export function hasQualityDeliveryVersion(version: string | null | undefined) {
