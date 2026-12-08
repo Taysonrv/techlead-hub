@@ -16,4 +16,8 @@ workspaceRoutes.get("/data-quality/weekly-review/schedule", requirePermission("d
 workspaceRoutes.put("/data-quality/weekly-review/schedule", requirePermission("data-quality"),
   requireRoles("ADMIN", "COORDENADOR"), controller.updateWeeklyQualitySchedule);
 
+workspaceRoutes.get("/data-quality/weekly-review/my-schedule", requirePermission("data-quality"), controller.personalQualitySchedule);
+workspaceRoutes.put("/data-quality/weekly-review/my-schedule", requirePermission("data-quality"), controller.updatePersonalQualitySchedule);
+workspaceRoutes.delete("/data-quality/weekly-review/my-schedule", requirePermission("data-quality"), controller.resetPersonalQualitySchedule);
+
 export { workspaceRoutes };
