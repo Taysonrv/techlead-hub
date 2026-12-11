@@ -38,9 +38,9 @@ function setup(t: TestContext, reconciled: boolean) {
 test("consulta vazia confirma execução e primeira reconciliação recupera sete dias", async (t) => {
   const { now, saved } = setup(t, false);
   const service = new MovideskService();
-  t.mock.method(service as any, "getPage", async (_skip: number, since: Date) => {
+  t.mock.method(service as any, "scopedPages", async function* ({ since }: { since: Date }) {
     assert.ok(since.getTime() <= now.getTime() - 6.99 * 24 * 60 * 60_000);
-    return [];
+    yield [];
   });
   const result = await service.syncTickets(null, false, false);
   assert.equal(result.reconciliation, true);
@@ -54,7 +54,7 @@ test("consulta vazia confirma execução e primeira reconciliação recupera set
 test("reconciliação recente mantém ciclo de seis horas e falha não avança cursor", async (t) => {
   const { now, saved } = setup(t, true);
   const service = new MovideskService();
-  t.mock.method(service as any, "getPage", async (_skip: number, since: Date) => {
+  t.mock.method(service as any, "scopedPages", async function* ({ since }: { since: Date }) {
     assert.ok(Math.abs(now.getTime() - since.getTime() - 361 * 60_000) < 1000);
     throw new Error("API indisponível");
   });
@@ -65,15 +65,10 @@ test("reconciliação recente mantém ciclo de seis horas e falha não avança c
 test("reconciliação importa apenas clientes SIMER; erros não confirmam janela", async (t) => {
   const { saved } = setup(t, false);
   const service = new MovideskService();
-  let calls = 0;
   const stamp = "2026-10-09T17:00:00.000Z";
-  t.mock.method(service as any, "getPage", async (_skip: number, _since: Date, cursor: any) => {
-    calls += 1;
-    if (calls === 2) {
-      assert.deepEqual(cursor, { id: 50, lastUpdate: stamp });
-      return [];
-    }
-    return Array.from({ length: 50 }, (_, i) => ({ id: i + 1, lastUpdate: stamp, clients: [{ organization: { businessName: i === 0 ? "CLIENTE EXTERNO" : "COAP - SORRISO-MT" } }] }));
+  t.mock.method(service as any, "scopedPages", async function* () {
+    yield Array.from({ length: 50 }, (_, i) => ({ id: i + 1, lastUpdate: stamp, clients: [{ organization: { businessName: i === 0 ? "CLIENTE EXTERNO" : "COAP - SORRISO-MT" } }] }));
+    yield [];
   });
   t.mock.method(MovideskJsonImportService.prototype, "execute", async (buffer: Buffer) => {
     const rows = JSON.parse(buffer.toString());

@@ -221,7 +221,12 @@ function simerTeamNames(labels: string[]) {
       [`SIMER${sep}${label}`, `SUPORTE SIMER${sep}${label}`, `${label}${sep}SIMER`,
        `SIMER${sep}SUPORTE${sep}${label}`, `SUPORTE${sep}SIMER${sep}${label}`])) )];
 }
-const indicatorTeams = simerTeamNames(squadLabels);
+// No Movidesk, Legislação também pode aparecer como segmento entre produto e nível.
+const legislationTeams = [1, 2, 3].flatMap(level =>
+  ["LEGISLAÇÃO", "LEGISLACAO"].flatMap(area =>
+    [" | ", "| ", " |", "|"].flatMap(before =>
+      [" | ", "| ", " |", "|"].map(after => `SUPORTE SIMER${before}${area}${after}N${level}`))));
+const indicatorTeams = [...simerTeamNames(squadLabels), ...legislationTeams];
 const coordinationTeams = simerTeamNames(["COORDENAÇÃO", "COORDENACAO"]);
 
 export type PortfolioPhase = "production" | "implementation";

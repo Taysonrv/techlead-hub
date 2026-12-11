@@ -21,7 +21,6 @@ const ANALYTICAL_BATCH_SIZE = 8;
 const ANALYTICAL_DB_YIELD_MS = 350;
 const REQUEST_RETRY_ATTEMPTS = 6;
 const REQUEST_RETRY_BASE_MS = 2_000;
-const OFFSET_TO_CURSOR_THRESHOLD = 9_000;
 const BASELINE_CHECKPOINT_ACTION = "MOVIDESK_SCOPED_BASELINE_CHECKPOINT_2026_V5";
 const BASELINE_COMPLETED_ACTION = "MOVIDESK_SCOPED_BASELINE_COMPLETED_2026_V5";
 const SYNC_SCOPE_START = new Date("2026-01-01T00:00:00.000Z");
@@ -44,7 +43,31 @@ function normalizeMovideskDateTimeOffset(value: string) {
   if (Number.isNaN(parsed.getTime())) {
     throw new Error(`Data/hora inválida recebida do Movidesk para cursor: ${value}`);
   }
-  return parsed.toISOString();
+  // O OData aceita frações menores que um milissegundo. Não truncar o marco de retomada.
+  const extra = trimmed.match(/\.(\d+)/)?.[1]?.slice(3).replace(/0+$/, "") ?? "";
+  return parsed.toISOString().replace("Z", extra + "Z");
+}
+
+type TicketCursor = { id: number; lastUpdate: string };
+type RemoteTicket = Record<string, unknown>;
+type ScopedRead = {
+  since?: Date | null; cursor?: TicketCursor | null; past?: boolean; descending?: boolean;
+  select?: string; expand?: string; size?: number;
+};
+
+function rowCursor(row: RemoteTicket): TicketCursor {
+  const id = Number(row.id);
+  if (!Number.isSafeInteger(id) || id <= 0 || typeof row.lastUpdate !== "string" || !row.lastUpdate.trim()) {
+    throw new Error("Página Movidesk com id ou lastUpdate inválido; sincronização interrompida.");
+  }
+  return { id, lastUpdate: normalizeMovideskDateTimeOffset(row.lastUpdate) };
+}
+
+function compareCursors(a: TicketCursor, b: TicketCursor) {
+  // A parte inteira está em UTC. Sem o Z, uma fração mais longa e posterior ordena depois.
+  const aTime = a.lastUpdate.slice(0, -1);
+  const bTime = b.lastUpdate.slice(0, -1);
+  return aTime === bTime ? a.id - b.id : aTime < bTime ? -1 : 1;
 }
 
 function normalizeMovideskToken(raw?: string | null) {
@@ -142,54 +165,93 @@ export class MovideskService {
     return `'${value.replace(/'/g, "''")}'`;
   }
 
-  private remoteClientScopeFilters() {
-    const clients = SIMER_CLIENT_SCOPE_NAMES.map(
-      (client) => `c/organization/businessName eq ${this.odataString(client)}`,
-    ).join(" or ");
-    const conditionalOwner = SUPPORT_ANALYSTS.map((name) => `owner/businessName eq ${this.odataString(name)}`).join(" or ");
-    const conditionalClient = `clients/any(c: c/organization/businessName eq ${this.odataString("SIAGRI SISTEMAS - RIO VERDE-GO (MATRIZ)")} or c/organization/businessName eq ${this.odataString("SIAGRI SISTEMAS")})`;
-    return {
-      simerClients: `clients/any(c: ${clients})`,
-      conditionalSupport: `(${conditionalClient}) and (${conditionalOwner})`,
-    };
+  private remoteClientScopes() {
+    // Limita o número de comparações OData inclusive quando há data mínima e cursor.
+    const batchSize = 5;
+    const filters: string[] = [];
+    for (let i = 0; i < SIMER_CLIENT_SCOPE_NAMES.length; i += batchSize) {
+      const names = SIMER_CLIENT_SCOPE_NAMES.slice(i, i + batchSize);
+      const matches = names.map(name => `c/organization/businessName eq ${this.odataString(name)}`);
+      filters.push(`clients/any(c: ${matches.join(" or ")})`);
+    }
+    const siagri = "clients/any(c: c/organization/businessName eq 'SIAGRI SISTEMAS - RIO VERDE-GO (MATRIZ)' or c/organization/businessName eq 'SIAGRI SISTEMAS')";
+    for (let i = 0; i < SUPPORT_ANALYSTS.length; i += batchSize) {
+      const names = SUPPORT_ANALYSTS.slice(i, i + batchSize);
+      const owners = names.map(name => `owner/businessName eq ${this.odataString(name)}`);
+      filters.push(`(${siagri}) and (${owners.join(" or ")})`);
+    }
+    return filters;
   }
 
-  private remoteScopeFilter(
-    extra?: string | null,
-    scope: "all" | "simer-clients" | "conditional-support" = "all",
-    includeCreatedDateFloor = true,
-  ) {
-    const scopes = this.remoteClientScopeFilters();
-    const clientScope = scope === "simer-clients"
-      ? scopes.simerClients
-      : scope === "conditional-support"
-        ? scopes.conditionalSupport
-        : `(${scopes.simerClients}) or (${scopes.conditionalSupport})`;
-    const filters = [
-      includeCreatedDateFloor ? `createdDate ge ${SYNC_SCOPE_START.toISOString()}` : null,
-      clientScope,
-      extra?.trim() || null,
-    ].filter((value): value is string => Boolean(value));
-    return filters.map((value) => `(${value})`).join(" and ");
+  private async readScopePage(scope: string, after: TicketCursor | null, options: ScopedRead) {
+    const size = options.size ?? PAGE_SIZE;
+    const direction = options.descending ? "desc" : "asc";
+    const filters = [scope];
+    if (!options.since) filters.push(`createdDate ge ${SYNC_SCOPE_START.toISOString()}`);
+    if (after) {
+      const { id, lastUpdate } = after;
+      const op = options.descending ? "lt" : "gt";
+      filters.push(`lastUpdate ${op} ${lastUpdate} or (lastUpdate eq ${lastUpdate} and id ${op} ${id})`);
+    } else if (options.since) filters.push(`lastUpdate gt ${options.since.toISOString()}`);
+    const expand = options.expand ?? TICKET_EXPAND;
+    const response = await this.getWithRetry(this.url + (options.past ? "/tickets/past" : "/tickets"), {
+      params: {
+        token: this.token(), $select: options.select ?? TICKET_SELECT, ...(expand ? { $expand: expand } : {}),
+        $orderby: `lastUpdate ${direction},id ${direction}`, $top: size,
+        $filter: filters.map(filter => `(${filter})`).join(" and "),
+      },
+      timeout: 120_000,
+    }, "consulta paginada do escopo Movidesk");
+    if (!Array.isArray(response.data)) throw new Error("Resposta inesperada da API Movidesk.");
+    return response.data as RemoteTicket[];
+  }
+
+  private async *scopedPages(options: ScopedRead = {}): AsyncGenerator<RemoteTicket[]> {
+    const size = options.size ?? PAGE_SIZE;
+    const sign = options.descending ? -1 : 1;
+    const streams = this.remoteClientScopes().map(scope => ({
+      scope, cursor: options.cursor ?? null, buffer: [] as { row: RemoteTicket; cursor: TicketCursor }[], done: false,
+    }));
+    let page: RemoteTicket[] = [];
+    while (true) {
+      let first: { row: RemoteTicket; cursor: TicketCursor } | undefined;
+      for (const stream of streams) {
+        if (!stream.buffer.length && !stream.done) {
+          const rows = await this.readScopePage(stream.scope, stream.cursor, options);
+          for (const row of rows) {
+            const cursor = rowCursor(row);
+            if (stream.cursor && sign * compareCursors(cursor, stream.cursor) <= 0) {
+              throw new Error("A API Movidesk retornou uma página fora de ordem ou repetiu o cursor.");
+            }
+            stream.buffer.push({ row, cursor });
+            stream.cursor = cursor;
+          }
+          stream.done = rows.length < size;
+        }
+        const head = stream.buffer[0];
+        if (head && (!first || sign * compareCursors(head.cursor, first.cursor) < 0)) first = head;
+      }
+      if (!first) { yield page; return; }
+      // O mesmo ticket pode casar com dois grupos de clientes. Consuma as duas cópias.
+      page.push(first.row);
+      for (const stream of streams) {
+        const head = stream.buffer[0];
+        if (head && compareCursors(head.cursor, first.cursor) === 0) {
+          stream.buffer.shift();
+        }
+      }
+      if (page.length === size) { yield page; page = []; }
+    }
+  }
+
+  private async sampleScope(options: ScopedRead): Promise<RemoteTicket[]> {
+    for await (const rows of this.scopedPages(options)) return rows;
+    return [];
   }
 
   private async validateRemoteScopeFilter() {
-    const filter = this.remoteScopeFilter();
     try {
-      const response = await this.getWithRetry(`${this.url}/tickets`, {
-        params: {
-          token: this.token(),
-          $select: "id,createdDate",
-          $expand: "clients($expand=organization)",
-          $orderby: "lastUpdate asc,id asc",
-          $top: 1,
-          $filter: filter,
-        },
-        timeout: 120_000,
-      }, "pré-validação do escopo remoto SIMER");
-      if (!Array.isArray(response.data)) {
-        throw new Error("Resposta inesperada da API Movidesk na pré-validação do escopo.");
-      }
+      await this.sampleScope({ size: 1, select: "id,lastUpdate", expand: "" });
       console.info(`[movidesk-sync] Escopo remoto validado | início=${SYNC_SCOPE_START.toISOString()} | clientes=${SIMER_CLIENTS.length}.`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "falha desconhecida";
@@ -657,20 +719,9 @@ export class MovideskService {
 
   async diagnoseScopedClients(limit = 3) {
     const sampleSize = Math.min(Math.max(Math.trunc(limit) || 3, 1), 5);
-    const response = await this.getWithRetry(`${this.url}/tickets`, {
-      params: {
-        token: this.token(),
-        $select: "id,createdDate,lastUpdate",
-        $expand: "clients($expand=organization)",
-        $orderby: "lastUpdate desc,id desc",
-        $top: sampleSize,
-        $filter: this.remoteScopeFilter(),
-      },
-      timeout: 120_000,
-    }, "diagnóstico do escopo remoto SIMER");
-    if (!Array.isArray(response.data)) throw new Error("Resposta inesperada da API Movidesk no diagnóstico.");
-
-    const rows = (response.data as Array<Record<string, unknown>>).filter(row => {
+    const sample = await this.sampleScope({ size: sampleSize, descending: true,
+      select: "id,createdDate,lastUpdate", expand: "owner,clients($expand=organization)" });
+    const rows = sample.filter(row => {
       const owner = row.owner as { businessName?: string } | null;
       return (isSimerClient(this.ticketClientName(row)) || isConditionalSupportTicket(this.ticketClientName(row), owner?.businessName)) && isSupportAnalyst(owner?.businessName);
     });
@@ -710,19 +761,8 @@ export class MovideskService {
 
   async previewTickets(limit = 25) {
     const sampleSize = Math.min(Math.max(Math.trunc(limit) || 25, 1), 25);
-    const token = this.token();
-    const query = new URLSearchParams();
-    query.set("token", token);
-    query.set("$filter", this.remoteScopeFilter());
-    query.set("$select", TICKET_SELECT);
-    query.set("$expand", TICKET_EXPAND);
-    query.set("$orderby", "lastUpdate desc");
-    query.set("$top", String(sampleSize));
-
-    const response = await this.getWithRetry(`${this.url}/tickets?${query.toString()}`, { timeout: 120_000 }, "pré-validação");
-    if (!Array.isArray(response.data)) throw new Error("Resposta inesperada da API Movidesk.");
-
-    const rows = (response.data as Array<Record<string, unknown>>).filter(row => {
+    const sample = await this.sampleScope({ size: sampleSize, descending: true });
+    const rows = sample.filter(row => {
       const owner = row.owner as { businessName?: string } | null;
       return isSimerClient(this.ticketClientName(row)) && isSupportAnalyst(owner?.businessName);
     });
@@ -839,9 +879,8 @@ export class MovideskService {
       return { accepted: false, reason: "COMPLETED", state: await this.baselineStatus() };
     }
 
-    await this.validateRemoteScopeFilter();
-
     const checkpoint = await this.loadBaselineCheckpoint();
+    if (baselinePromise) return { accepted: false, reason: "RUNNING", state: await this.baselineStatus() };
     baselineState = {
       status: "RUNNING",
       startedAt: new Date().toISOString(),
@@ -852,7 +891,8 @@ export class MovideskService {
         ? { nextSkip: checkpoint.nextSkip, pages: checkpoint.pages, processedRows: checkpoint.totalRows, created: checkpoint.created, updated: checkpoint.updated, ignored: checkpoint.ignored, errors: checkpoint.errors, resumed: checkpoint.nextSkip > 0 }
         : { nextSkip: 0, pages: 0, processedRows: 0, created: 0, updated: 0, ignored: 0, errors: 0, resumed: false },
     };
-    baselinePromise = this.syncTickets(userId ?? null, true)
+    baselinePromise = this.validateRemoteScopeFilter()
+      .then(() => this.syncTickets(userId ?? null, true))
       .then((result) => {
         baselineState = { ...baselineState, status: result.errors === 0 ? "SUCCESS" : "ERROR", finishedAt: new Date().toISOString(), result, error: result.errors === 0 ? null : `Carga concluída com ${result.errors} erro(s).` };
       })
@@ -1342,104 +1382,14 @@ export class MovideskService {
     return names.find((name) => isSimerClient(name) || isConditionalSupportTicket(name, typeof ownerName === "string" ? ownerName : null)) ?? null;
   }
 
-  private async getPage(
-    skip: number,
-    since?: Date | null,
-    cursor?: { lastUpdate: string; id: number } | null,
-  ) {
-    const cursorFilter = cursor
-      ? `((lastUpdate gt ${normalizeMovideskDateTimeOffset(cursor.lastUpdate)}) or (lastUpdate eq ${normalizeMovideskDateTimeOffset(cursor.lastUpdate)} and id gt ${cursor.id}))`
-      : since
-        ? `lastUpdate gt ${since.toISOString()}`
-        : null;
-    const requestPage = async (scope: "all" | "simer-clients" | "conditional-support") => {
-      // Incrementais precisam reencontrar tickets antigos atualizados agora;
-      // a janela é limitada por lastUpdate, não pela data original de abertura.
-      const filter = this.remoteScopeFilter(cursorFilter, scope, !since);
-      const response = await this.getWithRetry(`${this.url}/tickets`, {
-        params: {
-          token: this.token(),
-          $select: TICKET_SELECT,
-          $expand: TICKET_EXPAND,
-          $orderby: "lastUpdate asc,id asc",
-          $top: PAGE_SIZE,
-          ...(cursor ? {} : { $skip: skip }),
-          $filter: filter,
-        },
-        timeout: 120_000,
-      }, cursor ? `página cursor após id=${cursor.id}` : `página skip=${skip}`);
-      if (!Array.isArray(response.data)) throw new Error("Resposta inesperada da API Movidesk.");
-      return response.data as Array<Record<string, unknown>>;
-    };
-
-    // A combinação de todos os clientes e da exceção SIAGRI por responsável
-    // excede o limite de nós OData quando acrescentamos a janela incremental.
-    // As partições são mutuamente exclusivas e são mescladas localmente pela
-    // mesma ordenação/cursor, preservando o conjunto elegível original.
-    if (since) {
-      const [simerRows, conditionalRows] = await Promise.all([
-        requestPage("simer-clients"),
-        requestPage("conditional-support"),
-      ]);
-      const unique = new Map<number, Record<string, unknown>>();
-      for (const row of [...simerRows, ...conditionalRows]) {
-        const id = Number(row.id);
-        if (Number.isSafeInteger(id) && !unique.has(id)) unique.set(id, row);
-      }
-      return [...unique.values()]
-        .sort((left, right) => {
-          const leftDate = Date.parse(String(left.lastUpdate ?? ""));
-          const rightDate = Date.parse(String(right.lastUpdate ?? ""));
-          if (leftDate !== rightDate) return leftDate - rightDate;
-          return Number(left.id) - Number(right.id);
-        })
-        .slice(0, PAGE_SIZE);
-    }
-
-    return requestPage("all");
-  }
-
-  private async getPastPage(skip: number) {
-    const response = await this.getWithRetry(`${this.url}/tickets/past`, {
-      params: {
-        token: this.token(),
-        $select: TICKET_SELECT,
-        $expand: TICKET_EXPAND,
-        $orderby: "lastUpdate asc,id asc",
-        $top: PAGE_SIZE,
-        $skip: skip,
-        $filter: this.remoteScopeFilter(),
-      },
-      timeout: 120_000,
-    }, `página histórica /tickets/past skip=${skip}`);
-    if (!Array.isArray(response.data)) throw new Error("Resposta inesperada da API histórica Movidesk.");
-    return response.data as unknown[];
-  }
-
   private async reconstructFullCursor(nextSkip: number) {
-    if (nextSkip <= 0) return null;
-    const anchorSkip = Math.max(0, nextSkip - PAGE_SIZE);
-    const response = await this.getWithRetry(`${this.url}/tickets`, {
-      params: {
-        token: this.token(),
-        $select: "id,lastUpdate",
-        $orderby: "lastUpdate asc,id asc",
-        $top: PAGE_SIZE,
-        $skip: anchorSkip,
-        $filter: this.remoteScopeFilter(),
-      },
-      timeout: 120_000,
-    }, `reconstrução do cursor skip=${anchorSkip}`);
-    if (!Array.isArray(response.data) || response.data.length === 0) {
-      throw new Error(`Não foi possível reconstruir o cursor do FULL antes do skip=${nextSkip}.`);
+    // Checkpoints antigos contêm somente a posição na união ordenada dos grupos.
+    let remaining = nextSkip;
+    for await (const rows of this.scopedPages({ select: "id,lastUpdate", expand: "" })) {
+      if (rows.length >= remaining) return rowCursor(rows[remaining - 1]!);
+      remaining -= rows.length;
     }
-    const last = response.data[response.data.length - 1] as { id?: unknown; lastUpdate?: unknown };
-    const id = Number(last.id);
-    const lastUpdate = typeof last.lastUpdate === "string" ? last.lastUpdate : "";
-    if (!Number.isSafeInteger(id) || !lastUpdate) {
-      throw new Error(`Cursor inválido ao reconstruir o FULL antes do skip=${nextSkip}.`);
-    }
-    return { id, lastUpdate: normalizeMovideskDateTimeOffset(lastUpdate) };
+    throw new Error(`Não foi possível reconstruir o cursor do FULL antes do skip=${nextSkip}.`);
   }
 
   private async incrementalWindow(now: Date) {
@@ -1532,37 +1482,21 @@ export class MovideskService {
     };
     const initialSkip = checkpoint?.nextSkip ?? 0;
     let fullCursor = mode === "FULL" && checkpoint?.cursorLastUpdate && checkpoint?.cursorId
-      ? { lastUpdate: checkpoint.cursorLastUpdate, id: checkpoint.cursorId }
+      ? { lastUpdate: normalizeMovideskDateTimeOffset(checkpoint.cursorLastUpdate), id: checkpoint.cursorId }
       : null;
-    let incrementalCursor: { lastUpdate: string; id: number } | null = null;
-    if (mode === "FULL" && initialSkip >= OFFSET_TO_CURSOR_THRESHOLD && !fullCursor) {
-      const reconstructedCursor = await this.reconstructFullCursor(initialSkip);
-      if (!reconstructedCursor) {
-        throw new Error(`Não foi possível reconstruir o cursor do FULL no checkpoint skip=${initialSkip}.`);
-      }
-      fullCursor = reconstructedCursor;
-      console.info(`[movidesk-sync] Cursor FULL reconstruído no checkpoint skip=${initialSkip} | id=${reconstructedCursor.id}.`);
+
+    if (mode === "FULL" && initialSkip > 0 && !fullCursor) {
+      fullCursor = await this.reconstructFullCursor(initialSkip);
+      console.info(`[movidesk-sync] Cursor FULL reconstruído no checkpoint skip=${initialSkip} | id=${fullCursor.id}.`);
     }
     if (mode === "FULL" && initialSkip > 0) {
       console.info(`[movidesk-sync] Retomando baseline FULL do checkpoint skip=${initialSkip} | páginas=${summary.pages} | processados=${summary.totalRows}.`);
     }
 
-    for (let skip = initialSkip; ; skip += PAGE_SIZE) {
-      const useCursor = mode === "INCREMENTAL" || (mode === "FULL" && (skip >= OFFSET_TO_CURSOR_THRESHOLD || Boolean(fullCursor)));
-      const activeCursor = mode === "INCREMENTAL" ? incrementalCursor : fullCursor;
-      const rows = await this.getPage(skip, since, useCursor ? activeCursor : null);
+    let skip = initialSkip;
+    for await (const rows of this.scopedPages({ since, cursor: fullCursor })) {
       summary.queriedPages = (summary.queriedPages ?? 0) + 1;
       if (!rows.length) break;
-
-      if (mode === "INCREMENTAL") {
-        const lastRow = rows[rows.length - 1] as { id?: unknown; lastUpdate?: unknown };
-        const lastId = Number(lastRow.id);
-        const lastUpdate = typeof lastRow.lastUpdate === "string" ? lastRow.lastUpdate : "";
-        if (!Number.isSafeInteger(lastId) || !lastUpdate) {
-          throw new Error("Não foi possível avançar o cursor incremental do Movidesk: a última linha não contém id e lastUpdate válidos.");
-        }
-        incrementalCursor = { id: lastId, lastUpdate: normalizeMovideskDateTimeOffset(lastUpdate) };
-      }
 
       const scopedRows = rows.filter((row) => (isSimerClient(this.ticketClientName(row)) || isConditionalSupportTicket(this.ticketClientName(row), ((row as { owner?: { businessName?: string } | null }).owner)?.businessName)));
       const result = scopedRows.length
@@ -1585,12 +1519,7 @@ export class MovideskService {
 
       if (mode === "FULL") {
         const nextSkip = skip + rows.length;
-        const lastRow = rows[rows.length - 1] as { id?: unknown; lastUpdate?: unknown };
-        const lastId = Number(lastRow.id);
-        const lastUpdate = typeof lastRow.lastUpdate === "string" ? lastRow.lastUpdate : "";
-        if (Number.isSafeInteger(lastId) && lastUpdate) {
-          fullCursor = { id: lastId, lastUpdate: normalizeMovideskDateTimeOffset(lastUpdate) };
-        }
+        fullCursor = rowCursor(rows[rows.length - 1]!);
         await this.saveBaselineCheckpoint(userId ?? null, summary, nextSkip, fullCursor);
         baselineState.progress = {
           nextSkip,
@@ -1605,6 +1534,7 @@ export class MovideskService {
         console.info(`[movidesk-sync] FULL página ${summary.pages} concluída | skip=${skip} | linhas=${rows.length} | próximo=${nextSkip} | processados=${summary.totalRows} | novos=${summary.created} | atualizados=${summary.updated} | erros=${summary.errors}.`);
       }
 
+      skip += rows.length;
       if (rows.length < PAGE_SIZE) break;
     }
 
@@ -1612,8 +1542,8 @@ export class MovideskService {
       // /tickets contém somente tickets com lastUpdate recente. A rota
       // /tickets/past completa o baseline com tickets cuja atualização
       // ultrapassou a janela de 90 dias documentada pelo Movidesk.
-      for (let pastSkip = 0; ; pastSkip += PAGE_SIZE) {
-        const rows = await this.getPastPage(pastSkip);
+      let pastSkip = 0;
+      for await (const rows of this.scopedPages({ past: true })) {
         summary.queriedPages = (summary.queriedPages ?? 0) + 1;
         if (!rows.length) break;
         const scopedRows = rows.filter((row) => isSimerClient(this.ticketClientName(row)) || isConditionalSupportTicket(this.ticketClientName(row), ((row as { owner?: { businessName?: string } | null }).owner)?.businessName));
@@ -1640,6 +1570,7 @@ export class MovideskService {
           resumed: initialSkip > 0,
         };
         console.info(`[movidesk-sync] FULL histórico página ${summary.pages} concluída | pastSkip=${pastSkip} | linhas=${rows.length} | processados=${summary.totalRows} | erros=${summary.errors}.`);
+        pastSkip += rows.length;
         if (rows.length < PAGE_SIZE) break;
       }
     }

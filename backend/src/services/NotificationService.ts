@@ -7,6 +7,8 @@ import {
   prisma,
 } from "../database/prisma";
 
+import { slaQueueNotifications, solutionSlaQueue } from "./SolutionSlaAlertService";
+
 export type AppNotification = {
   key: string;
   kind: "SIMER_VERSION" | "AZURE_COMPLETED" | "AZURE_UPDATED" | "CHAT_MENTION" | "USER_ONLINE" | "OPERATION_ALERT" | "KNOWN_PROBLEM" | "MEETING_REMINDER" | "TEAM_ACTION";
@@ -176,6 +178,7 @@ export class NotificationService {
         where: { id: userId },
         select: {
           name: true,
+          movideskOwnerName: true,
           email: true,
           username: true,
           role: true,
@@ -432,10 +435,11 @@ export class NotificationService {
     }));
 
     const now = new Date();
+    const hasSlaQueue = canAccessRoutine(user, "attention");
     const staleBefore = new Date(now.getTime() - 72 * 60 * 60 * 1_000);
     const operationalAlerts: AppNotification[] = relatedTickets.flatMap((ticket) => {
       const alerts: AppNotification[] = [];
-      if (ticket.dueDate && ticket.dueDate < now) {
+      if ((!hasSlaQueue || implementationLinkQuery(ticket.client, ticket.createdDate)) && ticket.dueDate && ticket.dueDate < now) {
         alerts.push({
           key: `operation:overdue:${ticket.movideskId}:${ticket.dueDate.toISOString().slice(0, 10)}`,
           kind: "OPERATION_ALERT",
@@ -479,10 +483,11 @@ export class NotificationService {
       path: "/chat",
     }));
 
-    const [preferences, teamActionNotifications, reviewDigests] = await Promise.all([
+    const [preferences, teamActionNotifications, reviewDigests, slaAlerts] = await Promise.all([
       this.preferences(userId),
       this.teamActionNotificationsForUser(userId, user.name),
       canAccessRoutine(user, "data-quality") ? weeklyQualityReviewService.recentDigestsForUser(userId) : [],
+      hasSlaQueue ? solutionSlaQueue(user, now).then(slaQueueNotifications) : [],
     ]);
     const regularNotifications = [...teamActionNotifications, ...onlineNotifications, ...meetingNotifications, ...knownProblemNotifications, ...operationalAlerts, ...mentionNotifications, ...itemNotifications, ...followedNotifications, ...versionNotifications]
       .filter((item) =>
@@ -497,9 +502,9 @@ export class NotificationService {
       .sort((left, right) =>
         right.occurredAt.getTime() - left.occurredAt.getTime(),
       )
-      .slice(0, 50 - reviewDigests.length);
+      .slice(0, 50 - reviewDigests.length - slaAlerts.length);
 
-    const notifications = [...regularNotifications];
+    const notifications = [...slaAlerts, ...regularNotifications];
     for (const digest of reviewDigests) {
       const date = digest.scheduledDate.toISOString().slice(0, 10);
       notifications.push({
@@ -511,7 +516,7 @@ export class NotificationService {
         path: "/pendencias-riscos/qualidade?review=mine",
       });
     }
-    if (reviewDigests.length) notifications.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
+    if (reviewDigests.length || slaAlerts.length) notifications.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
 
     // Read status is needed only for the items sent to the client. Avoid
     // loading a user's entire read-key history on every notification poll.
