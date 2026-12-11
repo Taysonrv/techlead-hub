@@ -1,3 +1,4 @@
+import { linkedTaskIsActive } from "../domain/OperationalQualityEvidence";
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import { prisma } from "../database/prisma";
 import type { Prisma } from "@prisma/client";
@@ -69,7 +70,7 @@ export class TechnicalLeadershipService {
         createdDate: true, dueDate: true, lastUpdate: true, lastActionDate: true,
         resolvedDate: true, closedDate: true, canceledDate: true, reopenedDate: true, firstResponseDate: true,
         contact: true, resolvedInFirstCall: true, lifetimeMinutes: true, stoppedMinutes: true,
-        taskNumber: true, solutionSlaIndicator: true, responseSlaIndicator: true,
+        taskNumber: true, taskStatus: true, solutionSlaIndicator: true, responseSlaIndicator: true,
       },
     });
     const ticketIds = tickets.map((ticket) => ticket.movideskId);
@@ -114,7 +115,10 @@ export class TechnicalLeadershipService {
     const taskById = new Map(tasks.map((task) => [task.id, task]));
     const taskByTicket = new Map(tasks.filter((t) => t.movideskTicket).map((t) => [t.movideskTicket!, t]));
     const linkedTask = (ticket: (typeof tickets)[number]) => (ticket.taskNumber ? taskById.get(ticket.taskNumber) : undefined) ?? taskByTicket.get(ticket.movideskId);
-    const closedTicketActiveTask = tickets.filter((ticket) => finalizedTicket(ticket) && linkedTask(ticket) && !terminalTask(linkedTask(ticket)!.state));
+    const closedTicketActiveTask = tickets.filter(ticket => {
+      const task = linkedTask(ticket);
+      return finalizedTicket(ticket) && task && linkedTaskIsActive(ticket, task);
+    });
     const openTicketFinishedTask = openTickets.filter((ticket) => linkedTask(ticket) && terminalTask(linkedTask(ticket)!.state));
 
     const periodTickets = tickets.filter((ticket) => ticket.createdDate >= periodStart && ticket.createdDate <= periodEnd);

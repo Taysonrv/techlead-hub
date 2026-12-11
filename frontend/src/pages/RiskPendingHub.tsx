@@ -1,7 +1,8 @@
 import { Box } from "@mui/material";
 import { FactCheckOutlined, ScheduleOutlined, WarningAmberOutlined } from "@mui/icons-material";
 import { useLocation, useNavigate } from "react-router-dom";
-import { HubNavigation } from "../components/HubNavigation";
+import { canAccessRoutine } from "../utils/routineAccess";
+import { HubNavigation, type HubNavigationItem } from "../components/HubNavigation";
 import { Attention } from "./Attention";
 import { DataQuality } from "./DataQuality";
 
@@ -31,7 +32,7 @@ export function RiskPendingHub() {
               : value === "sla" ? "/pendencias-riscos?fila=sla" : "/pendencias-riscos",
           )
         }
-        items={[
+        items={([
           {
             value: "risk",
             label: "Riscos operacionais",
@@ -43,7 +44,7 @@ export function RiskPendingHub() {
             label: "Qualidade dos dados",
             icon: <FactCheckOutlined fontSize="small" />,
           },
-        ]}
+        ] satisfies HubNavigationItem<Section>[]).filter(item => user && canAccessRoutine(user, item.value === "quality" ? "data-quality" : "attention"))}
       />
 
       {section === "quality" ? <DataQuality /> : section === "sla" ? <SolutionSlaQueue key={user?.id} /> : <Attention />}

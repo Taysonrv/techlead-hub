@@ -43,7 +43,6 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import { api } from "../services/api";
-import { isOperationallyOpen } from "../utils/operationalMetrics";
 import { useFilters } from "../context/FiltersContext";
 import { PeriodFilter } from "../components/PeriodFilter";
 import { PageHeader } from "../components/PageHeader";
@@ -59,7 +58,6 @@ import {
 import {
   calculateServiceLevel,
   formatServiceMinutes,
-  type DeadlineLevel,
   type ServiceLevelResult,
 } from "../utils/serviceLevel";
 
@@ -125,6 +123,7 @@ type Ticket = {
   deliveredVersion: string | null;
 
   azureWorkItem?: AzureTaskSummary | null;
+  riskEvidence: { source: "azure" | "movidesk"; level: AttentionLevel; label: string }[];
 };
 
 type AttentionLevel =
@@ -259,7 +258,8 @@ export function Attention() {
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `bom-jesus-${closureArea.toLowerCase()}-${closureAuthorization}-${showAllClosure ? "todos-status" : "abertos"}.csv`;
+    const clientSlug = closureClient === "__all__" ? "carteira" : normalize(closureClient).replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
+    link.download = `baixas-${clientSlug}-${closureArea.toLowerCase()}-${closureAuthorization}-${showAllClosure ? "todos-status" : "abertos"}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -306,6 +306,10 @@ export function Attention() {
         if (initial) setLoading(true);
         setError(null);
         const response = await api.get<Ticket[]>("/dashboard/pending-tickets", { signal: controller.signal });
+        if (!response.data.every(ticket => Array.isArray(ticket.riskEvidence))) {
+          if (!controller.signal.aborted) setError("Atualize o backend do Hub para consultar as regras de riscos desta versão.");
+          return;
+        }
         if (!controller.signal.aborted) setTickets(response.data);
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -353,300 +357,20 @@ export function Attention() {
      PONTOS DE ATENÇÃO
   ===================================================== */
 
-  const attentionTickets =
-    useMemo<AttentionTicket[]>(() => {
-      const now =
-        new Date();
-
-      return periodTickets
-        .filter(isOpen)
-        .map((ticket) => {
-          const created =
-            new Date(
-              ticket.createdDate
-            );
-
-          const ageHours =
-            Math.max(
-              0,
-              Math.floor(
-                (
-                  now.getTime() -
-                  created.getTime()
-                ) /
-                  (
-                    1000 *
-                    60 *
-                    60
-                  )
-              )
-            );
-
-          const serviceLevel =
-            getOfficialServiceLevel(
-              ticket
-            );
-
-          const reasons:
-            string[] = [];
-
-          const slaMeasured =
-            serviceLevel.applicable &&
-            isOfficialMeasuredCategory(
-              ticket
-            );
-
-          /*
-           * SLA / Movidesk.
-           *
-           * Continuamos usando a mesma regra operacional já
-           * utilizada pela tela, porém um ticket fora da medição
-           * também pode aparecer quando existir risco no Azure.
-           */
-          if (slaMeasured) {
-            const firstResponse =
-              serviceLevel
-                .firstResponse;
-
-            const resolution =
-              serviceLevel
-                .resolution;
-
-            if (
-              !firstResponse.completed
-            ) {
-              if (
-                firstResponse.level ===
-                "OVERDUE"
-              ) {
-                reasons.push(
-                  "Primeira resposta vencida"
-                );
-              } else if (
-                firstResponse.level ===
-                "CRITICAL"
-              ) {
-                reasons.push(
-                  "Primeira resposta em nível crítico"
-                );
-              } else if (
-                firstResponse.level ===
-                "ATTENTION"
-              ) {
-                reasons.push(
-                  "Primeira resposta entrou na faixa de atenção"
-                );
-              }
-            }
-
-            if (
-              resolution.level ===
-              "OVERDUE"
-            ) {
-              reasons.push(
-                "Prazo de solução vencido"
-              );
-            } else if (
-              resolution.level ===
-              "CRITICAL"
-            ) {
-              reasons.push(
-                "Prazo de solução em nível crítico"
-              );
-            } else if (
-              resolution.level ===
-              "ATTENTION"
-            ) {
-              reasons.push(
-                "Prazo de solução entrou na faixa de atenção"
-              );
-            }
-          }
-
-          if (
-            ticket.baseStatus ===
-            "Stopped"
-          ) {
-            reasons.push(
-              "Ticket em status de espera/parada"
-            );
-          }
-
-          if (
-            !ticket.owner
-          ) {
-            reasons.push(
-              "Sem responsável no atendimento"
-            );
-          }
-
-          /*
-           * Azure DevOps.
-           */
-          const azure =
-            ticket.azureWorkItem;
-
-          if (
-            ticket.taskNumber &&
-            !azure
-          ) {
-            reasons.push(
-              "Task ainda não sincronizada com o Azure"
-            );
-          }
-
-          if (azure) {
-            const azureState =
-              normalize(
-                azure.state
-              );
-
-            const azureCriticality =
-              normalize(
-                azure.criticality
-              );
-
-            if (
-              azure.blockedProcess ===
-              true
-            ) {
-              reasons.push(
-                "Task Azure com processo bloqueado"
-              );
-            }
-
-            if (
-              !azure.assignedToName?.trim() &&
-              azureState !==
-                "concluido" &&
-              azureState !==
-                "cancelado"
-            ) {
-              reasons.push(
-                "Task Azure sem responsável"
-              );
-            }
-
-            if (
-              azureCriticality ===
-                "critica" ||
-              azureCriticality ===
-                "alta"
-            ) {
-              reasons.push(
-                `Task Azure com criticidade ${azure.criticality}`
-              );
-            }
-
-            if (
-              azureState ===
-              "concluido"
-            ) {
-              reasons.push(
-                "Task Azure concluída com atendimento ainda aberto"
-              );
-            }
-
-            if (
-              azure.prioritized ===
-                true &&
-              azureState !==
-                "concluido" &&
-              azureState !==
-                "cancelado"
-            ) {
-              const movementDate =
-                toValidDate(
-                  azure.stateChangedAt ??
-                    azure.azureChangedAt
-                );
-
-              if (movementDate) {
-                const daysWithoutMovement =
-                  Math.floor(
-                    (
-                      now.getTime() -
-                      movementDate.getTime()
-                    ) /
-                      (
-                        1000 *
-                        60 *
-                        60 *
-                        24
-                      )
-                  );
-
-                if (
-                  daysWithoutMovement >=
-                  7
-                ) {
-                  reasons.push(
-                    `Task priorizada sem movimentação há ${daysWithoutMovement} dias`
-                  );
-                }
-              }
-            }
-          }
-
-          if (
-            reasons.length === 0
-          ) {
-            return null;
-          }
-
-          const level =
-            resolveCombinedAttentionLevel(
-              serviceLevel,
-              slaMeasured,
-              reasons
-            );
-
-          return {
-            ...ticket,
-            ageHours,
-            reasons,
-            level,
-            serviceLevel,
-          };
-        })
-        .filter(
-          (
-            ticket
-          ): ticket is
-            AttentionTicket =>
-            Boolean(ticket)
-        )
-        .sort((a, b) => {
-          const priority =
-            priorityWeight(
-              b.level
-            ) -
-            priorityWeight(
-              a.level
-            );
-
-          if (
-            priority !== 0
-          ) {
-            return priority;
-          }
-
-          return (
-            a.serviceLevel
-              .resolution
-              .remainingMinutes ??
-            Number.MAX_SAFE_INTEGER
-          ) -
-            (
-              b.serviceLevel
-                .resolution
-                .remainingMinutes ??
-              Number.MAX_SAFE_INTEGER
-            );
-        });
-    }, [
-      periodTickets,
-    ]);
+  const attentionTickets = useMemo<AttentionTicket[]>(() => {
+    const now = Date.now();
+    return periodTickets.filter(ticket => ticket.riskEvidence.length > 0).map(ticket => {
+      const level = ticket.riskEvidence.reduce<AttentionLevel>((highest, signal) =>
+        priorityWeight(signal.level) > priorityWeight(highest) ? signal.level : highest, "atencao");
+      return {
+        ...ticket, level, ageHours: Math.max(0, Math.floor((now - Date.parse(ticket.createdDate)) / 3_600_000)),
+        reasons: ticket.riskEvidence.map(signal => signal.label),
+        serviceLevel: getOfficialServiceLevel(ticket),
+      };
+    }).sort((a, b) => priorityWeight(b.level) - priorityWeight(a.level)
+      || (a.dueDate ? Date.parse(a.dueDate) : Infinity) - (b.dueDate ? Date.parse(b.dueDate) : Infinity)
+      || a.movideskId - b.movideskId);
+  }, [periodTickets]);
 
   /* =====================================================
      RESUMO DOS CARDS
@@ -705,9 +429,7 @@ export function Attention() {
         azure:
           cardScopeTickets.filter(
             (ticket) =>
-              ticket.reasons.some(
-                isAzureAttentionReason
-              )
+              ticket.riskEvidence.some(signal => signal.source === "azure")
           ).length,
       };
     }, [
@@ -748,9 +470,7 @@ export function Attention() {
             riskFilter === "" ||
             (
               riskFilter === "azure" &&
-              ticket.reasons.some(
-                isAzureAttentionReason
-              )
+              ticket.riskEvidence.some(signal => signal.source === "azure")
             );
 
           return (
@@ -771,9 +491,9 @@ export function Attention() {
 
   const activeFilterCount =
     [
-      level,
-      owner,
-      client,
+      level.length,
+      owner.length,
+      client.length,
       riskFilter,
     ].filter(Boolean).length;
 
@@ -844,13 +564,13 @@ export function Attention() {
       `Urgência: ${ticket.urgency ?? "—"}`,
       `Status: ${ticket.status}`,
       `Nível: ${attentionLabel(ticket.level)}`,
-      `Meta 1ª resposta: ${formatServiceMinutes(
+      `Meta estimada de 1ª resposta: ${formatServiceMinutes(
         ticket.serviceLevel.firstResponse.targetMinutes
       )}`,
-      `Meta solução: ${formatServiceMinutes(
+      `Meta estimada de solução: ${formatServiceMinutes(
         ticket.serviceLevel.resolution.targetMinutes
       )}`,
-      `Restante solução: ${formatServiceMinutes(
+      `Restante estimado de solução: ${formatServiceMinutes(
         ticket.serviceLevel.resolution.remainingMinutes
       )}`,
       `Motivos: ${ticket.reasons.join(" | ")}`,
@@ -912,165 +632,11 @@ export function Attention() {
       {error && <Alert severity="warning" sx={{ mb: 2 }}>{error}</Alert>}
       <PageHeader
         eyebrow="Gestão de risco"
-        title="Pontos de Atenção"
-        description="Situações que exigem acompanhamento da liderança"
-        meta={<>{periodTickets.length} ticket(s) analisado(s) no período</>}
+        title="Riscos operacionais"
+        description="Atendimentos em aberto na carteira de produção, por prazo de atendimento e risco da tarefa vinculada."
+        meta={<>{periodTickets.length} atendimento(s) em aberto com abertura no período</>}
         action={<PeriodFilter />}
       />
-
-      <Card variant="outlined" sx={{ mb: 2, borderRadius: 3, bgcolor: "background.paper", overflow: "hidden" }}>
-        <CardContent sx={{ p: { xs: 2, md: 2.5 }, "&:last-child": { pb: 2.5 } }}>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ alignItems: { md: "center" }, justifyContent: "space-between", mb: 2 }}>
-            <Box>
-              <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 750, letterSpacing: 1 }}>INTELIGÊNCIA OPERACIONAL · CARTEIRA DE CLIENTES</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 850, letterSpacing: "-.02em" }}>Solicitações de baixa e cancelamento</Typography>
-              <Typography variant="body2" color="text.secondary">Identifique pedidos de encerramento e acompanhe pendências por equipe responsável.</Typography>
-            </Box>
-            <Button variant="contained" disabled={closureBusy} onClick={() => void loadClosureAudit()} sx={{ flexShrink: 0, minHeight: 40 }}>
-              {closureBusy ? "Analisando..." : "Atualizar análise"}
-            </Button>
-          </Stack>
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" }, mb: 2 }}>
-            <FormControl size="small" sx={{ minWidth: { xs: "100%", sm: 300 }, maxWidth: 460 }}>
-              <InputLabel>Cliente da carteira</InputLabel>
-              <Select value={closureClient} label="Cliente da carteira" onChange={(event) => { setClosureClient(event.target.value); setClosureAudit(null); setClosureMetric(null); setSelectedClosure(null); }}>
-                <MenuItem value="__all__">Toda a carteira SIMER</MenuItem>
-                {closureClients.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <Typography variant="caption" color="text.secondary">Carteira oficial SIMER. Selecione o cliente e clique em Atualizar análise.</Typography>
-          </Stack>
-          {closureError && <Alert severity="warning" sx={{ mb: 1.5 }}>{closureError}</Alert>}
-          {closureAudit && (
-            <>
-              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", lg: "repeat(5, minmax(0, 1fr))" }, gap: 1.25, mb: 2 }}>
-                {[
-                  { key: "openCandidates", label: "Abertos com indício", value: closureAudit.openCandidates, detail: "Pendentes de validação", tone: "warning.main" },
-                  { key: "closedCandidates", label: "Já concluídos", value: closureAudit.closedCandidates, detail: "Resolvidos ou fechados", tone: "success.main" },
-                  { key: "enrichedTickets", label: "Histórico disponível", value: closureAudit.enrichedTickets, detail: `De ${closureAudit.checkedTickets} tickets`, tone: "info.main" },
-                  { key: "product", label: "Produto · abertos", value: closureAudit.openWithProduct, detail: `${closureAudit.authorizedOpenWithProduct} com indício`, tone: "primary.main" },
-                  { key: "support", label: "Suporte · abertos", value: closureAudit.openWithSupport, detail: `${closureAudit.authorizedOpenWithSupport} com indício`, tone: "primary.main" },
-                ].map((metric) => (
-                  <Box key={metric.key} role="button" tabIndex={0} onClick={() => openClosureMetric(metric.key)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openClosureMetric(metric.key); } }} sx={{ border: "1px solid", borderColor: closureMetric === metric.key ? "primary.main" : "divider", borderRadius: 2.25, px: 1.75, py: 1.4, bgcolor: "background.paper", minWidth: 0, cursor: "pointer", transition: "border-color .15s, box-shadow .15s", boxShadow: closureMetric === metric.key ? 2 : 0, "&:hover": { borderColor: "primary.main", boxShadow: 2 }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 } }}>
-                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 750, display: "block" }}>{metric.label}</Typography>
-                    <Typography sx={{ fontSize: "1.65rem", fontWeight: 850, lineHeight: 1.4, color: metric.tone, fontVariantNumeric: "tabular-nums" }}>{metric.value}</Typography>
-                    <Typography variant="caption" color="text.secondary">{metric.detail}</Typography>
-                  </Box>
-                ))}
-              </Box>
-              <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5, p: 1.5, mb: 1.5, bgcolor: "background.default" }}>
-                <Stack direction={{ xs: "column", lg: "row" }} spacing={1.25} sx={{ alignItems: { lg: "center" }, justifyContent: "space-between" }}>
-                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25} sx={{ flexWrap: "wrap" }}>
-                    <FormControl size="small" sx={{ minWidth: { xs: "100%", sm: 190 } }}>
-                      <InputLabel>Equipe atual</InputLabel>
-                      <Select value={closureArea} label="Equipe atual" onChange={(event) => setClosureArea(event.target.value as typeof closureArea)}>
-                        <MenuItem value="Todos">Todas as equipes</MenuItem>
-                        <MenuItem value="Produto">Produto</MenuItem>
-                        <MenuItem value="Suporte">Suporte</MenuItem>
-                        <MenuItem value="Outros">Outras equipes</MenuItem>
-                      </Select>
-                    </FormControl>
-                    <FormControl size="small" sx={{ minWidth: { xs: "100%", sm: 230 } }}>
-                      <InputLabel>Pedido de encerramento</InputLabel>
-                      <Select value={closureAuthorization} label="Pedido de encerramento" onChange={(event) => setClosureAuthorization(event.target.value as typeof closureAuthorization)}>
-                        <MenuItem value="identified">Com indício</MenuItem>
-                        <MenuItem value="missing">Sem indício identificado</MenuItem>
-                        <MenuItem value="all">Todos</MenuItem>
-                      </Select>
-                    </FormControl>
-                    <Button size="small" variant="text" onClick={() => setShowAllClosure((v) => !v)}>
-                      {showAllClosure ? "Somente abertos" : "Incluir fechados"}
-                    </Button>
-                  </Stack>
-                  <Button size="small" variant="outlined" disabled={!displayedClosureItems.length} onClick={() => exportClosureList()} sx={{ flexShrink: 0 }}>Exportar CSV</Button>
-                </Stack>
-              </Box>
-              <Alert severity={closureAudit.enrichedTickets < closureAudit.checkedTickets || closureAudit.coverageLimited ? "warning" : "info"}
-                sx={{ mb: 1.5, py: .25, border: "1px solid", borderColor: "divider", "& .MuiAlert-message": { color: "text.secondary", fontSize: ".8rem" } }}>
-                <Typography component="span" variant="body2" sx={{ fontWeight: 750 }}>Leitura analítica do histórico. </Typography>
-                Correspondências textuais exigem validação da autoria e do contexto. {closureAudit.coverageLimited ? "Limite de consulta atingido. " : ""}
-                Cobertura: {closureAudit.enrichedTickets} de {closureAudit.checkedTickets} tickets.
-              </Alert>
-              <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", mb: 1 }}>
-                <Typography sx={{ fontWeight: 750, fontSize: ".9rem" }}>Atendimentos identificados</Typography>
-                <Typography variant="caption" color="text.secondary">{displayedClosureItems.length} resultado(s) · até 200 visíveis na tabela · exportação completa do filtro</Typography>
-              </Stack>
-              <TableContainer sx={{ maxHeight: 500, overflowX: "auto", border: "1px solid", borderColor: "divider", borderRadius: 2.25, bgcolor: "background.paper",
-                "& .MuiTableCell-head": { backgroundColor: "background.paper", color: "text.primary", opacity: 1, fontWeight: 800, fontSize: ".73rem", letterSpacing: ".025em", whiteSpace: "nowrap", borderColor: "divider" },
-                "& .MuiTableCell-body": { color: "text.primary", borderColor: "divider", py: 1.35 },
-                "& .MuiTableRow-root:hover": { bgcolor: "action.hover" } }}>
-                <Table size="small" stickyHeader sx={{ minWidth: 940 }}>
-                  <TableHead><TableRow>
-                    <TableCell sx={{ width: 210 }}>TICKET</TableCell><TableCell sx={{ width: 200 }}>EQUIPE / RESPONSÁVEL</TableCell><TableCell>INDÍCIO</TableCell>
-                    <TableCell>SITUAÇÃO</TableCell><TableCell sx={{ width: 180 }}>AUTOR / DATA</TableCell><TableCell>EVIDÊNCIA</TableCell>
-                  </TableRow></TableHead>
-                  <TableBody>
-                    {displayedClosureItems.slice(0, 200).map((item) => (
-                      <TableRow key={item.ticketId} hover sx={{ cursor: "pointer" }} onClick={() => setSelectedClosure(item)}>
-                        <TableCell>
-                          <Typography sx={{ color: "primary.main", fontWeight: 850, fontSize: ".88rem" }}>#{item.ticketId}</Typography>
-                          <Typography variant="caption" color="text.secondary" sx={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", lineHeight: 1.5 }} title={item.subject}>{item.subject}</Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Typography variant="body2" sx={{ fontWeight: 650, lineHeight: 1.35 }}>{item.ownerTeam || item.area}</Typography>
-                          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{item.owner || "Sem responsável"}</Typography>
-                        </TableCell>
-                        <TableCell><StatusPill tone={item.hasClosureRequest ? "warning" : "neutral"} label={item.hasClosureRequest ? "Com indício" : "Sem indício"} /></TableCell>
-                        <TableCell><Chip size="small" variant="outlined" color={item.stillOpen ? "warning" : "success"} label={item.status} sx={{ fontWeight: 650 }} /></TableCell>
-                        <TableCell>
-                          <Typography variant="caption" sx={{ fontWeight: 650, display: "block" }}>{item.actionAuthor || "Não identificado"}</Typography>
-                          <Typography variant="caption" color="text.secondary">{item.actionDate ? new Date(item.actionDate).toLocaleDateString("pt-BR") : "—"}</Typography>
-                        </TableCell>
-                        <TableCell sx={{ maxWidth: 280 }}>
-                          <Typography variant="caption" title={item.evidence} sx={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", lineHeight: 1.55 }} color="text.secondary">{item.evidence || "Sem evidência identificada"}</Typography>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      {recurrence && recurrence.items.length > 0 && (
-        <Card variant="outlined" sx={{ mb: 1.5, borderColor: "rgba(245,158,11,.28)", overflow: "hidden" }}>
-          <CardContent sx={{ py: 1.5, "&:last-child": { pb: 1.5 } }}>
-            <Stack direction={{ xs:"column", md:"row" }} spacing={1} sx={{ justifyContent:"space-between", alignItems:{md:"center"} }}>
-              <Box>
-                <Typography sx={{ fontWeight: 850 }}>Sinais de recorrência operacional</Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {recurrence.summary.high} alta(s) · {recurrence.summary.rising} em crescimento · {recurrence.summary.multiClient} atingindo múltiplos clientes · {recurrence.summary.anomalies} anomalia(s)
-                </Typography>
-              </Box>
-              <Button size="small" variant="outlined" onClick={() => navigate("/problemas-conhecidos")}>Revisar recorrências</Button>
-            </Stack>
-            <Stack direction="row" spacing={.7} useFlexGap sx={{ mt:1, flexWrap:"wrap", "& .MuiChip-root": { maxWidth: { xs: "100%", md: 360 } }, "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis" } }}>
-              {recurrence.items.slice(0,4).map((item,index) => <Chip key={`${item.service}|${item.cause}|${item.score}|${index}`} color={item.priority==="high"?"error":"warning"} variant="outlined" label={`${item.service} · ${item.cases} casos · score ${item.score}`} onClick={() => navigate(`/problemas-conhecidos?q=${encodeURIComponent(item.service)}`)} />)}
-            </Stack>
-            {recurrence.anomalies?.[0] && <Alert severity={recurrence.anomalies[0].severity==="critical"?"error":"warning"} variant="outlined" sx={{mt:1}}>
-              <strong>Anomalia detectada:</strong> {recurrence.anomalies[0].service} — {recurrence.anomalies[0].reason}.
-            </Alert>}
-          </CardContent>
-        </Card>
-      )}
-
-      <Alert
-        severity="info"
-        variant="outlined"
-        sx={{
-          mb: 1.5,
-          borderRadius: 2,
-        }}
-      >
-        <strong>Regra de priorização:</strong>{" "}
-        a tela combina o prazo operacional em horas úteis com sinais de risco
-        do atendimento e do Azure DevOps. Adequação e Solicitação de Serviço
-        ficam fora da medição de prazo, mas ainda podem aparecer quando houver
-        outro risco relevante, como parada, ausência de responsável ou risco
-        de desenvolvimento.
-      </Alert>
 
       {/* INDICADORES */}
 
@@ -1084,7 +650,7 @@ export function Attention() {
             summary:
               "Total de atendimentos abertos que possuem pelo menos um motivo de acompanhamento operacional ou de desenvolvimento.",
             calculation:
-              "Contagem dos tickets abertos com ao menos um gatilho de prazo, parada, ausência de responsável ou risco Azure.",
+              "Contagem dos tickets abertos com ao menos um gatilho de prazo, retorno do cliente sem movimentação por 72h, ausência de responsável ou risco Azure.",
             source:
               "Movidesk + Azure DevOps",
             reference:
@@ -1112,7 +678,7 @@ export function Attention() {
             summary:
               "Atendimentos em que a primeira resposta ou a solução já ultrapassou o limite operacional aplicável.",
             calculation:
-              "Nível combinado = Vencido quando existe prazo de primeira resposta ou solução classificado como OVERDUE.",
+              "Prazo registrado de solução vencido ou primeira resposta pública vencida sem resposta registrada.",
             source:
               "Movidesk + regra operacional do TechLead Hub",
             reference:
@@ -1140,7 +706,7 @@ export function Attention() {
             summary:
               "Atendimentos em situação crítica de prazo ou com um risco de desenvolvimento tratado como crítico.",
             calculation:
-              "Inclui nível CRITICAL da regra operacional e riscos Azure como processo bloqueado, criticidade Alta/Crítica, Task priorizada sem movimentação e Task concluída com atendimento ainda aberto.",
+              "Solução vence em até duas horas ou tarefa ativa com bloqueio, criticidade alta ou crítica, ou priorizada há sete dias sem movimentação.",
             source:
               "Movidesk + Azure DevOps",
             reference:
@@ -1200,7 +766,7 @@ export function Attention() {
             summary:
               "Atendimentos com algum risco relacionado à Task vinculada ou à sincronização com o Azure DevOps.",
             calculation:
-              "Conta tickets com motivos como Task não sincronizada, processo bloqueado, ausência de responsável, criticidade Alta/Crítica, Task concluída com ticket aberto ou priorizada sem movimentação.",
+              "Conta tickets com motivos como Task não sincronizada, processo bloqueado, ausência de responsável, criticidade alta ou crítica, vínculo ambíguo ou tarefa priorizada sem movimentação.",
             source:
               "Azure DevOps + vínculo Movidesk",
             reference:
@@ -1845,6 +1411,144 @@ export function Attention() {
         />
       </Card>
 
+      <Card variant="outlined" sx={{ mb: 2, borderRadius: 3, bgcolor: "background.paper", overflow: "hidden" }}>
+        <CardContent sx={{ p: { xs: 2, md: 2.5 }, "&:last-child": { pb: 2.5 } }}>
+          <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ alignItems: { md: "center" }, justifyContent: "space-between", mb: 2 }}>
+            <Box>
+              <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 750, letterSpacing: 1 }}>INTELIGÊNCIA OPERACIONAL · CARTEIRA DE CLIENTES</Typography>
+              <Typography variant="h6" sx={{ fontWeight: 850, letterSpacing: "-.02em" }}>Solicitações de baixa e cancelamento</Typography>
+              <Typography variant="body2" color="text.secondary">Identifique pedidos de encerramento e acompanhe pendências por equipe responsável.</Typography>
+            </Box>
+            <Button variant="contained" disabled={closureBusy} onClick={() => void loadClosureAudit()} sx={{ flexShrink: 0, minHeight: 40 }}>
+              {closureBusy ? "Analisando..." : "Atualizar análise"}
+            </Button>
+          </Stack>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" }, mb: 2 }}>
+            <FormControl size="small" sx={{ minWidth: { xs: "100%", sm: 300 }, maxWidth: 460 }}>
+              <InputLabel>Cliente da carteira</InputLabel>
+              <Select disabled={closureBusy} value={closureClient} label="Cliente da carteira" onChange={(event) => { setClosureError(null); setClosureClient(event.target.value); setClosureAudit(null); setClosureMetric(null); setSelectedClosure(null); }}>
+                <MenuItem value="__all__">Toda a carteira SIMER</MenuItem>
+                {closureClients.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
+              </Select>
+            </FormControl>
+            <Typography variant="caption" color="text.secondary">Carteira oficial SIMER. Selecione o cliente e clique em Atualizar análise.</Typography>
+          </Stack>
+          {closureError && <Alert severity="warning" sx={{ mb: 1.5 }}>{closureError}</Alert>}
+          {closureAudit && (
+            <>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", lg: "repeat(5, minmax(0, 1fr))" }, gap: 1.25, mb: 2 }}>
+                {[
+                  { key: "openCandidates", label: "Abertos com indício", value: closureAudit.openCandidates, detail: "Pendentes de validação", tone: "warning.main" },
+                  { key: "closedCandidates", label: "Já concluídos", value: closureAudit.closedCandidates, detail: "Resolvidos ou fechados", tone: "success.main" },
+                  { key: "enrichedTickets", label: "Histórico disponível", value: closureAudit.enrichedTickets, detail: `De ${closureAudit.checkedTickets} tickets`, tone: "info.main" },
+                  { key: "product", label: "Produto · abertos", value: closureAudit.openWithProduct, detail: `${closureAudit.authorizedOpenWithProduct} com indício`, tone: "primary.main" },
+                  { key: "support", label: "Suporte · abertos", value: closureAudit.openWithSupport, detail: `${closureAudit.authorizedOpenWithSupport} com indício`, tone: "primary.main" },
+                ].map((metric) => (
+                  <Box key={metric.key} role="button" tabIndex={0} onClick={() => openClosureMetric(metric.key)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openClosureMetric(metric.key); } }} sx={{ border: "1px solid", borderColor: closureMetric === metric.key ? "primary.main" : "divider", borderRadius: 2.25, px: 1.75, py: 1.4, bgcolor: "background.paper", minWidth: 0, cursor: "pointer", transition: "border-color .15s, box-shadow .15s", boxShadow: closureMetric === metric.key ? 2 : 0, "&:hover": { borderColor: "primary.main", boxShadow: 2 }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 } }}>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 750, display: "block" }}>{metric.label}</Typography>
+                    <Typography sx={{ fontSize: "1.65rem", fontWeight: 850, lineHeight: 1.4, color: metric.tone, fontVariantNumeric: "tabular-nums" }}>{metric.value}</Typography>
+                    <Typography variant="caption" color="text.secondary">{metric.detail}</Typography>
+                  </Box>
+                ))}
+              </Box>
+              <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5, p: 1.5, mb: 1.5, bgcolor: "background.default" }}>
+                <Stack direction={{ xs: "column", lg: "row" }} spacing={1.25} sx={{ alignItems: { lg: "center" }, justifyContent: "space-between" }}>
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25} sx={{ flexWrap: "wrap" }}>
+                    <FormControl size="small" sx={{ minWidth: { xs: "100%", sm: 190 } }}>
+                      <InputLabel>Equipe atual</InputLabel>
+                      <Select value={closureArea} label="Equipe atual" onChange={(event) => setClosureArea(event.target.value as typeof closureArea)}>
+                        <MenuItem value="Todos">Todas as equipes</MenuItem>
+                        <MenuItem value="Produto">Produto</MenuItem>
+                        <MenuItem value="Suporte">Suporte</MenuItem>
+                        <MenuItem value="Outros">Outras equipes</MenuItem>
+                      </Select>
+                    </FormControl>
+                    <FormControl size="small" sx={{ minWidth: { xs: "100%", sm: 230 } }}>
+                      <InputLabel>Pedido de encerramento</InputLabel>
+                      <Select value={closureAuthorization} label="Pedido de encerramento" onChange={(event) => setClosureAuthorization(event.target.value as typeof closureAuthorization)}>
+                        <MenuItem value="identified">Com indício</MenuItem>
+                        <MenuItem value="missing">Sem indício identificado</MenuItem>
+                        <MenuItem value="all">Todos</MenuItem>
+                      </Select>
+                    </FormControl>
+                    <Button size="small" variant="text" onClick={() => setShowAllClosure((v) => !v)}>
+                      {showAllClosure ? "Somente abertos" : "Incluir fechados"}
+                    </Button>
+                  </Stack>
+                  <Button size="small" variant="outlined" disabled={!displayedClosureItems.length} onClick={() => exportClosureList()} sx={{ flexShrink: 0 }}>Exportar CSV</Button>
+                </Stack>
+              </Box>
+              <Alert severity={closureAudit.enrichedTickets < closureAudit.checkedTickets || closureAudit.coverageLimited ? "warning" : "info"}
+                sx={{ mb: 1.5, py: .25, border: "1px solid", borderColor: "divider", "& .MuiAlert-message": { color: "text.secondary", fontSize: ".8rem" } }}>
+                <Typography component="span" variant="body2" sx={{ fontWeight: 750 }}>Leitura analítica do histórico. </Typography>
+                Correspondências textuais exigem validação da autoria e do contexto. {closureAudit.coverageLimited ? "Limite de consulta atingido. " : ""}
+                Cobertura: {closureAudit.enrichedTickets} de {closureAudit.checkedTickets} tickets.
+              </Alert>
+              <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", mb: 1 }}>
+                <Typography sx={{ fontWeight: 750, fontSize: ".9rem" }}>Atendimentos identificados</Typography>
+                <Typography variant="caption" color="text.secondary">{displayedClosureItems.length} resultado(s) · até 200 visíveis na tabela · exportação completa do filtro</Typography>
+              </Stack>
+              <TableContainer sx={{ maxHeight: 500, overflowX: "auto", border: "1px solid", borderColor: "divider", borderRadius: 2.25, bgcolor: "background.paper",
+                "& .MuiTableCell-head": { backgroundColor: "background.paper", color: "text.primary", opacity: 1, fontWeight: 800, fontSize: ".73rem", letterSpacing: ".025em", whiteSpace: "nowrap", borderColor: "divider" },
+                "& .MuiTableCell-body": { color: "text.primary", borderColor: "divider", py: 1.35 },
+                "& .MuiTableRow-root:hover": { bgcolor: "action.hover" } }}>
+                <Table size="small" stickyHeader sx={{ minWidth: 940 }}>
+                  <TableHead><TableRow>
+                    <TableCell sx={{ width: 210 }}>TICKET</TableCell><TableCell sx={{ width: 200 }}>EQUIPE / RESPONSÁVEL</TableCell><TableCell>INDÍCIO</TableCell>
+                    <TableCell>SITUAÇÃO</TableCell><TableCell sx={{ width: 180 }}>AUTOR / DATA</TableCell><TableCell>EVIDÊNCIA</TableCell>
+                  </TableRow></TableHead>
+                  <TableBody>
+                    {displayedClosureItems.slice(0, 200).map((item) => (
+                      <TableRow key={item.ticketId} hover sx={{ cursor: "pointer" }} onClick={() => setSelectedClosure(item)}>
+                        <TableCell>
+                          <Typography sx={{ color: "primary.main", fontWeight: 850, fontSize: ".88rem" }}>#{item.ticketId}</Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", lineHeight: 1.5 }} title={item.subject}>{item.subject}</Typography>
+                        </TableCell>
+                        <TableCell>
+                          <Typography variant="body2" sx={{ fontWeight: 650, lineHeight: 1.35 }}>{item.ownerTeam || item.area}</Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{item.owner || "Sem responsável"}</Typography>
+                        </TableCell>
+                        <TableCell><StatusPill tone={item.hasClosureRequest ? "warning" : "neutral"} label={item.hasClosureRequest ? "Com indício" : "Sem indício"} /></TableCell>
+                        <TableCell><Chip size="small" variant="outlined" color={item.stillOpen ? "warning" : "success"} label={item.status} sx={{ fontWeight: 650 }} /></TableCell>
+                        <TableCell>
+                          <Typography variant="caption" sx={{ fontWeight: 650, display: "block" }}>{item.actionAuthor || "Não identificado"}</Typography>
+                          <Typography variant="caption" color="text.secondary">{item.actionDate ? new Date(item.actionDate).toLocaleDateString("pt-BR") : "—"}</Typography>
+                        </TableCell>
+                        <TableCell sx={{ maxWidth: 280 }}>
+                          <Typography variant="caption" title={item.evidence} sx={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", lineHeight: 1.55 }} color="text.secondary">{item.evidence || "Sem evidência identificada"}</Typography>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {recurrence && recurrence.items.length > 0 && (
+        <Card variant="outlined" sx={{ mb: 1.5, borderColor: "rgba(245,158,11,.28)", overflow: "hidden" }}>
+          <CardContent sx={{ py: 1.5, "&:last-child": { pb: 1.5 } }}>
+            <Stack direction={{ xs:"column", md:"row" }} spacing={1} sx={{ justifyContent:"space-between", alignItems:{md:"center"} }}>
+              <Box>
+                <Typography sx={{ fontWeight: 850 }}>Sinais de recorrência operacional</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {recurrence.summary.high} alta(s) · {recurrence.summary.rising} em crescimento · {recurrence.summary.multiClient} atingindo múltiplos clientes · {recurrence.summary.anomalies} anomalia(s)
+                </Typography>
+              </Box>
+              <Button size="small" variant="outlined" onClick={() => navigate("/problemas-conhecidos")}>Revisar recorrências</Button>
+            </Stack>
+            <Stack direction="row" spacing={.7} useFlexGap sx={{ mt:1, flexWrap:"wrap", "& .MuiChip-root": { maxWidth: { xs: "100%", md: 360 } }, "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis" } }}>
+              {recurrence.items.slice(0,4).map((item,index) => <Chip key={`${item.service}|${item.cause}|${item.score}|${index}`} color={item.priority==="high"?"error":"warning"} variant="outlined" label={`${item.service} · ${item.cases} casos · score ${item.score}`} onClick={() => navigate(`/problemas-conhecidos?q=${encodeURIComponent(item.service)}`)} />)}
+            </Stack>
+            {recurrence.anomalies?.[0] && <Alert severity={recurrence.anomalies[0].severity==="critical"?"error":"warning"} variant="outlined" sx={{mt:1}}>
+              <strong>Anomalia detectada:</strong> {recurrence.anomalies[0].service} — {recurrence.anomalies[0].reason}.
+            </Alert>}
+          </CardContent>
+        </Card>
+      )}
+
       <DetailDrawer
         open={Boolean(closureMetric)}
         onClose={() => setClosureMetric(null)}
@@ -2181,7 +1885,7 @@ export function Attention() {
                 variant="subtitle2"
                 sx={{ fontWeight: 800, mb: 1.5, }}
               >
-                Prazos e tempos
+                Prazos registrados e estimativas do perfil padrão
               </Typography>
 
               <Box
@@ -2247,7 +1951,7 @@ export function Attention() {
                 />
 
                 <TicketField
-                  label="Restante solução"
+                  label="Restante estimado de solução"
                   value={
                     formatServiceMinutes(
                       selectedTicket
@@ -2827,12 +2531,6 @@ function uniqueValues(
    STATUS ABERTO
 ===================================================== */
 
-function isOpen(
-  ticket: Ticket
-) {
-  return isOperationallyOpen(ticket);
-}
-
 /* =====================================================
    NORMALIZAÇÃO
 ===================================================== */
@@ -2949,195 +2647,14 @@ function getOfficialServiceLevel(
     firstResponseDueDate:
       ticket.firstResponseDueDate,
 
-    profile:
-      "STANDARD",
+    baseStatus: ticket.baseStatus,
+    profile: "STANDARD",
   });
 }
 
-function isOfficialMeasuredCategory(
-  ticket:
-    Ticket
-) {
-  const result =
-    getOfficialServiceLevel(
-      ticket
-    );
-
-  if (
-    !result.applicable
-  ) {
-    return false;
-  }
-
-  const classification =
-    normalize(
-      [
-        ticket.category,
-        ticket.cause,
-      ]
-        .filter(
-          Boolean
-        )
-        .join(
-          " "
-        )
-    );
-
-  return (
-    classification.includes(
-      "duvida"
-    ) ||
-    classification.includes(
-      "problema"
-    ) ||
-    classification.includes(
-      "contorno"
-    ) ||
-    classification.includes(
-      "bug"
-    )
-  );
-}
-
-function isAzureAttentionReason(
-  reason: string
-) {
-  return (
-    reason.includes("Task Azure") ||
-    reason.includes("Task priorizada") ||
-    reason.includes("Task ainda não sincronizada")
-  );
-}
-
-function resolveCombinedAttentionLevel(
-  serviceLevel: ServiceLevelResult,
-  slaMeasured: boolean,
-  reasons: string[]
-): AttentionLevel {
-  const normalizedReasons =
-    reasons.map(normalize);
-
-  const hasOverdue =
-    normalizedReasons.some(
-      (reason) =>
-        reason.includes("vencida") ||
-        reason.includes("vencido")
-    );
-
-  if (hasOverdue) {
-    return "vencido";
-  }
-
-  const hasCriticalAzureRisk =
-    normalizedReasons.some(
-      (reason) =>
-        reason.includes("processo bloqueado") ||
-        reason.includes("criticidade critica") ||
-        reason.includes("criticidade alta") ||
-        reason.includes("concluida com atendimento ainda aberto") ||
-        reason.includes("priorizada sem movimentacao")
-    );
-
-  if (hasCriticalAzureRisk) {
-    return "critico";
-  }
-
-  if (slaMeasured) {
-    return resolveAttentionLevel(
-      serviceLevel
-    );
-  }
-
-  return "atencao";
-}
-
-function resolveAttentionLevel(
-  serviceLevel:
-    ServiceLevelResult
-):
-  AttentionLevel {
-  const levels:
-    DeadlineLevel[] = [
-      serviceLevel
-        .resolution
-        .level,
-    ];
-
-  if (
-    !serviceLevel
-      .firstResponse
-      .completed
-  ) {
-    levels.push(
-      serviceLevel
-        .firstResponse
-        .level
-    );
-  }
-
-  if (
-    levels.includes(
-      "OVERDUE"
-    )
-  ) {
-    return "vencido";
-  }
-
-  if (
-    levels.includes(
-      "CRITICAL"
-    )
-  ) {
-    return "critico";
-  }
-
-  return "atencao";
-}
-
-function getOfficialRuleLabel(
-  ticket:
-    Ticket
-) {
-  if (
-    !isOfficialMeasuredCategory(
-      ticket
-    )
-  ) {
-    return "Fora da medição";
-  }
-
-  const result =
-    getOfficialServiceLevel(
-      ticket
-    );
-
-  return result.kind ===
-    "BUG"
-    ? "Bug · Suporte + Fábrica"
-    : "Dúvida / Problema / Contorno";
-}
-
-function toValidDate(
-  value:
-    | string
-    | Date
-    | null
-    | undefined
-) {
-  if (!value) {
-    return null;
-  }
-
-  const date =
-    value instanceof Date
-      ? value
-      : new Date(value);
-
-  return Number.isNaN(
-    date.getTime()
-  )
-    ? null
-    : date;
+function getOfficialRuleLabel(ticket: AttentionTicket) {
+  if (!ticket.serviceLevel.applicable) return "Fora da medição";
+  return ticket.serviceLevel.kind === "BUG" ? "Bug · Suporte + Fábrica" : "Atendimento geral";
 }
 
 /* =====================================================

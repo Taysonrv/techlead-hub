@@ -15,7 +15,7 @@ export function QualityPanel({ title, subtitle, action, children }: {
   title: string; subtitle?: string; action?: ReactNode; children?: ReactNode;
 }) {
   return <Paper component="section" elevation={0} variant="outlined" sx={{
-    minWidth: 0, height: "100%", background: theme => theme.palette.mode === "dark" ? "#111b2b" : "#fff",
+    minWidth: 0, height: "100%", bgcolor: "background.paper",
     borderRadius: "var(--hub-radius-lg)", px: { xs: 1.5, md: 2.25 }, py: { xs: 1.5, md: 1.9 },
     "&::after": { display: "none" },
   }}>
@@ -43,7 +43,7 @@ export function QualityOverview({ summary, criticalIssues, openIssues }: {
   }));
   const byVolume = rows.filter(row => row.count > 0).sort((a, b) => b.count - a.count);
   const priority = [...byVolume].sort((a, b) => Number(b.critical) - Number(a.critical) || b.count - a.count);
-  const cards = expanded ? rows : priority.slice(0, 8);
+  const cards = expanded ? [...priority, ...rows.filter(row => row.count === 0)] : priority.slice(0, 8);
   const desktopColumns = cards.length ? Math.ceil(cards.length / Math.ceil(cards.length / 4)) : 1;
   const lastRowSize = cards.length % desktopColumns;
   const peak = byVolume[0]?.count || 1;
@@ -56,22 +56,7 @@ export function QualityOverview({ summary, criticalIssues, openIssues }: {
   }).sort((a, b) => b.critical - a.critical || b.total - a.total);
 
   return <>
-    <QualityPanel title="O que atacar primeiro" subtitle="Ocorrências críticas primeiro. Dentro da mesma prioridade, aparece o maior volume.">
-      {priority.length ? <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" }, gap: 1 }}>
-        {priority.slice(0, 4).map(row => <ButtonBase key={row.key} onClick={() => openIssues([row.key])}
-          sx={{ ...rowButtonSx, border: "1px solid", borderColor: "divider", p: 1.15, justifyContent: "flex-start", gap: 1 }}>
-          <Box sx={{ width: 3, minHeight: 34, flexShrink: 0, borderRadius: 2, bgcolor: row.critical ? criticalColor : qualityGroups[row.group][mode] }} />
-          <Box sx={{ minWidth: 0, flex: 1, textAlign: "left" }}>
-            <Typography variant="body2" sx={{ fontWeight: 800 }}>{row.label}</Typography>
-            <Typography variant="caption" color="text.secondary">{row.critical ? "Crítica · " : ""}{qualityGroups[row.group].label}</Typography>
-          </Box>
-          <Typography variant="body2" sx={{ fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{qualityNumber.format(row.count)}</Typography>
-          <ChevronRightRounded sx={{ color: "text.secondary", fontSize: 19 }} />
-        </ButtonBase>)}
-      </Box> : <Typography variant="body2" color="text.secondary">Nenhuma pendência no recorte.</Typography>}
-    </QualityPanel>
-
-    <QualityPanel title="Fila prioritária" subtitle="Consulte os registros e as evidências em cada card."
+    <QualityPanel title="Fila prioritária" subtitle="Abra uma verificação para ver os registros. As ocorrências críticas aparecem primeiro, seguidas pelas de maior volume."
       action={<Button color="info" variant="text" size="small" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
         endIcon={expanded ? <ExpandLessRounded /> : <ExpandMoreRounded />}>
         {expanded ? "Mostrar fila prioritária" : `Ver todas as ${rows.length} verificações`}
@@ -89,7 +74,7 @@ export function QualityOverview({ summary, criticalIssues, openIssues }: {
           subtitle={row.critical ? `Crítica · ${qualityGroups[row.group].label}` : qualityGroups[row.group].label}
           info={row.rule} appearance="neutral" density="compact"
           accent={row.critical ? criticalColor : qualityGroups[row.group][mode]}
-          onClick={() => openIssues([row.key])}
+          onClick={row.count ? () => openIssues([row.key]) : undefined}
         />)}
       </KpiGrid> : <Typography variant="body2" color="text.secondary">A fila está em dia para os filtros atuais.</Typography>}
     </QualityPanel>
@@ -116,7 +101,7 @@ export function QualityOverview({ summary, criticalIssues, openIssues }: {
 
       <QualityPanel title="Prioridades por grupo" subtitle="Abra um grupo para consultar sua lista consolidada de registros.">
         <Stack spacing={.25}>
-          {groups.map(group => <ButtonBase key={group.label} onClick={() => openIssues(group.keys)}
+          {groups.map(group => <ButtonBase key={group.label} disabled={!group.total} onClick={() => openIssues(group.keys)}
             sx={{ ...rowButtonSx, width: "100%", gap: 1.1, p: .85, justifyContent: "flex-start", textAlign: "left" }}>
             <Box sx={{ height: 9, width: 9, bgcolor: group[mode], borderRadius: "50%", flex: "0 0 auto" }} />
             <Box sx={{ flex: 1, minWidth: 0 }}>

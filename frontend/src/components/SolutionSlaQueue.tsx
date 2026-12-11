@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Stack, TextField, Typography } from "@mui/material";
 import { OpenInNewOutlined } from "@mui/icons-material";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../services/api";
@@ -20,12 +20,25 @@ type Item = {
 type Queue = { items: Item[]; scope: "mine" | "team"; checkedAt: string };
 const brTime = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });
 
+function normalizeSearch(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/^#(?=\d)/, "");
+}
+
+function deadlineLabel(deadline: string, checkedAt: string) {
+  const difference = Date.parse(deadline) - Date.parse(checkedAt);
+  const minutes = Math.ceil(Math.abs(difference) / 60_000);
+  const duration = minutes >= 60 ? Math.floor(minutes / 60) + "h " + minutes % 60 + "min" : minutes + "min";
+  if (difference === 0) return "Vence agora";
+  return difference < 0 ? "Vencido há " + duration : "Vence em " + duration;
+}
+
 export function SolutionSlaQueue() {
   const [params, setParams] = useSearchParams();
   const selected = bandKeys.find(key => key === params.get("alerta"));
   const [queue, setQueue] = useState<Queue | null>(null);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(25);
 
   useEffect(() => {
@@ -56,7 +69,11 @@ export function SolutionSlaQueue() {
     setParams(next, { replace: true });
   }
   const items = queue?.items ?? [];
-  const visible = selected ? items.filter(item => item.signals.some(s => s.band === selected)) : items;
+  const inBand = selected ? items.filter(item => item.signals.some(s => s.band === selected)) : items;
+  const query = normalizeSearch(search);
+  const visible = query ? inBand.filter(item => normalizeSearch(
+    [item.movideskId, item.subject, item.client, item.owner || "Sem responsável"].join(" ")
+  ).includes(query)) : inBand;
   return (
     <>
       <PageHeader title="Fila de SLA de solução" eyebrow="Pendências e riscos"
@@ -74,7 +91,12 @@ export function SolutionSlaQueue() {
             variant={selected === key ? "filled" : "outlined"} onClick={() => filter(key)}
             label={`${bands[key].label} (${items.filter(item => item.signals.some(s => s.band === key)).length})`} />)}
         </Stack>
-        {visible.length === 0 && <Typography>{selected ? "Nenhum atendimento nesta faixa." : "Nenhum atendimento com alerta neste momento."}</Typography>}
+        <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 1, mb: 2, alignItems: { sm: "center" } }}>
+          <TextField size="small" label="Buscar por ticket, assunto, cliente ou responsável" type="search"
+            value={search} onChange={event => { setSearch(event.target.value); setLimit(25); }} sx={{ flex: 1 }} />
+          <Typography variant="body2" color="text.secondary" role="status">{visible.length} de {items.length} atendimentos</Typography>
+        </Stack>
+        {visible.length === 0 && <Typography>{query ? "Nenhum atendimento corresponde à busca neste recorte." : selected ? "Nenhum atendimento nesta faixa." : "Nenhum atendimento com alerta neste momento."}</Typography>}
         {visible.slice(0, limit).map(item => <Box key={item.movideskId} sx={{ borderTop: 1, borderColor: "divider", py: 1.5 }}>
           <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 1, justifyContent: "space-between", alignItems: { sm: "baseline" } }}>
             <Typography sx={{ fontWeight: 700 }}>{item.subject}</Typography>
@@ -86,7 +108,7 @@ export function SolutionSlaQueue() {
           {queue.scope === "team" && !item.owner && <Typography variant="body2" color="warning.main">Atribua um responsável para acompanhar este atendimento.</Typography>}
           {item.signals.map(({ band, since }) => <Stack key={band} direction={{ xs: "column", sm: "row" }}
             sx={{ alignItems: { xs: "flex-start", sm: "center" }, gap: 1, mt: 1 }}>
-            <Chip size="small" color={bands[band].color} label={band === "handoff" ? `N1 há ${24 + Math.floor((Date.parse(queue.checkedAt) - Date.parse(since)) / 3_600_000)}h` : bands[band].label} /><Typography variant="body2">{bands[band].action}</Typography>
+            <Chip size="small" color={bands[band].color} label={band === "handoff" ? `N1 há ${24 + Math.floor((Date.parse(queue.checkedAt) - Date.parse(since)) / 3_600_000)}h` : item.deadline ? deadlineLabel(item.deadline, queue.checkedAt) : bands[band].label} /><Typography variant="body2">{bands[band].action}</Typography>
           </Stack>)}
         </Box>)}
         {visible.length > limit && <Button onClick={() => setLimit(n => n + 25)}>Mostrar mais atendimentos</Button>}

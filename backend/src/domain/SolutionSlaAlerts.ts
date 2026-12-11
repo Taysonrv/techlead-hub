@@ -1,5 +1,5 @@
 import { isAliarePause, isSlaEligibleCategory, normalizeSlaLabel } from "./AliareSlaRules";
-import { isOperationalTicketOpen } from "./OperationalLifecycleRules";
+import { qualityTicketOpen } from "./OperationalQualityEvidence";
 
 const hour = 3_600_000;
 export const slaAlertLabels = {
@@ -41,12 +41,12 @@ function levelOneSince(ticket: Candidate, now: Date) {
 export function solutionSlaSignals(ticket: Candidate, now: Date) {
   const signals: SlaSignal[] = [];
   const status = normalizeSlaLabel(ticket.status);
-  if (!isOperationalTicketOpen(ticket) || ticket.baseStatus === "Stopped" || ticket.slaPaused ||
+  if (!qualityTicketOpen(ticket) || ticket.createdDate > now || ticket.baseStatus === "Stopped" || ticket.slaPaused ||
       /^pausad/.test(status) || isAliarePause(status) || isAliarePause(status + " " + (ticket.justification ?? ""))) {
     return signals;
   }
   const deadline = ticket.slaSolutionDueDate ?? ticket.dueDate;
-  if (deadline && ticket.category?.trim() && isSlaEligibleCategory(ticket.category) &&
+  if (deadline && deadline >= ticket.createdDate && ticket.category?.trim() && isSlaEligibleCategory(ticket.category) &&
       normalizeSlaLabel(ticket.category) !== "solicitacao") {
     const remaining = +deadline - +now;
     if (remaining <= 8 * hour) {
