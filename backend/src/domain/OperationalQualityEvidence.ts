@@ -1,13 +1,13 @@
 import { isOperationalTicketOpen, isTerminalWorkItemState, normalizeOperationalText } from "./OperationalLifecycleRules";
 import { resolveSimerClient, resolveSupportCreator } from "./OperationalScope";
 
-type TicketState = { status: string; baseStatus: string | null };
+type TicketState = { status: string; baseStatus: string | null; justification?: string | null };
 type StatusChange = { status: string; changedDate: Date | null };
 type OwnerChange = { ownerName: string | null; changedDate: Date | null };
 
 const closed = /^(resolvid[oa]|fechad[oa]|encerrad[oa]|concluid[oa]|resolved|closed|done|completed)(\b|$)/;
 const cancelled = /^(cancelad[oa]|canceled|cancelled|removid[oa]|removed|descartad[oa]|excluid[oa]|deleted|rejected|duplicad[oa]|duplicate)(\b|$)/;
-const waitingForCustomer = /^aguardando (?:o |a )?(?:retorno(?: do cliente)?|resposta do cliente|validacao do cliente)$/;
+const waitingForCustomer = /^aguardando (?:o |a )?(?:retorno do cliente|resposta do cliente|validacao do cliente)$/;
 const waitingForVersion = /^aguardando (?:validar|validacao (?:de|da)) versao(?: entregue)?$/;
 const norm = normalizeOperationalText;
 
@@ -31,20 +31,42 @@ export function isQualitySupportTask(item: { workItemType: string }) {
   return norm(item.workItemType) === "apoio";
 }
 
+function taskStateLabel(state: string | null | undefined) {
+  return norm(state).replace(/^\d+\s*[-–—.:)]\s*/, "");
+}
+
 export function qualityTaskCompleted(state: string) {
-  return !cancelled.test(norm(state)) && (isTerminalWorkItemState(state) || closed.test(norm(state)));
+  const label = taskStateLabel(state);
+  return !cancelled.test(label) && (isTerminalWorkItemState(label) || closed.test(label));
 }
 
 export function qualityTaskActive(state: string) {
-  return Boolean(norm(state)) && !cancelled.test(norm(state)) && !qualityTaskCompleted(state);
+  const label = taskStateLabel(state);
+  return Boolean(label) && !cancelled.test(label) && !qualityTaskCompleted(label);
+}
+
+export function linkedTaskIsActive(
+  ticket: { taskNumber: number | null; taskStatus: string | null },
+  task: { id: number; state: string },
+) {
+  if (!qualityTaskActive(task.state)) return false;
+  const recorded = ticket.taskNumber === task.id ? taskStateLabel(ticket.taskStatus) : "";
+  return !cancelled.test(recorded) && !closed.test(recorded) && !isTerminalWorkItemState(recorded);
 }
 
 export function hasQualityDeliveryVersion(version: string | null | undefined) {
   return /\b\d+(?:\.\d+){1,3}\b/.test(version ?? "");
 }
 
+function waitingStatus(ticket: TicketState) {
+  const status = norm(ticket.status).replace(/\s*[»›>]\s*/g, " ");
+  return status === "aguardando" && ticket.justification?.trim()
+    ? status + " " + norm(ticket.justification)
+    : status;
+}
+
 export function qualityTicketIsWaiting(ticket: TicketState) {
-  const status = norm(ticket.status);
+  const status = waitingStatus(ticket);
   return waitingForCustomer.test(status) || waitingForVersion.test(status)
     || /^aguardando (?:resposta|retorno)(?: d[oa] (?:cliente|analista|suporte|fabrica|desenvolvimento|terceiro))?\b/.test(status)
     || /^(?:pausad[oa]|parad[oa])\b/.test(status) || norm(ticket.baseStatus) === "stopped";
@@ -58,7 +80,7 @@ export function qualityLastMovement(ticket: { lastActionDate?: Date | null; last
 }
 
 export function hasOverdueCustomerReturn(ticket: TicketState & { lastActionDate?: Date | null; lastUpdate?: Date | null }, now: Date) {
-  if (!qualityTicketOpen(ticket) || !waitingForCustomer.test(norm(ticket.status))) return false;
+  if (!qualityTicketOpen(ticket) || !waitingForCustomer.test(waitingStatus(ticket))) return false;
   const movement = qualityLastMovement(ticket, now);
   return Boolean(movement && now.getTime() - movement.getTime() >= 72 * 60 * 60 * 1000);
 }

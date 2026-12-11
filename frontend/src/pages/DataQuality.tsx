@@ -93,7 +93,9 @@ export function DataQuality() {
       description="Revise as inconsistências nos atendimentos e nas tarefas da carteira SIMER."
       meta={data && !loading && !error ? `${qualityNumber.format(total)} ${total === 1 ? "registro com pendência" : "registros com pendências"}` : undefined} />
 
-    <QualityPanel title="Filtros"
+    <WeeklyQualityReviewPanel issueLabels={qualityIssueLabels} workItemRoute={qualityWorkItemRoute} />
+
+    <QualityPanel title="Filtros da análise"
       action={hasFilters && <Button color="info" onClick={() => { setType([]); setClients([]); setAnalysts([]); setInput(""); }}>
         Limpar filtros
       </Button>}>
@@ -108,8 +110,6 @@ export function DataQuality() {
           labelFor={name => analystDisplayNames[name] ?? name} />
       </Box>
     </QualityPanel>
-
-    <WeeklyQualityReviewPanel issueLabels={qualityIssueLabels} workItemRoute={qualityWorkItemRoute} />
 
     {loading ? <ContentState kind="loading" title="Carregando a qualidade operacional" minHeight={220} />
       : error ? <ContentState kind="error" title={error} onRetry={() => setRetry(value => value + 1)} />

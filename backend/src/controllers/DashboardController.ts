@@ -1,3 +1,5 @@
+import { operationalRisk } from "../domain/OperationalRisk";
+import { qualityTicketOpen } from "../domain/OperationalQualityEvidence";
 import { scopedTicketWhere, scopedAzureWhere, movideskDashboardScope } from "../domain/OperationalScope";
 import type {
   Request,
@@ -940,18 +942,18 @@ export class DashboardController {
     res: Response
   ) {
     try {
-      const snapshotWhere = await getLatestSnapshotWhere();
       const tickets = await prisma.ticket.findMany({
         where: scopedTicketWhere({
-          ...snapshotWhere,
-          baseStatus: { in: ["New", "InAttendance", "Stopped"] },
+          OR: [{ baseStatus: { in: ["New", "InAttendance", "Stopped"] } }, { baseStatus: null }],
         }),
         select: {
           id: true, movideskId: true, protocol: true, subject: true,
           client: true, contact: true, owner: true, ownerTeam: true,
           category: true, cause: true, reason: true, causeDetail: true, urgency: true, status: true,
           baseStatus: true, justification: true, service: true,
-          department: true, createdDate: true, dueDate: true,
+          department: true, createdDate: true, dueDate: true, ticketType: true, reopenedDate: true,
+          lastActionDate: true, lastUpdate: true, slaPaused: true, responseSlaIndicator: true,
+          slaRealResponseDate: true, slaSolutionDueDate: true, slaResponseDueDate: true, stoppedWorkingMinutes: true,
           firstResponseDueDate: true, firstResponseDate: true,
           resolvedDate: true, closedDate: true, lifetimeMinutes: true,
           stoppedMinutes: true, taskNumber: true, taskStatus: true,
@@ -985,20 +987,23 @@ export class DashboardController {
         : [];
 
       const byId = new Map(directAzure.map((item) => [item.id, item]));
-      const byMovidesk = new Map<number, (typeof directAzure)[number]>();
-      directAzure.forEach((item) => {
-        if (item.movideskTicket) byMovidesk.set(item.movideskTicket, item);
-      });
+      const byMovidesk = new Map<number, (typeof directAzure)[number] | null>();
+      for (const item of directAzure) {
+        if (item.movideskTicket) byMovidesk.set(item.movideskTicket, byMovidesk.has(item.movideskTicket) ? null : item);
+      }
 
-      return res.json(tickets.map((ticket) => ({
-        ...ticket,
-        team: ticket.ownerTeam,
-        isWithSimer: true,
-        azureWorkItem:
-          (ticket.taskNumber ? byId.get(ticket.taskNumber) : null) ??
-          byMovidesk.get(ticket.movideskId) ??
-          null,
-      })));
+      const now = new Date();
+      return res.json(tickets.filter(qualityTicketOpen).map(ticket => {
+        const reverse = byMovidesk.get(ticket.movideskId);
+        const task = (ticket.taskNumber ? byId.get(ticket.taskNumber) : reverse) ?? null;
+        return {
+          ...ticket, team: ticket.ownerTeam, isWithSimer: true, azureWorkItem: task,
+          dueDate: ticket.slaSolutionDueDate ?? ticket.dueDate,
+          firstResponseDueDate: ticket.slaResponseDueDate ?? ticket.firstResponseDueDate,
+          firstResponseDate: ticket.slaRealResponseDate ?? ticket.firstResponseDate,
+          riskEvidence: operationalRisk(ticket, task, !ticket.taskNumber && reverse === null, now),
+        };
+      }));
     } catch (error) {
       console.error("Erro ao buscar pendências:", error);
       return res.status(500).json({ error: "Não foi possível buscar as pendências." });

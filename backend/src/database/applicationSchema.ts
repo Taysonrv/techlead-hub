@@ -332,6 +332,30 @@ export async function ensureApplicationSchema() {
     CREATE INDEX IF NOT EXISTS "WeeklyQualityReviewDigest_userId_scheduledDate_idx"
     ON "WeeklyQualityReviewDigest" ("userId", "scheduledDate" DESC)
   `);
+  await prisma.$transaction([
+    prisma.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "WeeklyQualityPersonalSchedule" (
+         "userId" INTEGER PRIMARY KEY REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+         "enabled" BOOLEAN NOT NULL,
+         "time" TEXT NOT NULL,
+         "days" INTEGER[] NOT NULL
+       )`,
+    ),
+    prisma.$executeRawUnsafe(
+      `ALTER TABLE "WeeklyQualityReviewRun" ADD COLUMN IF NOT EXISTS "teamProcessed" BOOLEAN NOT NULL DEFAULT true`,
+    ),
+    prisma.$executeRawUnsafe(
+      `ALTER TABLE "WeeklyQualityReviewDigest" ADD COLUMN IF NOT EXISTS "publishedAt" TIMESTAMP(3)`,
+    ),
+    prisma.$executeRawUnsafe(
+      `UPDATE "WeeklyQualityReviewDigest" AS d SET "publishedAt" = r."publishedAt"
+       FROM "WeeklyQualityReviewRun" AS r WHERE d."scheduledDate" = r."scheduledDate" AND d."publishedAt" IS NULL`,
+    ),
+    prisma.$executeRawUnsafe(
+      `ALTER TABLE "WeeklyQualityReviewDigest" ALTER COLUMN "publishedAt" SET NOT NULL,
+         ALTER COLUMN "publishedAt" SET DEFAULT CURRENT_TIMESTAMP`,
+    ),
+  ]);
   // O Desktop distribuído não executa Prisma Migrate. Mantemos as tabelas
   // das filas Teams sincronizadas com os modelos para upgrades sem CLI.
   await prisma.$executeRawUnsafe(`
