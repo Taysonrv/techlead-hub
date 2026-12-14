@@ -36,6 +36,10 @@ export function normalizeChatChannels(rawChannels: Channel[], userId: number | u
   return { channels, directByPeer };
 }
 
+function searchText(value: string | null | undefined) {
+  return (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
 type Options = {
   channels: Channel[];
   selectedId: number | null;
@@ -46,12 +50,12 @@ type Options = {
 export function useChannelDirectory({ channels, selectedId, conversationSearch, favorites }: Options) {
   const selected = useMemo(() => channels.find((channel) => channel.id === selectedId) ?? null, [channels, selectedId]);
   const visibleChannels = useMemo(() => {
-    const query = conversationSearch.trim().toLowerCase();
+    const query = searchText(conversationSearch);
     if (!query) return channels;
     return channels.filter((channel) => {
       const peerNames = channel.members?.map((member) => member.user.name).join(" ") ?? "";
-      return [channel.name, channel.description, channel.clientName, peerNames]
-        .some((value) => value?.toLowerCase().includes(query));
+      return [channel.name, channel.description, channel.clientName, channel.contextId && "#" + channel.contextId, peerNames]
+        .some((value) => searchText(value).includes(query));
     });
   }, [channels, conversationSearch]);
   const sortedVisibleChannels = useMemo(() => visibleChannels.slice().sort((a, b) => {
@@ -59,10 +63,6 @@ export function useChannelDirectory({ channels, selectedId, conversationSearch, 
     return group(a) - group(b) || b.unread - a.unread ||
       ((b.messages?.[b.messages.length - 1]?.id ?? 0) - (a.messages?.[a.messages.length - 1]?.id ?? 0));
   }), [visibleChannels, favorites]);
-  const sidebarChannels = useMemo(() => {
-    if (!selected || sortedVisibleChannels.some((channel) => channel.id === selected.id)) return sortedVisibleChannels;
-    return [selected, ...sortedVisibleChannels];
-  }, [selected, sortedVisibleChannels]);
   const totalUnread = useMemo(() => channels.reduce((sum, channel) => sum + channel.unread, 0), [channels]);
-  return { selected, sidebarChannels, totalUnread };
+  return { selected, sidebarChannels: sortedVisibleChannels, totalUnread };
 }

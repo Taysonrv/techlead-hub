@@ -1,6 +1,7 @@
+import { ArchiveConversationDialog } from "../components/chat/ArchiveConversationDialog";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { useTheme } from "@mui/material/styles";
-import { ArrowBackRounded, ForumOutlined, ReplyOutlined, CloseOutlined, SearchOutlined, Circle, DeleteOutlineRounded, StarOutlineRounded, VolumeOffOutlined, GroupsOutlined, PersonOutlineRounded, BoltOutlined, AssignmentTurnedInOutlined, AlternateEmailOutlined, KeyboardArrowDownRounded } from "@mui/icons-material";
+import { ArrowBackRounded, ForumOutlined, ReplyOutlined, CloseOutlined, SearchOutlined, Circle, ArchiveOutlined, StarOutlineRounded, VolumeOffOutlined, GroupsOutlined, PersonOutlineRounded, BoltOutlined, AssignmentTurnedInOutlined, AlternateEmailOutlined, KeyboardArrowDownRounded } from "@mui/icons-material";
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popover, Skeleton, Snackbar, Stack, TextField, Typography, useMediaQuery } from "@mui/material";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -40,7 +41,19 @@ export function Chat() {
   const [participants, setParticipants] = useState<Person[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(() => { const value = Number(new URLSearchParams(window.location.search).get("channel")); return Number.isFinite(value) && value > 0 ? value : null; });
   const [mobileConversationOpen, setMobileConversationOpen] = useState(() => Boolean(new URLSearchParams(window.location.search).get("channel")));
-  const [content, setContent] = useState("");
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const content = selectedId ? drafts[selectedId] ?? "" : "";
+  const setContent = useCallback((value: string) => {
+    if (selectedId) setDrafts(current => ({ ...current, [selectedId]: value }));
+  }, [selectedId]);
+  const clearSentDraft = useCallback((channelId: number, sentText: string) => {
+    setDrafts(current => {
+      if (current[channelId] !== sentText) return current;
+      const next = { ...current };
+      delete next[channelId];
+      return next;
+    });
+  }, []);
   const notifyTyping = useChatTyping(selectedId);
   const [quickActionsAnchor, setQuickActionsAnchor] = useState<HTMLElement | null>(null);
   const [channelsLoading, setChannelsLoading] = useState(true);
@@ -74,7 +87,8 @@ export function Chat() {
   const [remoteTyping, setRemoteTyping] = useState<RealtimeSnapshot["typing"]>([]);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const [conversationMenuAnchor, setConversationMenuAnchor] = useState<HTMLElement | null>(null);
-  const [deleteConversationOpen, setDeleteConversationOpen] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState<Channel | null>(null);
+  const [archiveError, setArchiveError] = useState("");
   const [deletingConversation, setDeletingConversation] = useState(false);
   const [maintenanceRunning, setMaintenanceRunning] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState("");
@@ -96,10 +110,9 @@ export function Chat() {
   const { messages, setMessages, loading, hasOlder, loadingOlder, showJumpToLatest, setShowJumpToLatest, loadMessages, loadOlder, handleMessagesScroll: handleHistoryScroll, jumpToLatest } = useChatHistory({ selectedId, messagesRef, markRead, setError });
   const handleMessagesScroll = useCallback(() => handleHistoryScroll(messageSearch), [handleHistoryScroll, messageSearch]);
   const { sendAttachment, uploadingAttachment } = useChatAttachment({ selectedId, attachmentInputRef, refreshMessages: loadMessages, setError });
-  const { send, sendQuick, sending } = useChatSend({ selectedId, content, replyTo, setMessages, setContent, setReplyTo, setShowJumpToLatest, setError });
+  const { send, sendQuick, sending } = useChatSend({ selectedId, content, replyTo, setMessages, clearSentDraft, setReplyTo, setShowJumpToLatest, setError });
   useEffect(() => {
     setReplyTo(null);
-    setContent("");
     setMessageSearch("");
   }, [selectedId]);
   const selectedIdRef = useRef<number | null>(null);
@@ -129,8 +142,11 @@ export function Chat() {
       const weight = (status: Presence["effectiveStatus"] | undefined) => status === "BUSY" ? 0 : 1;
       return weight(a.presence?.effectiveStatus)-weight(b.presence?.effectiveStatus) || a.person.name.localeCompare(b.person.name, "pt-BR");
     }), [participantPresence]);
+  const directoryRevision = useRef(0);
   const loadChannels = useCallback(async () => {
+    const revision = ++directoryRevision.current;
     const response = await api.get<{ channels: Channel[] }>("/chat/channels");
+    if (revision !== directoryRevision.current) return;
     const rawChannels = Array.isArray(response.data.channels) ? response.data.channels : [];
     const { channels: nextChannels, directByPeer } = normalizeChatChannels(rawChannels, user?.id, selectedIdRef.current);
     const requestedId = Number(searchParams.get("channel"));
@@ -173,7 +189,7 @@ export function Chat() {
 
     setSelectedId((current) =>
       requestedTargetId ??
-      current ??
+      nextChannels.find(channel => channel.id === current)?.id ??
       nextChannels[0]?.id ??
       null,
     );
@@ -264,38 +280,31 @@ export function Chat() {
       channel.members?.some((member) => member.user.id === person.id) &&
       channel.members?.some((member) => member.user.id === user?.id),
     );
-    if (existing) {
-      setSelectedId(existing.id); setMobileConversationOpen(true);
-      setDirectOpen(false);
-      setError("");
-      if (pendingShare) {
-        try {
-          const payload = `[hub-card]${JSON.stringify({ type: pendingShare.label, id: pendingShare.recordId, title: pendingShare.title, client: pendingShare.client || null, status: pendingShare.status || null, path: pendingShare.path })}`;
-          const sent = await api.post<Message>(`/chat/channels/${existing.id}/messages`, { content: payload });
-          setMessages((current) => [...current, sent.data]);
-          setPendingShare(null);
-          navigate(`/chat?channel=${existing.id}`, { replace: true });
-        } catch (requestError: any) { setError(requestError?.response?.data?.error || "Não foi possível compartilhar o registro."); }
-      }
-      return;
-    }
     try {
       setOpeningDirectId(person.id);
-      const response = await api.post<Channel>(`/chat/direct/${person.id}`);
-      setChannels((current) => current.some((item) => item.id === response.data.id) ? current : [response.data, ...current]);
-      setSelectedId(response.data.id); setMobileConversationOpen(true);
+      const channel = existing ?? (await api.post<Channel>(`/chat/direct/${person.id}`)).data;
+      if (!existing) {
+        setChannels(current => current.some(item => item.id === channel.id) ? current : [channel, ...current]);
+      }
+      selectConversation(channel.id);
       setDirectOpen(false);
       setError("");
       if (pendingShare) {
         const payload = `[hub-card]${JSON.stringify({ type: pendingShare.label, id: pendingShare.recordId, title: pendingShare.title, client: pendingShare.client || null, status: pendingShare.status || null, path: pendingShare.path })}`;
-        const sent = await api.post<Message>(`/chat/channels/${response.data.id}/messages`, { content: payload });
-        setMessages([sent.data]);
+        const sent = await api.post<Message>(`/chat/channels/${channel.id}/messages`, { content: payload });
+        if (selectedIdRef.current === channel.id) {
+          setMessages(current => current.some(message => message.id === sent.data.id) ? current : [...current, sent.data]);
+        }
         setPendingShare(null);
-        navigate(`/chat?channel=${response.data.id}`, { replace: true });
+        setSearchParams(previous => {
+          const next = new URLSearchParams(previous);
+          next.delete("share");
+          return next;
+        }, { replace: true });
       }
-      void loadChannels();
+      if (!existing) void loadChannels().catch(() => setError("Não foi possível atualizar a lista de conversas."));
     } catch (requestError: any) {
-      setError(requestError?.response?.data?.error || "Não foi possível iniciar a conversa privada.");
+      setError(requestError?.response?.data?.error || (pendingShare ? "Não foi possível compartilhar o registro." : "Não foi possível iniciar a conversa privada."));
     } finally {
       setOpeningDirectId(null);
     }
@@ -349,34 +358,42 @@ export function Chat() {
     if (card.path) navigate(card.path);
   }
 
-  async function deleteConversation() {
-    if (!selectedId || deletingConversation) return;
-    const deletedId = selectedId;
+  async function archiveConversation() {
+    if (!archiveTarget || deletingConversation) return;
+    const channelId = archiveTarget.id;
+    setDeletingConversation(true);
+    setArchiveError("");
     try {
-      setDeletingConversation(true);
-      setError("");
-      await api.delete(`/chat/channels/${deletedId}`);
-      setDeleteConversationOpen(false);
-      setConversationMenuAnchor(null);
-      setMessages([]);
-      setFavorites((current) => {
-        const next = current.filter((id) => id !== deletedId);
-        localStorage.setItem("techlead-chat-favorites", JSON.stringify(next));
-        return next;
-      });
-      setChannels((current) => {
-        const next = current.filter((channel) => channel.id !== deletedId);
-        setSelectedId(next[0]?.id ?? null);
-        return next;
-      });
-      previousChannelState.current.delete(deletedId);
-      window.dispatchEvent(new Event("techlead-hub:chat-read"));
-      await loadChannels();
-    } catch (requestError: any) {
-      setError(requestError?.response?.data?.error || "Não foi possível excluir a conversa.");
+      await api.delete(`/chat/channels/${channelId}`);
+    } catch (error) {
+      const failure = error as { response?: { data?: { error?: string } } };
+      setArchiveError(failure.response?.data?.error || "Não foi possível arquivar. Tente novamente.");
+      return;
     } finally {
       setDeletingConversation(false);
     }
+    directoryRevision.current++;
+    setArchiveTarget(null);
+    setChannels(current => current.filter(channel => channel.id !== channelId));
+    setDrafts(current => {
+      const next = { ...current };
+      delete next[channelId];
+      return next;
+    });
+    if (selectedIdRef.current === channelId) {
+      setMessages([]);
+      setSelectedId(channels.find(channel => channel.id !== channelId)?.id ?? null);
+      setMobileConversationOpen(false);
+    }
+    setFavorites(current => {
+      const next = current.filter(id => id !== channelId);
+      try { localStorage.setItem("techlead-chat-favorites", JSON.stringify(next)); } catch { /* Storage is optional. */ }
+      return next;
+    });
+    previousChannelState.current.delete(channelId);
+    setMaintenanceMessage("Conversa arquivada.");
+    window.dispatchEvent(new Event("techlead-hub:chat-read"));
+    void loadChannels().catch(() => setError("Conversa arquivada. Não foi possível atualizar a lista."));
   }
 
   async function consolidateDirectDuplicates() {
@@ -437,7 +454,7 @@ export function Chat() {
       requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }));
     }
   }, [selectedId, sending, sendQuick, launchStickerFx, soundEnabled]);
-  const append = (value: string) => setContent((current) => current ? `${current} ${value}` : value);
+  const append = (value: string) => setContent(content ? `${content} ${value}` : value);
 
   return <Stack spacing={0} sx={{ height: "100%", maxHeight: "100%", minHeight: 0, overflow: "hidden", px: { xs: .5, sm: 1, md: 1.5 }, pb: { xs: .5, md: 1.25 }, pt: { xs: .5, md: 1.25 }, boxSizing: "border-box", bgcolor: "background.default" }}>
     <Popover
@@ -565,7 +582,11 @@ export function Chat() {
         <ConversationListSearch value={conversationSearch} onChange={setConversationSearch} />
         <Box sx={{ mx: 1.2, height: 6 }} />
         <Box sx={{ minHeight: 0, height: "100%", overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
-          <ChannelList channels={sidebarChannels} selectedId={selectedId} favorites={favorites} presence={presence} remoteTyping={remoteTyping} currentUserId={user?.id} onSelect={selectConversation} onToggleFavorite={toggleFavorite} />
+          <ChannelList drafts={drafts} channels={sidebarChannels} selectedId={selectedId} favorites={favorites} presence={presence} remoteTyping={remoteTyping} currentUserId={user?.id} onSelect={selectConversation} onToggleFavorite={toggleFavorite} />
+          {channels.length > 0 && !sidebarChannels.length && <Stack sx={{ px: 2, py: 3, alignItems: "center" }} spacing={1}>
+            <Typography variant="body2" color="text.secondary" role="status">Nenhuma conversa encontrada.</Typography>
+            <Button size="small" onClick={() => setConversationSearch("")}>Limpar busca</Button>
+          </Stack>}
           {channelsLoading && !channels.length ? (
             <Stack spacing={1} sx={{ px: 1.2, py: 1 }}>
               <Skeleton variant="rounded" height={54} />
@@ -666,20 +687,20 @@ export function Chat() {
     </Menu>
     <Menu anchorEl={conversationMenuAnchor} open={Boolean(conversationMenuAnchor)} onClose={() => setConversationMenuAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }} slotProps={{ paper: { sx: { mt: .5, minWidth: 220, borderRadius: 2.5, border: "1px solid", borderColor: "divider", boxShadow: "0 12px 30px rgba(15,23,42,.14)" } } }}>
       <MenuItem onClick={() => { if (selectedId) toggleFavorite(selectedId); setConversationMenuAnchor(null); }}><ListItemIcon><StarOutlineRounded fontSize="small" /></ListItemIcon>{selectedId && favorites.includes(selectedId) ? "Remover dos favoritos" : "Favoritar conversa"}</MenuItem>
-      <MenuItem onClick={() => { setSoundEnabled(false); localStorage.setItem("techlead-chat-sound", "off"); setConversationMenuAnchor(null); }}><ListItemIcon><VolumeOffOutlined fontSize="small" /></ListItemIcon>Silenciar notificações</MenuItem>
+      <MenuItem onClick={() => { setSoundEnabled(!soundEnabled); localStorage.setItem("techlead-chat-sound", soundEnabled ? "off" : "on"); setConversationMenuAnchor(null); }}><ListItemIcon><VolumeOffOutlined fontSize="small" /></ListItemIcon>{soundEnabled ? "Silenciar notificações" : "Ativar som das notificações"}</MenuItem>
       <Divider />
-      <MenuItem disabled={!selectedId} onClick={() => { setConversationMenuAnchor(null); setDeleteConversationOpen(true); }} sx={{ color: "error.main" }}><ListItemIcon><DeleteOutlineRounded fontSize="small" color="error" /></ListItemIcon>Excluir conversa</MenuItem>
+      {selected && (selected.type === "DIRECT" || ["ADMIN", "COORDENADOR"].includes(user?.role ?? "")) &&
+        <MenuItem onClick={() => { setConversationMenuAnchor(null); setArchiveError(""); setArchiveTarget(selected); }}>
+          <ListItemIcon><ArchiveOutlined fontSize="small" /></ListItemIcon>Arquivar conversa
+        </MenuItem>}
     </Menu>
-    <Dialog open={deleteConversationOpen} onClose={() => setDeleteConversationOpen(false)} maxWidth="xs" fullWidth>
-      <DialogTitle>Excluir conversa?</DialogTitle>
-      <DialogContent><Alert severity="warning" sx={{ mb: 1.5 }}>Esta ação remove a conversa ativa da lista.</Alert><Typography variant="body2" color="text.secondary">{selected?.type === "DIRECT" ? "A conversa privada será arquivada para os participantes. O histórico não é apagado fisicamente e permanece preservado para auditoria." : "O canal da equipe será arquivado. Apenas coordenação ou administração pode realizar esta ação."}</Typography></DialogContent>
-      <DialogActions><Button disabled={deletingConversation} onClick={() => setDeleteConversationOpen(false)}>Cancelar</Button><Button color="error" variant="contained" disabled={deletingConversation} startIcon={deletingConversation ? <CircularProgress size={16} color="inherit" /> : <DeleteOutlineRounded />} onClick={() => void deleteConversation()}>{deletingConversation ? "Excluindo..." : "Excluir"}</Button></DialogActions>
-    </Dialog>
+    <ArchiveConversationDialog channel={archiveTarget} busy={deletingConversation} error={archiveError}
+      onCancel={() => setArchiveTarget(null)} onConfirm={() => void archiveConversation()} />
     <Popover open={Boolean(emojiAnchor)} anchorEl={emojiAnchor} onClose={() => setEmojiAnchor(null)} anchorOrigin={{ vertical: "top", horizontal: "left" }} transformOrigin={{ vertical: "bottom", horizontal: "left" }} slotProps={{ paper: { sx: { width: { xs: 310, sm: 390 }, maxHeight: 360, borderRadius: 3, overflow: "hidden" } } }}><Box sx={{ px: 1.4, pt: 1.2, pb: .8, borderBottom: "1px solid", borderColor: "divider" }}><Typography variant="subtitle2" sx={{ fontWeight: 900 }}>Emojis</Typography><Typography variant="caption" color="text.secondary">Clique para enviar com animação</Typography></Box><Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(7, 1fr)", sm: "repeat(9, 1fr)" }, gap: .25, p: 1, maxHeight: 285, overflowY: "auto" }}>{emojis.map((emoji, index) => <IconButton key={`${emoji}-${index}`} onClick={() => void sendEmoji(emoji)} sx={{ width: 38, height: 38, fontSize: 23, borderRadius: 2, transition: "transform .14s ease, background-color .14s ease", "&:hover": { transform: "scale(1.22) rotate(-4deg)", bgcolor: "action.hover" } }}>{emoji}</IconButton>)}</Box></Popover>
-    <Dialog open={stickersOpen} onClose={() => setStickersOpen(false)} maxWidth="xs" fullWidth><DialogTitle>Figurinhas rápidas</DialogTitle><DialogContent><Box sx={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 1, pt: .5 }}>{stickers.map((sticker) => <Button key={sticker} variant="outlined" onClick={() => void sendSticker(sticker)} sx={{ minHeight: 72, fontWeight: 850, borderRadius: 2.5, transition: "transform .16s ease, box-shadow .16s ease", "&:hover": { transform: "translateY(-2px) scale(1.02)", boxShadow: "0 10px 24px rgba(15,23,42,.10)" } }}>{sticker}</Button>)}</Box></DialogContent></Dialog>
+    <Dialog open={stickersOpen} onClose={() => setStickersOpen(false)} maxWidth="xs" fullWidth slotProps={{ paper: { sx: { maxWidth: 440 } } }}><DialogTitle>Figurinhas rápidas</DialogTitle><DialogContent><Box sx={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 1, pt: .5 }}>{stickers.map((sticker) => <Button key={sticker} variant="outlined" onClick={() => void sendSticker(sticker)} sx={{ minHeight: 72, fontWeight: 850, borderRadius: 2.5, transition: "transform .16s ease, box-shadow .16s ease", "&:hover": { transform: "translateY(-2px) scale(1.02)", boxShadow: "0 10px 24px rgba(15,23,42,.10)" } }}>{sticker}</Button>)}</Box></DialogContent></Dialog>
     {stickerFx && <Box aria-hidden sx={{ position: "fixed", inset: 0, zIndex: (theme) => theme.zIndex.modal + 30, pointerEvents: "none", display: "grid", placeItems: "center", perspective: "900px", "@keyframes stickerPop3d": { "0%": { opacity: 0, transform: "scale(.25) rotateX(55deg) rotateY(-35deg) translateY(50px)" }, "28%": { opacity: 1, transform: "scale(1.14) rotateX(-8deg) rotateY(10deg) translateY(-8px)" }, "55%": { transform: "scale(.98) rotateX(4deg) rotateY(-5deg) translateY(0)" }, "78%": { opacity: 1, transform: "scale(1.03) rotateX(0) rotateY(0)" }, "100%": { opacity: 0, transform: "scale(.78) translateY(-34px)" } }, "@keyframes stickerGlow": { "0%,100%": { boxShadow: "0 0 0 rgba(24,199,122,0)" }, "45%": { boxShadow: "0 28px 90px rgba(24,199,122,.28), 0 0 55px rgba(59,130,246,.18)" } } }}><Paper elevation={18} sx={{ px: 5, py: 4, minWidth: 300, textAlign: "center", borderRadius: 5, bgcolor: (theme) => theme.palette.mode === "dark" ? "rgba(15,30,48,.94)" : "rgba(255,255,255,.96)", border: "1px solid", borderColor: "divider", backdropFilter: "blur(18px)", transformStyle: "preserve-3d", animation: "stickerPop3d 2.45s cubic-bezier(.2,.8,.2,1) both, stickerGlow 2.45s ease both", "@media (prefers-reduced-motion: reduce)": { animation: "none" } }}><Typography sx={{ fontSize: "clamp(2.6rem,7vw,5.2rem)", fontWeight: 950, letterSpacing: "-.04em", textShadow: (theme) => theme.palette.mode === "dark" ? "0 8px 24px rgba(0,0,0,.32)" : "0 8px 24px rgba(15,23,42,.12)" }}>{stickerFx}</Typography></Paper></Box>}
-    <Dialog open={directOpen} onClose={() => { setDirectOpen(false); if (pendingShare) { setPendingShare(null); navigate("/chat", { replace: true }); } }} fullWidth maxWidth="xs"><DialogTitle>{pendingShare ? "Enviar para alguém" : "Nova conversa privada"}</DialogTitle><DialogContent>{pendingShare && <Paper variant="outlined" sx={{ p: 1.2, mb: 1.25, borderColor: "primary.main", bgcolor: "rgba(24,199,122,.05)" }}><Typography variant="caption" color="primary" sx={{ fontWeight: 900 }}>{pendingShare.label}{pendingShare.recordId ? ` #${pendingShare.recordId}` : ""}</Typography><Typography variant="body2" sx={{ fontWeight: 850 }}>{pendingShare.title}</Typography><Typography variant="caption" color="text.secondary">Selecione o destinatário. O card será enviado automaticamente.</Typography></Paper>}<TextField autoFocus fullWidth size="small" placeholder="Buscar pessoa..." value={directSearch} onChange={(event) => setDirectSearch(event.target.value)} sx={{ mb: 1 }} slotProps={{ input: { startAdornment: <SearchOutlined sx={{ mr: .6, fontSize: 18, color: "text.secondary" }} /> } }} /><List sx={{ maxHeight: 360, overflowY: "auto" }}>{participants.filter((person) => person.id !== user?.id && [person.name, person.username, person.role].some((value) => value.toLowerCase().includes(directSearch.toLowerCase()))).map((person) => { const existingDirect = channels.some((channel) => channel.type === "DIRECT" && channel.members?.some((member) => member.user.id === person.id) && channel.members?.some((member) => member.user.id === user?.id)); const personPresence = presence.find((item) => item.userId === person.id); return <ListItemButton key={person.id} disabled={openingDirectId === person.id} onClick={() => void openDirect(person)} sx={{ borderRadius: 1.5, mb: .35 }}><Box sx={{ position: "relative", width: 36, height: 36, borderRadius: "50%", bgcolor: "action.hover", display: "grid", placeItems: "center", mr: 1.2, fontWeight: 900 }}>{person.name.slice(0,1)}<Circle sx={{ position: "absolute", right: -1, bottom: -1, fontSize: 9, color: presenceColor(personPresence?.effectiveStatus) }} /></Box><ListItemText primary={person.name} secondary={pendingShare ? (existingDirect ? "Enviar na conversa existente" : `@${person.username} · iniciar e enviar`) : (existingDirect ? "Conversa já iniciada · clique para abrir" : `@${person.username} · ${person.role}`)} />{openingDirectId === person.id && <CircularProgress size={18} />}</ListItemButton>; })}</List></DialogContent></Dialog>
-    <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="sm">
+    <Dialog open={directOpen} onClose={() => { setDirectOpen(false); if (pendingShare) { setPendingShare(null); navigate("/chat", { replace: true }); } }} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { maxWidth: 440 } } }}><DialogTitle>{pendingShare ? "Enviar para alguém" : "Nova conversa privada"}</DialogTitle><DialogContent>{pendingShare && <Paper variant="outlined" sx={{ p: 1.2, mb: 1.25, borderColor: "primary.main", bgcolor: "rgba(24,199,122,.05)" }}><Typography variant="caption" color="primary" sx={{ fontWeight: 900 }}>{pendingShare.label}{pendingShare.recordId ? ` #${pendingShare.recordId}` : ""}</Typography><Typography variant="body2" sx={{ fontWeight: 850 }}>{pendingShare.title}</Typography><Typography variant="caption" color="text.secondary">Selecione o destinatário. O card será enviado automaticamente.</Typography></Paper>}<TextField autoFocus fullWidth size="small" placeholder="Buscar pessoa..." value={directSearch} onChange={(event) => setDirectSearch(event.target.value)} sx={{ mb: 1 }} slotProps={{ input: { startAdornment: <SearchOutlined sx={{ mr: .6, fontSize: 18, color: "text.secondary" }} /> } }} /><List sx={{ maxHeight: 360, overflowY: "auto" }}>{participants.filter((person) => person.id !== user?.id && [person.name, person.username, person.role].some((value) => value.toLowerCase().includes(directSearch.toLowerCase()))).map((person) => { const existingDirect = channels.some((channel) => channel.type === "DIRECT" && channel.members?.some((member) => member.user.id === person.id) && channel.members?.some((member) => member.user.id === user?.id)); const personPresence = presence.find((item) => item.userId === person.id); return <ListItemButton key={person.id} disabled={openingDirectId === person.id} onClick={() => void openDirect(person)} sx={{ borderRadius: 1.5, mb: .35 }}><Box sx={{ position: "relative", width: 36, height: 36, borderRadius: "50%", bgcolor: "action.hover", display: "grid", placeItems: "center", mr: 1.2, fontWeight: 900 }}>{person.name.slice(0,1)}<Circle sx={{ position: "absolute", right: -1, bottom: -1, fontSize: 9, color: presenceColor(personPresence?.effectiveStatus) }} /></Box><ListItemText primary={person.name} secondary={pendingShare ? (existingDirect ? "Enviar na conversa existente" : `@${person.username} · iniciar e enviar`) : (existingDirect ? "Conversa já iniciada · clique para abrir" : `@${person.username} · ${person.role}`)} />{openingDirectId === person.id && <CircularProgress size={18} />}</ListItemButton>; })}</List></DialogContent></Dialog>
+    <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { maxWidth: 560 } } }}>
       <DialogTitle>Novo canal da equipe</DialogTitle>
       <DialogContent>
         <TextField autoFocus fullWidth label="Nome do canal" value={channelName} onChange={(event) => setChannelName(event.target.value)} sx={{ mt: 1, mb: 2 }} slotProps={{ htmlInput: { maxLength: 120 } }} />

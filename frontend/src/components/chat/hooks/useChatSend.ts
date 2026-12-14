@@ -8,14 +8,14 @@ type Options = {
   content: string;
   replyTo: Message | null;
   setMessages: Dispatch<SetStateAction<Message[]>>;
-  setContent: (value: string) => void;
+  clearSentDraft: (channelId: number, sentText: string) => void;
   setReplyTo: (message: Message | null) => void;
   setShowJumpToLatest: (value: boolean) => void;
   setError: (message: string) => void;
 };
 
 /** Uses server-side idempotency and ignores responses for conversations no longer selected. */
-export function useChatSend({ selectedId, content, replyTo, setMessages, setContent, setReplyTo, setShowJumpToLatest, setError }: Options) {
+export function useChatSend({ selectedId, content, replyTo, setMessages, clearSentDraft, setReplyTo, setShowJumpToLatest, setError }: Options) {
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const selectedRef = useRef(selectedId);
@@ -52,11 +52,11 @@ export function useChatSend({ selectedId, content, replyTo, setMessages, setCont
         parentId: replyTo?.id ?? null,
         clientMessageId: crypto.randomUUID(),
       });
+      clearSentDraft(channelId, content);
       if (selectedRef.current !== channelId) return;
       setMessages((current) => current.some((message) => message.id === response.data.id)
         ? current : [...current, response.data]);
       setShowJumpToLatest(false);
-      setContent("");
       setReplyTo(null);
       setError("");
     } catch (error: unknown) {
@@ -68,6 +68,6 @@ export function useChatSend({ selectedId, content, replyTo, setMessages, setCont
       sendingRef.current = false;
       setSending(false);
     }
-  }, [selectedId, content, replyTo, setMessages, setContent, setReplyTo, setShowJumpToLatest, setError]);
+  }, [selectedId, content, replyTo, setMessages, clearSentDraft, setReplyTo, setShowJumpToLatest, setError]);
   return { send, sendQuick, sending };
 }
