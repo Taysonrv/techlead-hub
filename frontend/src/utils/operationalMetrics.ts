@@ -34,6 +34,10 @@ export const isTicketCancelled = (ticket: OperationalMetricTicket) => {
   return Boolean(ticket.canceledDate) || baseStatus === "canceled" || status.includes("cancel");
 };
 
+export function isReportClosed(ticket: OperationalMetricTicket) {
+  return (ticket.baseStatus?.toLowerCase() === "closed" || (!ticket.baseStatus && ticket.status?.toLowerCase() === "fechado")) && !isTicketCancelled(ticket);
+}
+
 export function buildOperationalCohorts<T extends OperationalMetricTicket>(
   tickets: T[],
   period: OperationalPeriod,
@@ -43,7 +47,7 @@ export function buildOperationalCohorts<T extends OperationalMetricTicket>(
   return {
     entries: simer.filter((ticket) => inPeriod(ticket.createdDate, period)),
     resolved: simer.filter((ticket) => inPeriod(ticket.resolvedDate, period)),
-    closed: simer.filter((ticket) => inPeriod(ticket.closedDate, period) && !isTicketCancelled(ticket)),
+    closed: simer.filter((ticket) => inPeriod(ticket.resolvedDate, period) && isReportClosed(ticket)),
     backlog: simer.filter((ticket) => ticket.ticketType === 2 && isOperationallyOpen(ticket)),
     pendingInPeriod: simer.filter((ticket) => ticket.ticketType === 2 && isOperationallyOpen(ticket) && inPeriod(ticket.createdDate, period)),
   };
@@ -112,4 +116,27 @@ export function classifyCoverage(coverage: DataCoverage): "complete" | "partial"
   if (coverage.populated === 0) return "unavailable";
   if (coverage.populated === coverage.total) return "complete";
   return "partial";
+}
+
+export type SatisfactionFields = {
+  surveyResponses?: { value: number; responseDate: string }[];
+  satisfactionScore?: number | null;
+  satisfactionDate?: string | null;
+};
+
+/** Cada resposta tem seu próprio mês, inclusive quando o mesmo ticket recebe mais de uma avaliação. */
+export function summarizeSurveys<T extends SatisfactionFields>(rows: T[], period: OperationalPeriod) {
+  let measured = 0;
+  let positive = 0;
+  const tickets: T[] = [];
+  for (const ticket of rows) {
+    const responses = ticket.surveyResponses ?? [{ value: ticket.satisfactionScore, responseDate: ticket.satisfactionDate }];
+    const valid = responses.filter(({ value, responseDate }) =>
+      typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5 && inPeriod(responseDate, period));
+    if (!valid.length) continue;
+    tickets.push(ticket);
+    measured += valid.length;
+    positive += valid.filter(({ value }) => (value ?? 0) >= 4).length;
+  }
+  return { measured, positive, tickets, percentage: measured ? Math.round(positive / measured * 1000) / 10 : null };
 }

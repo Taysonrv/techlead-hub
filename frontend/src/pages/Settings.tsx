@@ -134,7 +134,7 @@ const teamsWorkflowFields = [
   },
   {
     enabled: "taskCreatedEnabled", url: "taskCreatedWebhookUrl", configured: "taskCreatedWebhookConfigured",
-    title: "Apoio ou correção criada no Azure", group: "Tayson, Renan, Alan e Luiz Antônio · com vínculo Movidesk", label: "URL do fluxo de novas tarefas",
+    title: "Apoio ou correção criada no Azure", group: "Tayson, Renan, Alan, Luiz Antônio e André Dias · com vínculo Movidesk", label: "URL do fluxo de novas tarefas",
   },
   {
     enabled: "taskRegistroEnabled", url: "taskRegistroWebhookUrl", configured: "taskRegistroWebhookConfigured",

@@ -100,6 +100,7 @@ model User {
   calendarMeetingsCreated CalendarMeeting[] @relation("CalendarMeetingOrganizer")
   calendarMeetingParticipants CalendarMeetingParticipant[]
   weeklyQualityDigests WeeklyQualityReviewDigest[]
+  weeklyQualitySchedule WeeklyQualityPersonalSchedule?
 
   @@index([name])
   @@index([role])
@@ -1006,7 +1007,16 @@ model DataQualitySnapshot {
   @@index([snapshotDate])
 }
 
+model WeeklyQualityPersonalSchedule {
+  userId  Int @id
+  enabled Boolean
+  time    String
+  days    Int[]
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
 model WeeklyQualityReviewRun {
+  teamProcessed   Boolean @default(true)
   scheduledDate   DateTime @id @db.Date
   publishedAt     DateTime @default(now())
   pendingItems    Int
@@ -1017,6 +1027,7 @@ model WeeklyQualityReviewRun {
 }
 
 model WeeklyQualityReviewDigest {
+  publishedAt   DateTime @default(now())
   scheduledDate DateTime @db.Date
   userId        Int
   pendingItems  Int

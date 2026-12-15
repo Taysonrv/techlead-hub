@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { isMovideskNewTicketStatus } from "./MovideskAlertMatcher";
-import { isSupportTaskNotificationEligible, ticketOperationalScope } from "../domain/OperationalScope";
+import { isSupportTaskNotificationEligible, simerSupportTicketScope } from "../domain/OperationalScope";
 import { normalizeDomainText } from "../domain/TicketClassificationRules";
 import { teamsWorkflowOutboxDelegate } from "./TeamsWorkflowOutboxClient";
 
@@ -62,7 +62,7 @@ export async function enqueueNewSupportTicket(
 
   const inHubPortfolio = await tx.ticket.findFirst({
     where: {
-      AND: [ticketOperationalScope(), { movideskId: ticket.movideskId, status: ticket.status }],
+      AND: [simerSupportTicketScope(), { movideskId: ticket.movideskId, status: ticket.status }],
     },
     select: { movideskId: true },
   });

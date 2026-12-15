@@ -1,7 +1,8 @@
+import { linkedTaskIsActive } from "../domain/OperationalQualityEvidence";
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import { prisma } from "../database/prisma";
 import type { Prisma } from "@prisma/client";
-import { SIMER_CLIENTS, SUPPORT_ANALYSTS, OPERATIONAL_SCOPE_START, coordinationAzureScope, coordinationTicketScope } from "../domain/OperationalScope";
+import { PRODUCTION_CLIENTS, SUPPORT_ANALYSTS, OPERATIONAL_SCOPE_START, coordinationAzureScope, coordinationTicketScope } from "../domain/OperationalScope";
 import { OPERATIONAL_AGING, daysBefore, hoursBefore, isOperationalTicketFinalized, isOperationalTicketOpen, isTerminalWorkItemState, normalizeOperationalText, ticketLastMovement, workItemLastMovement } from "../domain/OperationalLifecycleRules";
 import { classifyLeadershipSla, inclusiveCalendarDays, TECHNICAL_LEADERSHIP_AUDIT_SIGNALS, TECHNICAL_LEADERSHIP_THRESHOLDS, leadershipAuditConfidence, recurrenceAction, recurrenceConfidence, recurrenceGapConfidence, recurrenceGapImpact, recurrencePattern, recurrenceReading, recurrenceReadingAction, recurrenceTrend, volumeGapImpact } from "../domain/TechnicalLeadershipRules";
 
@@ -69,7 +70,7 @@ export class TechnicalLeadershipService {
         createdDate: true, dueDate: true, lastUpdate: true, lastActionDate: true,
         resolvedDate: true, closedDate: true, canceledDate: true, reopenedDate: true, firstResponseDate: true,
         contact: true, resolvedInFirstCall: true, lifetimeMinutes: true, stoppedMinutes: true,
-        taskNumber: true, solutionSlaIndicator: true, responseSlaIndicator: true,
+        taskNumber: true, taskStatus: true, solutionSlaIndicator: true, responseSlaIndicator: true,
       },
     });
     const ticketIds = tickets.map((ticket) => ticket.movideskId);
@@ -114,7 +115,10 @@ export class TechnicalLeadershipService {
     const taskById = new Map(tasks.map((task) => [task.id, task]));
     const taskByTicket = new Map(tasks.filter((t) => t.movideskTicket).map((t) => [t.movideskTicket!, t]));
     const linkedTask = (ticket: (typeof tickets)[number]) => (ticket.taskNumber ? taskById.get(ticket.taskNumber) : undefined) ?? taskByTicket.get(ticket.movideskId);
-    const closedTicketActiveTask = tickets.filter((ticket) => finalizedTicket(ticket) && linkedTask(ticket) && !terminalTask(linkedTask(ticket)!.state));
+    const closedTicketActiveTask = tickets.filter(ticket => {
+      const task = linkedTask(ticket);
+      return finalizedTicket(ticket) && task && linkedTaskIsActive(ticket, task);
+    });
     const openTicketFinishedTask = openTickets.filter((ticket) => linkedTask(ticket) && terminalTask(linkedTask(ticket)!.state));
 
     const periodTickets = tickets.filter((ticket) => ticket.createdDate >= periodStart && ticket.createdDate <= periodEnd);
@@ -471,7 +475,7 @@ export class TechnicalLeadershipService {
       weekly,
       analytics,
       recommendations,
-      filters: { clients: [...SIMER_CLIENTS], users: [...SUPPORT_ANALYSTS] },
+      filters: { clients: [...PRODUCTION_CLIENTS], users: [...SUPPORT_ANALYSTS] },
     };
     technicalLeadershipCache.set(cacheKey, { expiresAt: Date.now() + 30_000, value: result });
     return result;

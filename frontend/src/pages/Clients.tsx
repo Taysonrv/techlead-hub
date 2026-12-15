@@ -873,6 +873,7 @@ export function Clients() {
             meta={<>{scopedTickets.length} abertura(s) no período geral · {formatCoordinationRange(periods.general)}</>}
             action={<Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ alignItems: { md: "center" } }}>
               {periods.generalControl}
+              <Button className="client-print-hidden" onClick={() => navigate("/tickets?carteira=implantacao")}>Consultar implantação</Button>
               <Button className="client-print-hidden" variant="contained" startIcon={<PictureAsPdfOutlined />}
                 disabled={exportingPresentation || tickets.length === 0} onClick={() => void exportClientPresentation()}>
                 {exportingPresentation ? "Gerando PDF..." : "Exportar PDF"}
@@ -907,7 +908,7 @@ export function Clients() {
                 closeText="Fechar clientes"
                 slotProps={{paper:{sx:{maxWidth:"min(94vw,640px)","& .MuiAutocomplete-option":{whiteSpace:"normal",overflowWrap:"anywhere"}}}}}
                 renderInput={params=><TextField {...params}
-                  label="Cliente da carteira SIMER" placeholder="Pesquise ou selecione um cliente"/>}
+                  label="Cliente em produção" placeholder="Pesquise ou selecione um cliente"/>}
               />
             </Box>
             <Stack direction="row" sx={{alignItems:"center",justifyContent:"flex-end",gap:1,flexWrap:"wrap",pb:{xs:0,md:.25}}}>
@@ -925,7 +926,7 @@ export function Clients() {
             </Stack>
           </Box>
           <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:.7,ml:.35}}>
-            {selectedClient?"Exibindo somente os atendimentos de "+selectedClient:"Exibindo a carteira SIMER; selecione um cliente para apresentar seus resultados."}
+            {selectedClient?"Exibindo somente os atendimentos de "+selectedClient:"Carteira em produção. Selecione um cliente para consultar seus resultados."}
           </Typography>
           {!advancedFiltersOpen&&[category,status,owner,businessArea,executiveArea].some(Boolean)&&
             <Stack direction="row" sx={{gap:.5,flexWrap:"wrap",mt:1}}>

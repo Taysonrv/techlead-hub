@@ -130,6 +130,7 @@ type ExistingWorkItem = {
   blockedProcess: boolean | null;
   registeredVersion: string | null;
   deliveredVersion: string | null;
+  createdByName: string | null;
   movideskTicket: number | null;
   client: string | null;
   participantClients: string | null;
@@ -877,6 +878,7 @@ export class AzureDevOpsSyncService {
                   blockedProcess: true,
                   registeredVersion: true,
                   deliveredVersion: true,
+                  createdByName: true,
                   movideskTicket: true,
                   client: true,
                   participantClients: true,
@@ -1035,6 +1037,7 @@ export class AzureDevOpsSyncService {
             blockedProcess: true,
             registeredVersion: true,
             deliveredVersion: true,
+            createdByName: true,
             movideskTicket: true,
             client: true,
             participantClients: true,
@@ -1059,12 +1062,10 @@ export class AzureDevOpsSyncService {
       ExistingWorkItem | null,
     workflowEventSince: Date | null = null,
   ): Promise<PersistResult> {
-    if (
-      this.shouldSkip(
-        existing,
-        mapped,
-      )
-    ) {
+    const recentlyCreated = Boolean(workflowEventSince && mapped.azureCreatedAt && mapped.azureCreatedAt >= workflowEventSince);
+    if (this.shouldSkip(existing, mapped)) {
+      // Uma carga manual pode ter gravado a mesma revisão antes do ciclo incremental.
+      if (recentlyCreated) await enqueueCreatedSupportTask(prisma, mapped);
       return "skipped";
     }
 
@@ -1075,7 +1076,12 @@ export class AzureDevOpsSyncService {
           data: this.toUpdateData(mapped),
         });
         await this.recordHistory(existing, mapped, tx);
-        if (workflowEventSince && mapped.azureChangedAt && mapped.azureChangedAt >= workflowEventSince) {
+        const changedInWindow = Boolean(workflowEventSince && mapped.azureChangedAt && mapped.azureChangedAt >= workflowEventSince);
+        const firstTicketLink = !existing.movideskTicket && Boolean(mapped.movideskTicket);
+        if (recentlyCreated || (changedInWindow && firstTicketLink)) {
+          await enqueueCreatedSupportTask(tx, mapped);
+        }
+        if (changedInWindow) {
           await enqueueSupportTaskReturnedToRegistro(tx, existing.state, mapped);
         }
       });
@@ -1085,7 +1091,7 @@ export class AzureDevOpsSyncService {
 
     await prisma.$transaction(async (tx) => {
       await tx.azureWorkItem.create({ data: mapped });
-      if (workflowEventSince && mapped.azureCreatedAt && mapped.azureCreatedAt >= workflowEventSince) {
+      if (recentlyCreated) {
         await enqueueCreatedSupportTask(tx, mapped);
       }
     });
@@ -1406,6 +1412,8 @@ export class AzureDevOpsSyncService {
     if (!existing) {
       return false;
     }
+
+    if (existing.createdByName !== mapped.createdByName || existing.movideskTicket !== mapped.movideskTicket) return false;
 
     const mappedRegisteredVersion =
       typeof mapped.registeredVersion === "string"

@@ -1,5 +1,5 @@
 import { prisma } from "../database/prisma";
-import { resolveSimerClient, scopedAzureWhere, scopedTicketWhere } from "../domain/OperationalScope";
+import { resolveProductionClient, scopedAzureWhere, scopedTicketWhere } from "../domain/OperationalScope";
 
 type ProblemScope = { client?: string | null; movideskTicket?: string | number | null; azureWorkItem?: string | number | null };
 const numericId = (value: string | number | null | undefined) => {
@@ -8,7 +8,7 @@ const numericId = (value: string | number | null | undefined) => {
 };
 
 export function knownProblemBelongsToScope(row: ProblemScope, tickets: ReadonlySet<number>, tasks: ReadonlySet<number>): boolean {
-  if (row.client?.trim() && !resolveSimerClient(row.client)) return false;
+  if (row.client?.trim() && !resolveProductionClient(row.client)) return false;
   if (row.movideskTicket && !tickets.has(numericId(row.movideskTicket) ?? -1)) return false;
   if (row.azureWorkItem && !tasks.has(numericId(row.azureWorkItem) ?? -1)) return false;
   // Publicações gerais, sem cliente ou vínculo, são conhecimento compartilhado.

@@ -88,6 +88,47 @@ export function resolveSimerClient(
 
 export const SIMER_CLIENT_SCOPE_NAMES = [...new Set([...SIMER_CLIENTS, ...SIMER_CLIENT_ALIASES.flatMap(({ aliases }) => aliases)])];
 
+// Carteira do report de novembro da coordenação. O cadastro completo continua
+// disponível para importação, apontamentos, consulta da implantação e avisos.
+export const IMPLEMENTATION_CLIENTS = [
+  "CAMP - PRUDENTOPOLIS-PR",
+  "COAGRO - CAPANEMA-PR",
+  "COOAZUL - COOPERATIVA AGROINDUSTRIAL VALE DO AZUL - SANTA CARMEM-MT",
+] as const satisfies readonly (typeof SIMER_CLIENTS)[number][];
+export const PRODUCTION_CLIENTS = [
+  "BOM JESUS COOPERATIVA AGROINDUSTRIAL - LAPA-PR",
+  "COAP - SORRISO-MT",
+  "COOPERATIVA AGROPECUARIA COMAG - CURITIBA-PR",
+  "COPERAMA - ITURAMA-MG",
+] as const satisfies readonly (typeof SIMER_CLIENTS)[number][];
+const productionClients = new Set<string>(PRODUCTION_CLIENTS);
+const comag = "COOPERATIVA AGROPECUARIA COMAG - CURITIBA-PR";
+export const COMAG_PRODUCTION_START = new Date("2026-10-23T03:00:00.000Z");
+
+export function resolveProductionClient(value: string | null | undefined) {
+  const client = resolveSimerClient(value);
+  return client && productionClients.has(client) ? client : null;
+}
+
+export function productionStartForClient(client: string) {
+  return resolveSimerClient(client) === comag ? COMAG_PRODUCTION_START : null;
+}
+
+export function implementationLinkQuery(client: string | null, created: Date | null) {
+  const canonical = resolveSimerClient(client);
+  if (!canonical) return "";
+  const inImplementation = IMPLEMENTATION_CLIENTS.some(name => name === canonical)
+    || (canonical === comag && created && created < COMAG_PRODUCTION_START);
+  return inImplementation ? "&carteira=implantacao" : "";
+}
+
+export function portfolioNames(client: string) {
+  return SIMER_CLIENT_SCOPE_NAMES.filter(name => resolveSimerClient(name) === client);
+}
+
+export const PRODUCTION_CLIENT_NAMES = PRODUCTION_CLIENTS.flatMap(portfolioNames);
+const implementationNames = IMPLEMENTATION_CLIENTS.flatMap(portfolioNames);
+
 export const OPERATIONAL_SCOPE_START = new Date("2026-01-01T00:00:00.000Z");
 export const SUPPORT_COORDINATOR = "WELLINGTON ALVES GOLD" as const;
 
@@ -99,10 +140,11 @@ export const SUPPORT_ANALYSTS = [
   "RENAN BRENO CARVALHO",
   "TAYSON ALVES DE ARAUJO",
   "THIAGO DE LIMA MACHADO",
+  "ANDRÉ LUIS DE LIMA DIAS",
 ] as const;
 
 export const SUPPORT_TEAMS = {
-  "Suporte N1": ["DÉBORA DAL CORREIA", "THIAGO DE LIMA MACHADO", "TAYSON ALVES DE ARAUJO"],
+  "Suporte N1": ["ANDRÉ LUIS DE LIMA DIAS", "DÉBORA DAL CORREIA", "THIAGO DE LIMA MACHADO", "TAYSON ALVES DE ARAUJO"],
   "Suporte N2": ["TAYSON ALVES DE ARAUJO", "LUIZ ANTÔNIO COSTA CUNHA"],
   "Suporte N3": ["TAYSON ALVES DE ARAUJO", "RENAN BRENO CARVALHO"],
   "Legislação N1": ["ALAN KARDEK DA SILVA BARROS NETO", "TAYSON ALVES DE ARAUJO"],
@@ -126,7 +168,7 @@ export function simerClientTicketScope(): Prisma.TicketWhereInput {
       },
       {
         client: {
-          in: [...SIMER_CLIENTS],
+          in: SIMER_CLIENT_SCOPE_NAMES,
           mode: "insensitive",
         },
       },
@@ -170,28 +212,75 @@ export function simerSupportTicketScope(includeDeleted = false): Prisma.TicketWh
   };
 }
 
-/**
- * Movidesk dashboard export parity: event history must include older tickets and
- * other service trees handled by the same SIMER support agents. Do not apply
- * the strict current-service or created-since-2026 operational filter here.
- * This scope is intentionally limited to SIMER client accounts and support owners.
- */
-export function movideskDashboardScope(): Prisma.TicketWhereInput {
+// O PSG atribui o atendimento à equipe atual. O responsável só decide a
+// salvaguarda da Coordenação. Soluções de contorno abertas pelo suporte contam.
+const squadLabels = ["BDS", "BANCO DE DADOS", ...[1, 2, 3].flatMap(n =>
+  [`N${n}`, `SUPORTE N${n}`, `LEGISLAÇÃO N${n}`, `LEGISLACAO N${n}`, `LEGISLAÇAO N${n}`])];
+function simerTeamNames(labels: string[]) {
+  return [...new Set(labels.flatMap(label =>
+    [" | ", " - ", " / ", " "].flatMap(sep =>
+      [`SIMER${sep}${label}`, `SUPORTE SIMER${sep}${label}`, `${label}${sep}SIMER`,
+       `SIMER${sep}SUPORTE${sep}${label}`, `SUPORTE${sep}SIMER${sep}${label}`])) )];
+}
+// No Movidesk, Legislação também pode aparecer como segmento entre produto e nível.
+const legislationTeams = [1, 2, 3].flatMap(level =>
+  ["LEGISLAÇÃO", "LEGISLACAO"].flatMap(area =>
+    [" | ", "| ", " |", "|"].flatMap(before =>
+      [" | ", "| ", " |", "|"].map(after => `SUPORTE SIMER${before}${area}${after}N${level}`))));
+const indicatorTeams = [...simerTeamNames(squadLabels), ...legislationTeams];
+const coordinationTeams = simerTeamNames(["COORDENAÇÃO", "COORDENACAO"]);
+
+export type PortfolioSelection = "production" | "implementation" | "all";
+
+export function parsePortfolio(value: unknown): PortfolioSelection | null {
+  if (value === undefined) return "production";
+  return value === "production" || value === "implementation" || value === "all" ? value : null;
+}
+
+export function portfolioTicketScope(phase: PortfolioSelection): Prisma.TicketWhereInput {
+  if (phase === "all") return { OR: [portfolioTicketScope("production"), portfolioTicketScope("implementation")] };
+  const implementation = phase === "implementation";
+  const names = implementation ? implementationNames : PRODUCTION_CLIENT_NAMES.filter(name => resolveSimerClient(name) !== comag);
   return {
-    AND: [
-      { isDeleted: false },
-      {
-        OR: [
-          { client: { in: [...SIMER_CLIENTS], mode: "insensitive" }, owner: { in: [...SUPPORT_ANALYSTS, "SUPORTE SIMER | BDS"], mode: "insensitive" } },
-          { client: { startsWith: "SIAGRI SISTEMAS", mode: "insensitive" }, owner: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" } },
-        ],
-      },
+    OR: [
+      { client: { in: names, mode: "insensitive" } },
+      { client: { in: portfolioNames(comag), mode: "insensitive" },
+        createdDate: implementation ? { lt: COMAG_PRODUCTION_START } : { gte: COMAG_PRODUCTION_START } },
     ],
   };
 }
 
+export function movideskDashboardScope(phase: PortfolioSelection = "production", includeDeleted = false): Prisma.TicketWhereInput {
+  const responsibility: Prisma.TicketWhereInput = { OR: [
+    { ownerTeam: { in: indicatorTeams, mode: "insensitive" } },
+    { ownerTeam: { in: coordinationTeams, mode: "insensitive" },
+      OR: [{ owner: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" } }, { movideskId: 839948 }] },
+  ] };
+  return {
+    ...(includeDeleted ? {} : { isDeleted: false }),
+    ticketType: 2,
+    AND: [portfolioTicketScope(phase), responsibility],
+  };
+}
+
 export function ticketOperationalScope(includeDeleted = false): Prisma.TicketWhereInput {
-  return simerSupportTicketScope(includeDeleted);
+  return movideskDashboardScope("production", includeDeleted);
+}
+
+export function scopedSyncTicketWhere(where: Prisma.TicketWhereInput = {}, includeDeleted = false): Prisma.TicketWhereInput {
+  return {
+    AND: [
+      {
+        createdDate: { gte: OPERATIONAL_SCOPE_START },
+        ...(includeDeleted ? {} : { isDeleted: false }),
+        OR: [
+          { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
+          { client: { startsWith: "SIAGRI SISTEMAS", mode: "insensitive" }, owner: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" } },
+        ],
+      },
+      where,
+    ],
+  };
 }
 
 export type OperationalSupportTicketSnapshot = {
@@ -206,11 +295,10 @@ export type OperationalSupportTicketSnapshot = {
   isDeleted: boolean;
 };
 
-/** Mirrors ticketOperationalScope for a persisted row, used to detect portfolio entry transitions. */
+/** Escopo de entrada para avisos da equipe, incluindo implantação. */
 export function isInOperationalSimerSupportPortfolio(ticket: OperationalSupportTicketSnapshot): boolean {
   if (ticket.isDeleted || ticket.createdDate < OPERATIONAL_SCOPE_START || !isSupportAnalyst(ticket.owner)) return false;
-  const normalizedClient = normalizeClientScopeValue(ticket.client ?? "");
-  if (!SIMER_CLIENTS.some((client) => normalizeClientScopeValue(client) === normalizedClient)) return false;
+  if (!resolveSimerClient(ticket.client)) return false;
   const products = [ticket.service, ticket.serviceFirstLevel, ticket.serviceSecondLevel, ticket.serviceThirdLevel, ticket.ownerTeam]
     .filter((value): value is string => Boolean(value))
     .map(normalizeClientScopeValue);
@@ -225,10 +313,11 @@ export function coordinationTicketScope(): Prisma.TicketWhereInput {
 
 /** Criadores de APOIO e Correção Clientes que entram nos avisos automáticos. */
 const TASK_NOTIFICATION_CREATORS = [
+  { name: "ANDRÉ LUIS DE LIMA DIAS", aliases: ["André Dias"] },
   { name: "TAYSON ALVES DE ARAUJO", aliases: ["Tayson Araujo"] },
   { name: "RENAN BRENO CARVALHO", aliases: ["Renan Sousa", "Renan Breno"] },
   { name: "ALAN KARDEK DA SILVA BARROS NETO", aliases: ["Alan Neto", "Alan Kardek"] },
-  { name: "LUIZ ANTÔNIO COSTA CUNHA", aliases: ["Luiz Antônio"] },
+  { name: "LUIZ ANTÔNIO COSTA CUNHA", aliases: ["Luiz Antônio", "Luiz Cunha", "Luiz Antônio Cunha", "Luiz Antônio da Costa Cunha"] },
 ] as const;
 
 function azureNameVariants(names: readonly string[]) {
@@ -261,16 +350,20 @@ export function supportCreatorNames(value: string): string[] {
   return canonical ? [...new Set(AZURE_SUPPORT_CREATORS.filter(name => resolveSupportCreator(name) === canonical))] : [];
 }
 
+export function isSupportTaskCreator(value: string | null | undefined) {
+  const creator = resolveSupportCreator(value);
+  return TASK_NOTIFICATION_CREATORS.some(({ name }) => name === creator);
+}
+
 export function isSupportTaskNotificationEligible(workItemType: string, createdByName: string | null | undefined) {
-  const creator = resolveSupportCreator(createdByName);
   const type = normalizeClientScopeValue(workItemType);
-  return TASK_NOTIFICATION_CREATORS.some(({ name }) => name === creator)
+  return isSupportTaskCreator(createdByName)
     && supportTaskTypes.some(supportType => normalizeClientScopeValue(supportType) === type);
 }
 
-function azurePortfolioScope(creatorNames: readonly string[]): Prisma.AzureWorkItemWhereInput {
+function azurePortfolioScope(creatorNames: readonly string[], clients: string[]): Prisma.AzureWorkItemWhereInput {
   return {
-    client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" },
+    client: { in: clients, mode: "insensitive" },
     OR: [
       { workItemType: { equals: AZURE_PRODUCTIVITY_TYPES.evolution, mode: "insensitive" } },
       {
@@ -281,12 +374,21 @@ function azurePortfolioScope(creatorNames: readonly string[]): Prisma.AzureWorkI
   };
 }
 
-export function azureOperationalScope(): Prisma.AzureWorkItemWhereInput {
-  return azurePortfolioScope(AZURE_SUPPORT_CREATORS);
+export function azureOperationalScope(phase: PortfolioSelection = "production"): Prisma.AzureWorkItemWhereInput {
+  if (phase === "all") return { OR: [azureOperationalScope("production"), azureOperationalScope("implementation")] };
+  const clients = phase === "production" ? PRODUCTION_CLIENT_NAMES : [...implementationNames, ...portfolioNames(comag)];
+  return { AND: [
+    azurePortfolioScope(AZURE_SUPPORT_CREATORS, clients),
+    { OR: [
+      { client: { in: clients.filter(name => resolveSimerClient(name) !== comag), mode: "insensitive" } },
+      { client: { in: portfolioNames(comag), mode: "insensitive" }, azureCreatedAt:
+          phase === "production" ? { gte: COMAG_PRODUCTION_START } : { lt: COMAG_PRODUCTION_START } },
+    ] },
+  ] };
 }
 
 export function scopedAzureNotificationWhere(where: Prisma.AzureWorkItemWhereInput): Prisma.AzureWorkItemWhereInput {
-  return { AND: [azurePortfolioScope(azureTaskNotificationCreators), where] };
+  return { AND: [azurePortfolioScope(azureTaskNotificationCreators, SIMER_CLIENT_SCOPE_NAMES), where] };
 }
 
 export function coordinationAzureScope(): Prisma.AzureWorkItemWhereInput {
@@ -294,12 +396,12 @@ export function coordinationAzureScope(): Prisma.AzureWorkItemWhereInput {
 }
 
 /** Os filtros opcionais apenas restringem a carteira obrigatória. */
-export function scopedTicketWhere(where: Prisma.TicketWhereInput = {}, includeDeleted = false): Prisma.TicketWhereInput {
-  return { AND: [ticketOperationalScope(includeDeleted), where] };
+export function scopedTicketWhere(where: Prisma.TicketWhereInput = {}, includeDeleted = false, phase: PortfolioSelection = "production"): Prisma.TicketWhereInput {
+  return { AND: [movideskDashboardScope(phase, includeDeleted), where] };
 }
 
-export function scopedAzureWhere(where: Prisma.AzureWorkItemWhereInput = {}): Prisma.AzureWorkItemWhereInput {
-  return { AND: [azureOperationalScope(), where] };
+export function scopedAzureWhere(where: Prisma.AzureWorkItemWhereInput = {}, phase: PortfolioSelection = "production"): Prisma.AzureWorkItemWhereInput {
+  return { AND: [azureOperationalScope(phase), where] };
 }
 
 export function isSupportAnalyst(

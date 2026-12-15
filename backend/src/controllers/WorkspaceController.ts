@@ -71,13 +71,26 @@ export class WorkspaceController {
     return response.json(await weeklyQualityReviewService.scheduleStatus(role === "ADMIN" || role === "COORDENADOR"));
   };
 
-  public updateWeeklyQualitySchedule = async (request: AuthenticatedRequest, response: Response) => {
+  public personalQualitySchedule = async (request: AuthenticatedRequest, response: Response) =>
+    response.json(await weeklyQualityReviewService.personalScheduleStatus(request.auth!.userId));
+
+  public resetPersonalQualitySchedule = async (request: AuthenticatedRequest, response: Response) =>
+    response.json(await weeklyQualityReviewService.setPersonalSchedule(request.auth!.userId, null));
+
+  public updatePersonalQualitySchedule = (request: AuthenticatedRequest, response: Response) =>
+    this.saveQualitySchedule(request, response, true);
+
+  public updateWeeklyQualitySchedule = (request: AuthenticatedRequest, response: Response) =>
+    this.saveQualitySchedule(request, response, false);
+
+  private saveQualitySchedule = async (request: AuthenticatedRequest, response: Response, personal: boolean) => {
     const { enabled, time } = request.body ?? {};
     const days = request.body?.days === undefined ? undefined : weeklyQualityDays(request.body.days);
     if (typeof enabled !== "boolean" || !isWeeklyQualityTime(time)) {
       return response.status(400).json({ message: "Informe um horário válido no formato HH:mm." });
     }
-    if (days === null) return response.status(400).json({ message: "Selecione pelo menos um dia da semana válido." });
+    if (days === null || (personal && !days)) return response.status(400).json({ message: "Selecione pelo menos um dia da semana válido." });
+    if (personal && days) return response.json(await weeklyQualityReviewService.setPersonalSchedule(request.auth!.userId, { enabled, time, days }));
     return response.json(await weeklyQualityReviewService.updateSchedule({ enabled, time, days }, request.auth!.userId));
   };
 

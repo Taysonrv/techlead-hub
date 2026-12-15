@@ -1,3 +1,4 @@
+import { portfolioFromUrl, type Portfolio } from "../utils/portfolio";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
@@ -2525,6 +2526,7 @@ export function AzureWorkItems({
       async (
         id:
           number,
+        portfolio: Portfolio = "production",
       ) => {
         try {
           setDrawerOpen(
@@ -2545,7 +2547,7 @@ export function AzureWorkItems({
 
           const response =
             await api.get<AzureWorkItemDetail>(
-              `/azure-work-items/${id}`,
+              `/azure-work-items/${id}`, { params: { portfolio } },
             );
 
           setSelectedWorkItem(
@@ -2575,7 +2577,7 @@ export function AzureWorkItems({
     const taskParam = Number(searchParams.get("task"));
 
     if (Number.isInteger(taskParam) && taskParam > 0) {
-      void openDetail(taskParam).finally(() => {
+      void openDetail(taskParam, portfolioFromUrl(searchParams.get("carteira"))).finally(() => {
         const next = new URLSearchParams(searchParams);
         next.delete("task");
         setSearchParams(next, { replace: true });
@@ -3452,7 +3454,7 @@ export function AzureWorkItems({
                     setClient(value === ALL_SIMER_CLIENTS_LABEL ? "" : value ?? "");
                   }}
                   renderInput={params => (
-                    <TextField {...params} label={isEvolution ? "Cliente da carteira SIMER" : "Cliente"} />
+                    <TextField {...params} label="Cliente em produção" />
                   )}
                 />
 

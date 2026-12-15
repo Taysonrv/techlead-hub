@@ -48,7 +48,8 @@ import { useAuth } from "../context/AuthContext";
 import { readFavorites, toggleFavorite } from "../utils/favorites";
 
 import { getTicketSnapshot, getTicketSnapshotState, subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
-import { PeriodFilter } from "../components/PeriodFilter";
+import { PortfolioPeriodFilters } from "../components/PortfolioFilter";
+import { portfolioLabels, portfolioPath, type Portfolio } from "../utils/portfolio";
 import { PageHeader } from "../components/PageHeader";
 import { ContentState } from "../components/ContentState";
 import { analyticalPanelSx } from "../theme/layoutTokens";
@@ -57,7 +58,7 @@ import { ExportTicketsButton } from "../components/ExportTicketsButton";
 import { useFilters } from "../context/FiltersContext";
 import { aliareColors } from "../theme/theme";
 import { calculateTimestampSla } from "../utils/timestampSla";
-import { auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
+import { summarizeSurveys, auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
 import { calculateServiceLevel } from "../utils/serviceLevel";
 import {
   chartPalette,
@@ -217,6 +218,11 @@ type MetricInfoDefinition = {
 ========================================================= */
 
 export function Dashboard() {
+  const { portfolio } = useFilters();
+  return <FilteredDashboard key={portfolio} portfolio={portfolio} />;
+}
+
+function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
@@ -306,11 +312,11 @@ export function Dashboard() {
       try {
         if (initial) setLoading(true);
         setError(null);
-        const snapshot = await getTicketSnapshot<Ticket>();
+        const snapshot = await getTicketSnapshot<Ticket>(portfolio);
         if (!controller.signal.aborted) {
           setTickets(snapshot);
-          setLastLoadedAt(getTicketSnapshotState().cachedAt);
-          setError(getTicketSnapshotState().lastErrorAt ? "A atualização falhou. Exibindo os últimos dados carregados; uma nova tentativa será feita automaticamente." : null);
+          setLastLoadedAt(getTicketSnapshotState(portfolio).cachedAt);
+          setError(getTicketSnapshotState(portfolio).lastErrorAt ? "A atualização falhou. Exibindo os últimos dados carregados; uma nova tentativa será feita automaticamente." : null);
         }
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -328,7 +334,7 @@ export function Dashboard() {
       unsubscribeRefresh();
       controller.abort();
     };
-  }, []);
+  }, [portfolio]);
 
   /* =======================================================
      PERÍODO + CONJUNTOS EXECUTIVOS
@@ -339,6 +345,7 @@ export function Dashboard() {
     end: endOfDay(effectiveEndDate),
   }), [effectiveStartDate, effectiveEndDate]);
 
+  const csat = useMemo(() => summarizeSurveys(tickets, periodBounds), [tickets, periodBounds]);
   const operationalCohorts = useMemo(
     () => buildOperationalCohorts(tickets, periodBounds, "allImported"),
     [tickets, periodBounds],
@@ -522,8 +529,8 @@ export function Dashboard() {
     });
 
     closedInPeriod.forEach((ticket) => {
-      if (!ticket.closedDate) return;
-      const date = new Date(ticket.closedDate);
+      if (!ticket.resolvedDate) return;
+      const date = new Date(ticket.resolvedDate);
       if (Number.isNaN(date.getTime())) return;
       const key = formatIsoDate(date);
       closed.set(key, (closed.get(key) ?? 0) + 1);
@@ -982,17 +989,17 @@ export function Dashboard() {
     {
       title: "Abertos no Período",
       value: summary.abertosNoPeriodo,
-      description: "Inclui tickets públicos e internos da base importada",
+      description: `Atendimentos públicos · ${portfolioLabels[portfolio]}`,
       severity: "default" as Severity,
       info: {
         title: "Abertos no Período",
-        summary: "Inclui tickets públicos e internos com data de abertura no período, independentemente do responsável atual.",
-        calculation: "createdDate no período, sem restringir pelo responsável atual.",
+        summary: `Atendimentos públicos das equipes SIMER · ${portfolioLabels[portfolio]}.`,
+        calculation: "Data de abertura no período e carteira selecionada.",
         source: "Movidesk",
         reference: "Ticket.createdDate",
         periodRule: "Respeita integralmente o período global selecionado.",
       },
-      onClick: () => showTickets("Abertos no Período", openedInPeriod, "Inclui tickets públicos e internos da base importada"),
+      onClick: () => showTickets("Abertos no Período", openedInPeriod, `Atendimentos públicos · ${portfolioLabels[portfolio]}`),
     },
     {
       title: "Pendentes no Período",
@@ -1050,12 +1057,12 @@ export function Dashboard() {
       info: {
         title: "Fechados",
         summary: "Tickets fechados no período; atendimentos cancelados são excluídos.",
-        calculation: "Contagem dos tickets com closedDate dentro do período, excluindo cancelados.",
+        calculation: "Tickets resolvidos no período com situação atual Fechado.",
         source: "Movidesk",
-        reference: "Ticket.closedDate",
-        periodRule: "Usa a data de fechamento, e não a data de abertura.",
+        reference: "Ticket.resolvedDate · status Fechado",
+        periodRule: "Usa a data de resolução e a situação atual do ticket.",
       },
-      onClick: () => showTickets("Tickets fechados no período", closedInPeriod, "Data de fechamento dentro do período selecionado"),
+      onClick: () => showTickets("Tickets fechados no período", closedInPeriod, "Resolução no período e situação Fechado"),
     },
     {
       title: "SLA 1ª Resposta",
@@ -1083,7 +1090,7 @@ export function Dashboard() {
         summary: "Percentual de tickets concluídos até o prazo de solução informado.",
         calculation: "Tickets concluídos no prazo ÷ tickets com timestamps válidos × 100.",
         source: "Movidesk · timestamps e prazos sincronizados",
-        reference: "resolvedDate/closedDate ≤ dueDate",
+        reference: "resolvedDate ≤ dueDate",
         periodRule: "Considera tickets resolvidos no período selecionado, independentemente da data de abertura.",
         notes: "Registros sem medição ficam fora do denominador.",
       },
@@ -1091,11 +1098,8 @@ export function Dashboard() {
     },
     {
       title: "CSAT",
-      value: (() => {
-        const values=filteredTickets.map((ticket)=>ticket.satisfactionScore).filter((value): value is number => typeof value === "number");
-        return values.length ? `${(values.filter((value)=>value >= 4).length / values.length * 100).toLocaleString("pt-BR",{maximumFractionDigits:1})}%` : "—";
-      })(),
-      description: `${filteredTickets.filter((ticket)=>ticket.satisfactionScore != null).length} avaliação(ões) · notas 4–5`,
+      value: csat.percentage === null ? "—" : `${csat.percentage.toLocaleString("pt-BR")}%`,
+      description: `${csat.measured} avaliações no período · ${csat.positive} positivas`,
       severity: "success" as Severity,
       info: {
         title: "CSAT",
@@ -1105,7 +1109,7 @@ export function Dashboard() {
         reference: "MovideskSurveyResponse → Ticket.movideskId",
         periodRule: "Respeita o período e os filtros aplicados ao Dashboard.",
       },
-      onClick: () => showTickets("Tickets com avaliação CSAT", filteredTickets.filter((ticket)=>ticket.satisfactionScore != null), "Pesquisa de Satisfação Movidesk"),
+      onClick: () => showTickets("Tickets com avaliação CSAT", csat.tickets, "Pesquisa de Satisfação Movidesk"),
     },
   ];
 
@@ -1123,9 +1127,7 @@ export function Dashboard() {
 
   if (error && tickets.length === 0) {
     return (
-      <Alert severity="error">
-        {error}
-      </Alert>
+      <Stack spacing={2}><PortfolioPeriodFilters /><Alert severity="error">{error}</Alert></Stack>
     );
   }
 
@@ -1163,9 +1165,9 @@ export function Dashboard() {
       <PageHeader
         eyebrow="Operação"
         title="Dashboard"
-        description="Visão consolidada da operação de suporte"
+        description={`Indicadores de suporte da carteira SIMER · ${portfolioLabels[portfolio]}`}
         meta={<>{periodLabel(period)}{" • "}{filteredTickets.length} ticket(s) analisado(s){lastLoadedAt>0&&` · Leitura do Hub às ${new Date(lastLoadedAt).toLocaleTimeString("pt-BR")}`}</>}
-        action={<PeriodFilter />}
+        action={<PortfolioPeriodFilters />}
       />
       {metricAudit.length > 0 && (
         <Alert severity="warning" variant="outlined" sx={{ mb: 2 }}>
@@ -1261,7 +1263,7 @@ export function Dashboard() {
                       <Area type="linear" dataKey="resolved" name="Resolvidos" stroke={semanticChartColors.positive} strokeWidth={2.4} fill="url(#resolvedFlow)" activeDot={{ r: 6, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Resolvidos em ${formatShortDate(day)}`, resolvedInPeriod.filter((ticket) => Boolean(ticket.resolvedDate) && formatIsoDate(new Date(ticket.resolvedDate!)) === day), "Tickets resolvidos no dia selecionado"); } }} />
                     )}
                     {!flowHidden.has("closed") && (
-                      <Area type="linear" dataKey="closed" name="Fechados" stroke={closedFlowColor} strokeWidth={2.8} fill="url(#closedFlow)" activeDot={{ r: 6, fill: closedFlowColor, stroke: isDark ? "#0A192A" : "#FFFFFF", strokeWidth: 2, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Fechados em ${formatShortDate(day)}`, closedInPeriod.filter((ticket) => Boolean(ticket.closedDate) && formatIsoDate(new Date(ticket.closedDate!)) === day), "Tickets fechados no dia selecionado"); } }} />
+                      <Area type="linear" dataKey="closed" name="Fechados" stroke={closedFlowColor} strokeWidth={2.8} fill="url(#closedFlow)" activeDot={{ r: 6, fill: closedFlowColor, stroke: isDark ? "#0A192A" : "#FFFFFF", strokeWidth: 2, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Fechados em ${formatShortDate(day)}`, closedInPeriod.filter((ticket) => Boolean(ticket.resolvedDate) && formatIsoDate(new Date(ticket.resolvedDate!)) === day), "Tickets fechados no dia selecionado"); } }} />
                     )}
                   </AreaChart>
                 </ResponsiveContainer>
@@ -1306,7 +1308,7 @@ export function Dashboard() {
               ["Liderança Técnica", "/gestao-inteligencia/lideranca"], ["Chat", "/chat"],
               ["Conhecimento", "/conhecimento"], ["Configurações", "/configuracoes"],
             ].map(([label, path]) => (
-              <Button key={path} variant="outlined" size="small" onClick={() => navigate(path)}
+              <Button key={path} variant="outlined" size="small" onClick={() => navigate(path === "/operacao/tickets" ? portfolioPath(path, portfolio) : path)}
                 sx={{ justifyContent: "flex-start", minWidth: 0, textAlign: "left", minHeight: 38, fontSize: ".75rem", lineHeight: 1.25, color: "text.primary", borderColor: "divider", "&:hover": { borderColor: "primary.main", bgcolor: "action.hover" } }}>
                 {label}
               </Button>
@@ -1316,7 +1318,7 @@ export function Dashboard() {
       </Card>
       <Box component="section" aria-label="Sua operação agora" sx={{ mb: { xs: 2.5, md: 3 }, minWidth: 0 }}>
         <Typography variant="h6" sx={{ fontWeight: 850, mb: 1.5, letterSpacing: "-.025em" }}>Sua operação agora</Typography>
-        <HomeWorkspace embedded />
+        <HomeWorkspace embedded portfolio={portfolio} />
       </Box>
 
       {/* =================================================
@@ -2075,10 +2077,10 @@ export function Dashboard() {
         subtitle={drilldown?.subtitle}
         actions={drilldown && <>
           <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle} /></Box>
-          <Button size="small" onClick={() => navigate(drilldown.destinationPath ?? "/tickets")}>{drilldown.destinationLabel ?? "Ir para Tickets"}</Button>
+          <Button size="small" onClick={() => navigate(drilldown.destinationPath ?? portfolioPath("/tickets", portfolio))}>{drilldown.destinationLabel ?? "Ir para Tickets"}</Button>
         </>}
       >
-        {drilldown && <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
+        {drilldown && <TicketDrilldownExplorer portfolio={portfolio} key={drilldown.title} tickets={drilldown.tickets}
           onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
       </DetailDrawer>
 
@@ -2413,7 +2415,7 @@ export function Dashboard() {
                 }}
                 onClick={() => {
                   if (!selectedTicket) return;
-                  navigate(`/tickets?movidesk=${selectedTicket.movideskId}`);
+                  navigate(portfolioPath(`/tickets?movidesk=${selectedTicket.movideskId}`, portfolio));
                 }}
               >
                 Abrir tela de Tickets

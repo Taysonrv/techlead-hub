@@ -1,3 +1,4 @@
+import { analystDisplayNames } from "../config/supportAnalysts";
 import { useEffect, useMemo, useState } from "react";
 import {
   Autocomplete, Box, Button, InputAdornment, Stack, TextField, Typography,
@@ -15,16 +16,6 @@ import {
   historicalQualityMetric, qualityGroups, qualityIssueLabels, qualityMetrics, qualityNumber, qualityWorkItemRoute,
 } from "../features/operational-quality/qualityMetrics";
 import type { QualityData, QualityScope } from "../features/operational-quality/qualityTypes";
-
-const analystDisplayNames: Record<string, string> = {
-  "ALAN KARDEK DA SILVA BARROS NETO": "Alan Kardek da Silva Barros Neto",
-  "DÉBORA DAL CORREIA": "Débora Dal Correia",
-  "DIEGO OLIVEIRA ARANTES": "Diego Oliveira Arantes",
-  "LUIZ ANTÔNIO COSTA CUNHA": "Luiz Antônio Costa Cunha",
-  "RENAN BRENO CARVALHO": "Renan Breno Carvalho",
-  "TAYSON ALVES DE ARAUJO": "Tayson Alves de Araujo",
-  "THIAGO DE LIMA MACHADO": "Thiago de Lima Machado",
-};
 
 function drawerTitle(selection: string) {
   if (selection === "all") return "Pendências encontradas";
@@ -93,7 +84,9 @@ export function DataQuality() {
       description="Revise as inconsistências nos atendimentos e nas tarefas da carteira SIMER."
       meta={data && !loading && !error ? `${qualityNumber.format(total)} ${total === 1 ? "registro com pendência" : "registros com pendências"}` : undefined} />
 
-    <QualityPanel title="Filtros"
+    <WeeklyQualityReviewPanel issueLabels={qualityIssueLabels} workItemRoute={qualityWorkItemRoute} />
+
+    <QualityPanel title="Filtros da análise"
       action={hasFilters && <Button color="info" onClick={() => { setType([]); setClients([]); setAnalysts([]); setInput(""); }}>
         Limpar filtros
       </Button>}>
@@ -108,8 +101,6 @@ export function DataQuality() {
           labelFor={name => analystDisplayNames[name] ?? name} />
       </Box>
     </QualityPanel>
-
-    <WeeklyQualityReviewPanel issueLabels={qualityIssueLabels} workItemRoute={qualityWorkItemRoute} />
 
     {loading ? <ContentState kind="loading" title="Carregando a qualidade operacional" minHeight={220} />
       : error ? <ContentState kind="error" title={error} onRetry={() => setRetry(value => value + 1)} />

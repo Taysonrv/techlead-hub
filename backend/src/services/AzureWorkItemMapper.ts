@@ -198,20 +198,14 @@ function identityValue(value: unknown): {
   email: string | null;
   id: string | null;
 } {
-  if (!value || typeof value !== "object") {
-    return {
-      name: null,
-      email: null,
-      id: null,
-    };
-  }
-
-  const identity = value as AzureIdentity;
-
+  const identity = value && typeof value === "object" ? value as AzureIdentity : null;
+  const unique = stringValue(identity?.uniqueName) ?? stringValue(value);
+  const formatted = unique?.match(/^(.+?)\s*<([^<>]+)>$/);
+  const name = formatted?.[1]?.trim() ?? (unique && !unique.includes("@") ? unique : null);
   return {
-    name: stringValue(identity.displayName),
-    email: stringValue(identity.uniqueName),
-    id: stringValue(identity.id),
+    name: stringValue(identity?.displayName) ?? name,
+    email: formatted?.[2]?.trim() ?? (unique?.includes("@") ? unique : null),
+    id: stringValue(identity?.id),
   };
 }
 

@@ -1,3 +1,4 @@
+import { SUPPORT_ANALYSTS } from "../config/supportAnalysts";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
@@ -312,16 +313,6 @@ type ProductivityDrilldown = {
    Caso existam outros nomes na API, eles serão adicionados
    automaticamente aos filtros.
 ===================================================== */
-
-const SUPPORT_ANALYSTS = [
-  "ALAN KARDEK DA SILVA BARROS NETO",
-  "DÉBORA DAL CORREIA",
-  "DIEGO OLIVEIRA ARANTES",
-  "LUIZ ANTÔNIO COSTA CUNHA",
-  "RENAN BRENO CARVALHO",
-  "TAYSON ALVES DE ARAUJO",
-  "THIAGO DE LIMA MACHADO",
-] as const;
 
 const KNOWN_SQUADS = [
   "Suporte SIMER BDS",

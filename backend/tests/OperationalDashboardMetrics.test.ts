@@ -9,11 +9,11 @@ test("resolutions include older entries even when reopened later", () => {
   assert.equal(result.resolved.length, 2);
   assert.equal(result.backlog.length, 1);
 });
-test("SLA includes measured service requests and reports missing evidence", () => {
-  const result = calculateTimestampSla([{ category: "Solicitação de serviço", dueDate: "2026-10-05", resolvedDate: "2026-10-04" }, { category: "Adequação", dueDate: "2026-10-05", resolvedDate: "2026-10-06" }, { resolvedDate: "2026-10-04" }], "solution");
-  assert.equal(result.measured, 2);
+test("SLA de solução exclui adequações e solicitações e mantém problemas sem medição", () => {
+  const result = calculateTimestampSla([{ category: "Solicitação de serviço", dueDate: "2026-10-05", resolvedDate: "2026-10-04" }, { category: "Adequação", dueDate: "2026-10-05", resolvedDate: "2026-10-06" }, { category: "Problema", dueDate: "2026-10-04", resolvedDate: "2026-10-04" }, { resolvedDate: "2026-10-04" }], "solution");
+  assert.equal(result.measured, 1);
   assert.equal(result.unmeasured, 1);
-  assert.equal(result.percentage, 50);
+  assert.equal(result.percentage, 100);
 });
 
 test("pending period includes only public open tickets created inside selected range", () => {

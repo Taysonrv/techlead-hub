@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import {
   defaultWeeklyQualitySchedule, indexWeeklyQualityRecipients, isWeeklyQualityTime, nextQualityDate,
-  weeklyQualityDays, weeklyQualityTimeZone, weeklyQualityWindow,
+  qualityCalendarDate, weeklyQualityDays, weeklyQualityTimeZone, weeklyQualityWindow,
   type WeeklyQualityIssue, type WeeklyQualityItem, type WeeklyQualitySchedule,
 } from "../domain/WeeklyQualityRules";
 import { canAccessRoutine } from "../middlewares/roleMiddleware";
@@ -51,10 +51,36 @@ export class WeeklyQualityReviewService {
     return this.scheduleStatus(true);
   }
 
+  async setPersonalSchedule(userId: number, schedule: WeeklyQualitySchedule | null) {
+    if (schedule) {
+      await this.db.weeklyQualityPersonalSchedule.upsert({
+        where: { userId }, create: { userId, ...schedule }, update: schedule,
+      });
+    } else {
+      await this.db.weeklyQualityPersonalSchedule.deleteMany({ where: { userId } });
+    }
+    return this.personalScheduleStatus(userId);
+  }
+
+  async personalScheduleStatus(userId: number, now = new Date()) {
+    const [personal, team, receipt] = await Promise.all([
+      this.db.weeklyQualityPersonalSchedule.findUnique({ where: { userId } }),
+      this.scheduleStatus(false, now),
+      this.db.weeklyQualityReviewDigest.findFirst({ where: { userId }, orderBy: { scheduledDate: "desc" } }),
+    ]);
+    const schedule = personal ?? team;
+    const window = weeklyQualityWindow(now, schedule.time, schedule.days);
+    const candidate = personal ? window.due ?? window.next : team.nextDate && new Date(team.nextDate);
+    const next = candidate && receipt && receipt.scheduledDate >= candidate
+      ? nextQualityDate(receipt.scheduledDate, schedule.days, 1) : candidate;
+    return { enabled: schedule.enabled, days: schedule.days, time: schedule.time, timeZone: weeklyQualityTimeZone,
+      inherited: !personal, nextDate: schedule.enabled && next ? dateKey(next) : null };
+  }
+
   async scheduleStatus(includeTeam: boolean, now = new Date()) {
     const [schedule, lastRun] = await Promise.all([
       this.readSchedule(),
-      this.db.weeklyQualityReviewRun.findFirst({ orderBy: { scheduledDate: "desc" } }),
+      this.db.weeklyQualityReviewRun.findFirst({ where: { teamProcessed: true }, orderBy: { scheduledDate: "desc" } }),
     ]);
     const window = weeklyQualityWindow(now, schedule.time, schedule.days);
     const due = window.due && (!lastRun || lastRun.scheduledDate < window.due) ? window.due : null;
@@ -105,60 +131,75 @@ export class WeeklyQualityReviewService {
     };
   }
 
+  private async dueRecipients(db: Prisma.TransactionClient | typeof prisma, now: Date) {
+    const day = qualityCalendarDate(now).date;
+    const [team, run, personal, receipts] = await Promise.all([
+      this.readSchedule(db),
+      db.weeklyQualityReviewRun.findUnique({ where: { scheduledDate: day }, select: { teamProcessed: true } }),
+      db.weeklyQualityPersonalSchedule.findMany({ where: { user: { active: true, approvalStatus: "APPROVED" } } }),
+      db.weeklyQualityReviewDigest.findMany({ where: { scheduledDate: day }, select: { userId: true } }),
+    ]);
+    const sent = new Set(receipts.map(row => row.userId));
+    const overrides = new Set(personal.map(row => row.userId));
+    const teamDue = !run?.teamProcessed && team.enabled && Boolean(weeklyQualityWindow(now, team.time, team.days).due);
+    const personalDue = new Set(personal.filter(row => !sent.has(row.userId) && row.enabled
+      && weeklyQualityWindow(now, row.time, row.days).due).map(row => row.userId));
+    return { day, teamDue, overrides, personalDue, sent };
+  }
+
   async publishIfDue(now = new Date()) {
-    const schedule = await this.readSchedule();
-    if (!schedule.enabled) return null;
-    const { due } = weeklyQualityWindow(now, schedule.time, schedule.days);
-    if (!due || await this.db.weeklyQualityReviewRun.findUnique({
-      where: { scheduledDate: due }, select: { scheduledDate: true },
-    })) return null;
-
+    const due = await this.dueRecipients(this.db, now);
+    if (!due.teamDue && !due.personalDue.size) return null;
     const [items, recipientId] = await Promise.all([this.quality.weeklyReviewItems(now), this.resolveRecipients()]);
-    const digests = new Map<number, { pendingItems: number; issues: number }>();
-    let undeliverable = 0;
-    let issues = 0;
-    for (const item of items) {
-      const userId = recipientId(item.owner);
-      issues += item.issues.length;
-      if (userId === null) {
-        undeliverable++;
-        continue;
+    return this.db.$transaction(async tx => {
+      // Coordena os workers do navegador e do desktop que utilizam o mesmo banco.
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(81294017)`;
+      const { day, teamDue, overrides, personalDue, sent } = await this.dueRecipients(tx, now);
+      if (!teamDue && !personalDue.size) return null;
+      const counts = new Map<number, { pendingItems: number; issues: number }>();
+      // A verificação sem pendências também encerra a agenda pessoal daquele dia.
+      for (const id of personalDue) counts.set(id, { pendingItems: 0, issues: 0 });
+      let undeliverable = 0, pendingItems = 0, issues = 0;
+      for (const item of items) {
+        const userId = recipientId(item.owner);
+        if (userId === null) {
+          if (!teamDue) continue;
+          undeliverable++;
+        } else {
+          if (sent.has(userId) || !(personalDue.has(userId) || (teamDue && !overrides.has(userId)))) continue;
+          const entry = counts.get(userId) ?? { pendingItems: 0, issues: 0 };
+          entry.pendingItems++;
+          entry.issues += item.issues.length;
+          counts.set(userId, entry);
+        }
+        pendingItems++;
+        issues += item.issues.length;
       }
-      const digest = digests.get(userId) ?? { pendingItems: 0, issues: 0 };
-      digest.pendingItems++;
-      digest.issues += item.issues.length;
-      digests.set(userId, digest);
-    }
-    const review = {
-      scheduledDate: due, publishedAt: now, pendingItems: items.length, issues, undeliverable, notifiedUsers: digests.size,
-    };
-
-    return this.db.$transaction(async transaction => {
-      const current = await this.readSchedule(transaction);
-      if (!current.enabled || !weeklyQualityWindow(now, current.time, current.days).due) return null;
-      // A data é única. Registrar a rodada e seus destinatários na mesma transação
-      // permite reprocessar uma falha sem publicar duas vezes em servidores paralelos.
-      const claimed = await transaction.weeklyQualityReviewRun.createMany({ data: [review], skipDuplicates: true });
-      if (!claimed.count) return null;
-      if (digests.size) await transaction.weeklyQualityReviewDigest.createMany({
-        data: [...digests].map(([userId, counts]) => ({ scheduledDate: due, userId, ...counts })),
+      const notifiedUsers = [...counts.values()].filter(entry => entry.pendingItems > 0).length;
+      const review = { scheduledDate: day, publishedAt: now, pendingItems, issues, notifiedUsers, undeliverable };
+      await tx.weeklyQualityReviewRun.upsert({
+        where: { scheduledDate: day }, create: { ...review, teamProcessed: teamDue },
+        update: { publishedAt: now, ...(teamDue ? { teamProcessed: true } : {}),
+          pendingItems: { increment: pendingItems }, issues: { increment: issues },
+          notifiedUsers: { increment: notifiedUsers }, undeliverable: { increment: undeliverable } },
+      });
+      if (counts.size) await tx.weeklyQualityReviewDigest.createMany({
+        data: [...counts].map(([userId, entry]) => ({ ...entry, userId, scheduledDate: day, publishedAt: now })),
       });
       return review;
     });
   }
 
   async recentDigestsForUser(userId: number, now = new Date()) {
-    const since = new Date(now.getTime() - 7 * dayMs);
-    return this.db.weeklyQualityReviewDigest.findMany({
-      where: { userId, run: { publishedAt: { gt: since } } },
-      orderBy: { scheduledDate: "desc" },
-      take: 7,
-      select: {
-        scheduledDate: true, pendingItems: true, issues: true,
-        run: { select: { publishedAt: true } },
-      },
+    const latest = await this.db.weeklyQualityReviewDigest.findFirst({
+      where: { userId, pendingItems: { gt: 0 }, publishedAt: { gt: new Date(now.getTime() - 7 * dayMs) } },
+      orderBy: { scheduledDate: "desc" }, select: { scheduledDate: true, publishedAt: true },
     });
+    if (!latest) return [];
+    const current = await this.forUser(userId, 1);
+    return current.pendingItems ? [{ ...latest, pendingItems: current.pendingItems, issues: current.issues }] : [];
   }
+
 }
 
 export const weeklyQualityReviewService = new WeeklyQualityReviewService();

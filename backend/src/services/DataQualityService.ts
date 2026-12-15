@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { normalizeOperationalText } from "../domain/OperationalLifecycleRules";
 import {
-  hasOverdueCustomerReturn, hasQualityDeliveryVersion, hasQualityField, isQualitySupportTask,
+  linkedTaskIsActive, hasOverdueCustomerReturn, hasQualityDeliveryVersion, hasQualityField, isQualitySupportTask,
   overdueQualityFirstResponse, qualityClientKey, qualityLastMovement, qualityRecordedHistory,
   qualityTaskActive, qualityTaskCompleted, qualityTicketFinalized, qualityTicketIsWaiting, qualityTicketOpen,
 } from "../domain/OperationalQualityEvidence";
@@ -10,7 +10,7 @@ import {
   criticalQualityIssues, matchesQualityScope, operationalQualityHistoryScope,
   qualityDimensions, qualityHistoryCells, qualityTrendPoint,
 } from "../domain/OperationalQualityHistory";
-import { resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS } from "../domain/OperationalScope";
+import { resolveSimerClient, scopedAzureWhere, scopedTicketWhere, PRODUCTION_CLIENTS, SUPPORT_ANALYSTS } from "../domain/OperationalScope";
 import { SIMER_SERVICE_CATALOG, suggestSimerService } from "../domain/SimerServiceCatalog";
 import { groupWeeklyQualityItems, qualityCalendarDate, weeklyQualityIssues, type WeeklyQualityIssue } from "../domain/WeeklyQualityRules";
 import { reviewTicketClassification } from "./TicketClassificationReview";
@@ -18,14 +18,14 @@ import { reviewTicketClassification } from "./TicketClassificationReview";
 const qualityIssues = [...weeklyQualityIssues, "completedWithoutVersion"] as const;
 type QualityIssue = typeof qualityIssues[number];
 const filters = {
-  clients: [...SIMER_CLIENTS],
+  clients: [...PRODUCTION_CLIENTS],
   users: [...SUPPORT_ANALYSTS],
   types: ["Correção Clientes", "Evolução", "APOIO"],
 };
 
 const ticketSelect = {
-  id: true, movideskId: true, subject: true, taskNumber: true, taskType: true, ticketType: true, createdDate: true,
-  status: true, baseStatus: true, client: true, owner: true, category: true, cause: true, reason: true,
+  id: true, movideskId: true, subject: true, taskNumber: true, taskStatus: true, taskType: true, ticketType: true, createdDate: true,
+  status: true, baseStatus: true, justification: true, client: true, owner: true, category: true, cause: true, reason: true,
   service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
   deliveredVersion: true, lastActionDate: true, lastUpdate: true, reopenedDate: true, rawData: true,
   firstResponseDate: true, slaRealResponseDate: true, firstResponseDueDate: true, slaResponseDueDate: true, responseSlaIndicator: true, slaPaused: true,
@@ -305,7 +305,7 @@ export class DataQualityService {
       const add = (issue: WeeklyQualityIssue, evidence: string, details?: Partial<Sample>) =>
         occurrences[issue].push({ ...selectedTask, ...details, dimensions, evidence });
 
-      if (development && !open && qualityTaskActive(development.state)
+      if (development && !open && linkedTaskIsActive(ticket, development)
         && hasExclusiveTicketFlow(development, ticket, ticketByTask.get(development.id) ?? [])) {
         add("ticketClosedTaskOpen", `Atendimento ${ticket.status} e Tarefa #${development.id} em ${development.state}.`);
       }

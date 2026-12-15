@@ -7,7 +7,7 @@ import { SUPPORT_ANALYSTS } from "../src/domain/OperationalScope";
 import { AzureDevOpsSyncScheduler } from "../src/jobs/AzureDevOpsSyncScheduler";
 import { TeamsWorkflowScheduler } from "../src/jobs/TeamsWorkflowScheduler";
 import { AzureDevOpsService } from "../src/services/AzureDevOpsService";
-import { AZURE_WORK_ITEM_FIELDS } from "../src/services/AzureWorkItemMapper";
+import { AZURE_WORK_ITEM_FIELDS, mapAzureWorkItem } from "../src/services/AzureWorkItemMapper";
 import { enqueueSupportTaskReturnedToRegistro } from "../src/services/TeamsWorkflowEvents";
 import type { TeamsWorkflowOutboxDelegate, TeamsWorkflowOutboxRow } from "../src/services/TeamsWorkflowOutboxClient";
 
@@ -51,9 +51,9 @@ function setting(key: string, value: string) {
   return { key, value: ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"), data.toString("base64")].join(":") };
 }
 
-test("ciclo Azure sem usuário enfileira APOIOs e correções dos quatro analistas e envia com o fluxo ativo", async t => {
+test("ciclo Azure sem usuário enfileira APOIOs e correções dos cinco analistas e envia com o fluxo ativo", async t => {
   setEnv(t, config);
-  const creators = ["Alan Neto", "Renan Sousa", "Tayson Araujo", "Luiz Antonio"];
+  const creators = ["Alan Neto", "Renan Sousa", "Tayson Araujo", "Luiz Cunha", "André Dias"];
   const eligible = creators.flatMap(name => ["APOIO", "Correção Clientes"].map(type => ({ name, type, ticketId: 98_001 })));
   const ineligible = [
     ...[SUPPORT_ANALYSTS[1], SUPPORT_ANALYSTS[2], SUPPORT_ANALYSTS[6], "Pessoa de outra equipe"].map(name => ({ name, type: "APOIO", ticketId: 98_001 })),
@@ -67,8 +67,11 @@ test("ciclo Azure sem usuário enfileira APOIOs e correções dos quatro analist
       "System.WorkItemType": type,
       "System.Title": "Tarefa simulada",
       "System.State": "Registro",
-      "System.CreatedBy": { displayName: name },
-      "System.CreatedDate": "2026-12-04T12:02:00Z",
+      "System.CreatedBy": name === "Luiz Cunha" ? { uniqueName: "Luiz Cunha <luiz@example.invalid>" }
+        : name === "André Dias" ? "André Dias <andre@example.invalid>" : { displayName: name },
+      // Luiz abriu a tarefa antes da janela; o número Movidesk só veio nesta revisão.
+      "System.CreatedDate": name === "Luiz Cunha" ? "2026-12-01T09:00:00Z" : "2026-12-04T12:02:00Z",
+      "System.ChangedDate": "2026-12-04T12:02:00Z",
       [AZURE_WORK_ITEM_FIELDS.movideskTicket]: ticketId,
     },
   }));
@@ -88,12 +91,23 @@ test("ciclo Azure sem usuário enfileira APOIOs e correções dos quatro analist
     return { id: 3, batch: "test-azure-scheduled" };
   });
   mockPrismaMethod(t, prisma.azureSyncRun, "update", async () => ({}));
-  mockPrismaMethod(t, prisma.azureWorkItem, "findMany", async () => []);
+  const alreadyImported = items.filter(item => item.fields["System.CreatedBy"] &&
+    typeof item.fields["System.CreatedBy"] === "object" && "uniqueName" in item.fields["System.CreatedBy"]);
+  // O primeiro item já foi importado por uma carga sem envio de eventos.
+  const manualImport = mapAzureWorkItem(items[0]!, 2);
+  mockPrismaMethod(t, prisma.azureWorkItem, "findMany", async () => [
+    manualImport,
+    ...alreadyImported.map(item => ({
+      id: item.id, revision: 0, createdByName: "Luiz Cunha", movideskTicket: null,
+      state: "Registro", azureChangedAt: new Date("2026-12-01T09:00:00Z"),
+    })),
+  ]);
 
   const queued: Array<{ eventKey: string; eventType: string; payload: Prisma.JsonObject; movideskId: number; azureWorkItemId: number }> = [];
   const tx = {
     $queryRaw: async () => [{ acquired: true }],
-    azureWorkItem: { create: async () => ({}) },
+    $executeRaw: async () => 1,
+    azureWorkItem: { create: async () => ({}), update: async () => ({}) },
     ticket: { findUnique: async () => ({ client: "Cliente de teste" }) },
     teamsWorkflowOutbox: { createMany: async ({ data, skipDuplicates }: { data: typeof queued; skipDuplicates: boolean }) => {
       assert.equal(skipDuplicates, true);
@@ -101,12 +115,14 @@ test("ciclo Azure sem usuário enfileira APOIOs e correções dos quatro analist
       return { count: data.length };
     } },
   };
+  mockPrismaMethod(t, prisma.ticket, "findUnique", tx.ticket.findUnique);
+  mockPrismaMethod(t, prisma.teamsWorkflowOutbox, "createMany", tx.teamsWorkflowOutbox.createMany);
   mockPrismaMethod(t, prisma, "$transaction", async (run: (transaction: typeof tx) => Promise<unknown>) => run(tx));
   const request = t.mock.method(globalThis, "fetch", async (url: URL, { body }: RequestInit) => {
     assert.equal(url.href, workflowUrl);
     const card = JSON.parse(String(body));
     assert.equal(card.body[0].text, "Nova task do Suporte SIMER");
-    assert.match(JSON.stringify(card.body), /Luiz Antonio/);
+    assert.match(JSON.stringify(card.body), /Luiz Cunha/);
     return new Response(null, { status: 202 });
   });
 
@@ -116,7 +132,7 @@ test("ciclo Azure sem usuário enfileira APOIOs e correções dos quatro analist
   assert.deepEqual(queued.map(row => row.payload.creator), eligible.map(({ name }) => name));
   assert.equal(request.mock.callCount(), 0);
 
-  const luiz = queued.find(row => row.payload.creator === "Luiz Antonio")!;
+  const luiz = queued.find(row => row.payload.creator === "Luiz Cunha")!;
   const candidate: TeamsWorkflowOutboxRow = {
     ...luiz, id: "queued-sample", status: "PENDING", attempts: 0, lockedUntil: null,
     createdAt: new Date(), nextAttemptAt: new Date(),
@@ -144,7 +160,7 @@ test("ciclo Azure sem usuário enfileira APOIOs e correções dos quatro analist
   assert.equal(settings.mock.callCount(), 3);
 });
 
-test("retorno a Registro aceita os quatro autores com vínculo Movidesk", async t => {
+test("retorno a Registro aceita os cinco autores com vínculo Movidesk", async t => {
   setEnv(t, { TEAMS_AZURE_TASK_REGISTRO_ENABLED: "true" });
   const keys: string[] = [];
   const tx = {
@@ -159,5 +175,6 @@ test("retorno a Registro aceita os quatro autores com vínculo Movidesk", async 
   await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, id: 885, createdByName: SUPPORT_ANALYSTS[1] });
   await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, id: 886, workItemType: "Evolução", createdByName: "Luiz Antônio" });
   await enqueueSupportTaskReturnedToRegistro(tx, "Registro", { ...task, id: 887, createdByName: "Alan Neto" });
-  assert.deepEqual(keys, ["azure-task-registro:881:r3", "azure-task-registro:882:r3", "azure-task-registro:883:r3", "azure-task-registro:884:r3"]);
+  await enqueueSupportTaskReturnedToRegistro(tx, "Em atendimento", { ...task, id: 888, createdByName: "André Dias" });
+  assert.deepEqual(keys, ["azure-task-registro:881:r3", "azure-task-registro:882:r3", "azure-task-registro:883:r3", "azure-task-registro:884:r3", "azure-task-registro:888:r3"]);
 });

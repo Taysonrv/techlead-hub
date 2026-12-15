@@ -1,3 +1,4 @@
+import { parsePortfolio } from "../domain/OperationalScope";
 import type {
   Request,
   Response,
@@ -732,10 +733,9 @@ export class AzureWorkItemController {
           });
       }
 
-      const result =
-        await this.service.getById(
-          id,
-        );
+      const phase = parsePortfolio(req.query.portfolio);
+      if (!phase) return res.status(400).json({ error: "Carteira inválida." });
+      const result = await this.service.getById(id, phase);
 
       if (!result) {
         return res

@@ -15,9 +15,8 @@ export function ConversationListSearch({ value, onChange }: Props) {
         sx={{ "& .MuiOutlinedInput-root": { borderRadius: 5, bgcolor: "action.hover", "& fieldset": { borderColor: "transparent" }, "&:hover fieldset": { borderColor: "divider" } } }}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        placeholder="Pesquisar pessoas ou canais"
-        slotProps={{ input: { startAdornment: <SearchOutlined sx={{ mr: .7, fontSize: 18, color: "text.secondary" }} /> } }}
-        aria-label="Buscar conversa"
+        placeholder="Pessoa, canal ou nº do registro"
+        slotProps={{ htmlInput: { "aria-label": "Buscar conversa" }, input: { startAdornment: <SearchOutlined sx={{ mr: .7, fontSize: 18, color: "text.secondary" }} /> } }}
       />
     </Box>
   );

@@ -19,7 +19,7 @@ export type CoordinationFilterValues = CoordinationRange & {
 
 export const defaultCoordinationClient = "BOM JESUS COOPERATIVA AGROINDUSTRIAL - LAPA-PR";
 export const allCoordinationClients = "__ALL__";
-export const coordinationClientLabel = (client: string) => client === allCoordinationClients ? "Todos os clientes da carteira SIMER" : client;
+export const coordinationClientLabel = (client: string) => client === allCoordinationClients ? "Todos os clientes em produção" : client;
 
 const dayMs = 86_400_000;
 const brasiliaOffsetMs = 3 * 3_600_000;

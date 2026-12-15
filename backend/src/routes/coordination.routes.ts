@@ -1,3 +1,4 @@
+import { parsePortfolio } from "../domain/OperationalScope";
 import { Router } from "express";
 import { bomJesusReport, clientExecutiveReport, DEFAULT_EXECUTIVE_CLIENT, EXECUTIVE_CLIENT_CATALOG, resolveExecutiveClient, ALL_EXECUTIVE_CLIENTS, ALL_EXECUTIVE_CLIENTS_LABEL } from "../services/BomJesusReportService";
 import { createBomJesusExecutiveWorkbook } from "../services/BomJesusExecutiveWorkbook";
@@ -164,7 +165,9 @@ coordinationRoutes.get("/integration-health", async (req: AuthenticatedRequest, 
 coordinationRoutes.get("/csat", async (req: AuthenticatedRequest, res) => {
   try {
     const days = Number(req.query.days ?? 180);
-    res.json(await coordinationService.csatOverview(Number.isFinite(days) ? days : 180, ...coordinationDates(req)));
+    const phase = parsePortfolio(req.query.portfolio);
+    if (!phase) return res.status(400).json({ error: "Carteira inválida." });
+    res.json(await coordinationService.csatOverview(Number.isFinite(days) ? days : 180, ...coordinationDates(req), phase));
   } catch (error) {
     console.error("[coordination] Falha na análise CSAT:", error);
     res.status(500).json({ error: "Não foi possível gerar a análise de CSAT." });
@@ -194,7 +197,9 @@ coordinationRoutes.get("/csat/details", async (req: AuthenticatedRequest, res) =
 coordinationRoutes.get("/sla-investigation/:ticketId", async (req:AuthenticatedRequest,res)=>{
  try {
   const tier=req.query.tier==="VIP"?"VIP":"PADRAO";
-  const result=await new SlaInvestigationService().byTicket(Number(req.params.ticketId),tier);
+  const phase = parsePortfolio(req.query.portfolio);
+  if (!phase) return res.status(400).json({ error: "Carteira inválida." });
+  const result=await new SlaInvestigationService().byTicket(Number(req.params.ticketId),tier,phase);
   if(result.status!==200) return res.status(result.status).json({message:result.message});
   return res.json(result);
  }catch(error){console.error("[sla-investigation] Erro de análise:",error);return res.status(500).json({message:"Não foi possível investigar o SLA deste atendimento."});}
@@ -205,7 +210,9 @@ coordinationRoutes.get("/sla-development", async (req: AuthenticatedRequest, res
     const days = Number(req.query.days ?? 180);
     const startDate = typeof req.query.startDate === "string" ? req.query.startDate : undefined;
     const endDate = typeof req.query.endDate === "string" ? req.query.endDate : undefined;
-    res.json(await coordinationService.slaDevelopmentFlow(Number.isFinite(days) ? days : 180, startDate, endDate));
+    const phase = parsePortfolio(req.query.portfolio);
+    if (!phase) return res.status(400).json({ error: "Carteira inválida." });
+    res.json(await coordinationService.slaDevelopmentFlow(Number.isFinite(days) ? days : 180, startDate, endDate, phase));
   } catch (error) {
     console.error("[coordination] Falha na análise SLA x desenvolvimento:", error);
     res.status(500).json({ error: "Não foi possível gerar a análise SLA x desenvolvimento." });

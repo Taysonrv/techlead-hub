@@ -102,29 +102,36 @@ test("a fila pessoal usa os mesmos destinatários e publica uma vez por dia sele
     { ...template, id: 3, owner: "Responsável sem conta", issues: ["withoutCategory"] },
   ];
   let config: { enabled: boolean; time: string; days?: number[] } = { enabled: true, time: "09:00" };
-  const recorded = new Set<number>();
-  const digests: unknown[] = [];
-  type StoreData = Array<{ scheduledDate: Date }>;
+  const recorded = new Map<number, boolean>();
+  type Receipt = { scheduledDate: Date; userId: number; pendingItems: number; issues: number; publishedAt: Date };
+  const digests: Receipt[] = [];
+  const personal = new Map<number, { userId: number; enabled: boolean; time: string; days: number[] }>();
+  let serial = Promise.resolve<unknown>(null);
   const store = {
     systemSetting: { findUnique: async () => ({ value: JSON.stringify(config) }) },
     user: { findMany: async () => [
       { id: 1, name: "Tayson Araújo", movideskOwnerName: null, role: "ADMIN", permissions: null },
       { id: 2, name: SUPPORT_ANALYSTS[0], movideskOwnerName: null, role: "ANALISTA", permissions: ["data-quality"] },
     ] },
+    $queryRaw: async () => [],
+    weeklyQualityPersonalSchedule: { findMany: async () => [...personal.values()],
+      findUnique: async ({where}: {where:{userId:number}}) => personal.get(where.userId) ?? null,
+    },
     weeklyQualityReviewRun: {
-      findUnique: async ({ where }: { where: { scheduledDate: Date } }) => recorded.has(where.scheduledDate.getTime()),
-      findFirst: async () => recorded.size ? { scheduledDate: new Date(Math.max(...recorded)) } : null,
-      createMany: async ({ data }: { data: StoreData }) => {
-        const key = data[0].scheduledDate.getTime();
-        if (recorded.has(key)) return { count: 0 };
-        recorded.add(key);
-        return { count: 1 };
+      findUnique: async ({where}: {where:{scheduledDate:Date}}) => ({teamProcessed:recorded.get(+where.scheduledDate) ?? false}),
+      findFirst: async () => recorded.size ? { scheduledDate: new Date(Math.max(...recorded.keys())) } : null,
+      upsert: async ({create}: {create:{scheduledDate:Date;teamProcessed:boolean}}) => {
+        recorded.set(+create.scheduledDate, recorded.get(+create.scheduledDate) || create.teamProcessed);
       },
     },
     weeklyQualityReviewDigest: {
-      createMany: async ({ data }: { data: StoreData }) => { digests.push(...data); },
+      findMany: async ({where}: {where:{scheduledDate:Date}}) => digests.filter(x=>+x.scheduledDate === +where.scheduledDate),
+      findFirst: async ({where}: {where:{userId:number}}) => digests.filter(x=>x.userId===where.userId).at(-1),
+      createMany: async ({data}: {data:Receipt[]}) => { digests.push(...data); },
     },
-    $transaction: async <T>(run: (database: unknown) => Promise<T>) => run(store),
+    $transaction: <T>(run: (database: unknown) => Promise<T>) => {
+      const result = serial.then(() => run(store)); serial = result; return result;
+    },
   };
   const service = new WeeklyQualityReviewService(store as unknown as typeof prisma, { weeklyReviewItems: async () => items });
   assert.equal(await service.publishIfDue(new Date("2026-12-04T11:00:00Z")), null);
@@ -137,7 +144,7 @@ test("a fila pessoal usa os mesmos destinatários e publica uma vez por dia sele
   assert.equal(published?.notifiedUsers, 2);
   assert.equal(published?.undeliverable, 1);
   assert.equal(published?.issues, 4);
-  assert.deepEqual(digests, [
+  assert.deepEqual(digests.map(({publishedAt, ...counts})=>counts), [
     { scheduledDate: new Date("2026-12-04"), userId: 1, pendingItems: 1, issues: 2 },
     { scheduledDate: new Date("2026-12-04"), userId: 2, pendingItems: 1, issues: 1 },
   ]);
@@ -154,6 +161,24 @@ test("a fila pessoal usa os mesmos destinatários e publica uma vez por dia sele
   assert.equal(await service.publishIfDue(wednesday), null);
   assert.equal(recorded.size, 3);
   assert.equal(digests.length, 6);
+
+  const fridayMorning = new Date("2026-12-11T12:00:00Z");
+  const fridayLater = new Date("2026-12-11T14:00:00Z");
+  config.days = [5];
+  personal.set(2,{userId:2,enabled:true,days:[5],time:"11:00"});
+  assert.equal((await service.publishIfDue(fridayMorning))?.notifiedUsers,1);
+  assert.equal(digests.at(-1)?.userId,1);
+  assert.equal((await service.personalScheduleStatus(2,fridayMorning)).nextDate,"2026-12-11");
+  assert.equal((await service.publishIfDue(fridayLater))?.notifiedUsers,1);
+  assert.equal(digests.at(-1)?.publishedAt,fridayLater);
+  assert.equal(await service.publishIfDue(fridayLater),null);
+  assert.equal((await service.personalScheduleStatus(2,fridayLater)).nextDate,"2026-12-18");
+  personal.set(2,{userId:2,enabled:false,days:[5],time:"11:00"});
+  assert.equal((await service.personalScheduleStatus(2,fridayLater)).nextDate,null);
+  assert.equal((await service.publishIfDue(new Date("2026-12-18T15:00:00Z")))?.notifiedUsers,1);
+  assert.equal(digests.at(-1)?.userId,1);
+  personal.delete(2);
+  assert.equal((await service.personalScheduleStatus(2,fridayLater)).inherited,true);
   assert.deepEqual((await service.forUser(1, 1)).items.map(item => item.id), [1]);
   assert.deepEqual((await service.forUser(2, 1)).items.map(item => item.id), [2]);
   assert.equal((await service.forUser(3, 1)).pendingItems, 0);
@@ -171,6 +196,25 @@ const sampleTask = {
   workItemType: "Correção Clientes", title: "Correção de teste", state: "Em Andamento", client: SIMER_CLIENTS[0],
   assignedToName: "Desenvolvedor", createdByName: tayson, deliveredVersion: "Não informado", participantMovideskTickets: null,
 };
+
+test("tarefa principal concluída ou cancelada no Movidesk ou Azure sai do card e do lembrete", async t => {
+  const scenarios = [
+    { id:804913, task:26537, movidesk:"3 - CONCLUÍDO", azure:"Em Andamento" },
+    { id:812797, task:27025, movidesk:"4 - CANCELADO", azure:"Registro" },
+    { id:810001, task:27026, movidesk:null, azure:"3 - CONCLUÍDO" },
+    { id:810002, task:27027, movidesk:"Em andamento", azure:"4 – Cancelado" },
+    { id:810003, task:27028, movidesk:"Em andamento", azure:"Em Andamento" },
+  ];
+  stubQuery(t, prisma.ticket, async () => scenarios.map(row => ({...sampleTicket, id:row.id, movideskId:row.id,
+    taskNumber:row.task, taskStatus:row.movidesk, subject:"Caso de teste", status:"Fechado", baseStatus:"Closed"})));
+  stubQuery(t, prisma.azureWorkItem, async () => scenarios.map(row => ({...sampleTask,id:row.task,movideskTicket:row.id,state:row.azure})));
+  stubQuery(t, prisma.dataQualitySnapshot, async () => []);
+  const service = new DataQualityService();
+  const report = await service.analyze({issue:"ticketClosedTaskOpen"}, friday);
+  assert.equal(report.summary.ticketClosedTaskOpen,1);
+  assert.deepEqual(report.samples.map(row=>row.movideskTicket),[810003]);
+  assert.deepEqual((await service.weeklyReviewItems(friday)).filter(row=>row.issues.includes("ticketClosedTaskOpen")).map(row=>row.id),[810003]);
+});
 
 test("valida vínculos pelo universo sincronizado e exige evidência para sinalizar a operação", async t => {
   const tickets = [

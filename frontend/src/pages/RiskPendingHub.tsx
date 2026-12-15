@@ -1,18 +1,23 @@
 import { Box } from "@mui/material";
-import { FactCheckOutlined, WarningAmberOutlined } from "@mui/icons-material";
+import { FactCheckOutlined, ScheduleOutlined, WarningAmberOutlined } from "@mui/icons-material";
 import { useLocation, useNavigate } from "react-router-dom";
-import { HubNavigation } from "../components/HubNavigation";
+import { canAccessRoutine } from "../utils/routineAccess";
+import { HubNavigation, type HubNavigationItem } from "../components/HubNavigation";
 import { Attention } from "./Attention";
 import { DataQuality } from "./DataQuality";
 
-type Section = "risk" | "quality";
+import { SolutionSlaQueue } from "../components/SolutionSlaQueue";
+import { useAuth } from "../context/AuthContext";
+
+type Section = "risk" | "quality" | "sla";
 
 export function RiskPendingHub() {
   const location = useLocation();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const section: Section = location.pathname.endsWith("/qualidade")
     ? "quality"
-    : "risk";
+    : new URLSearchParams(location.search).get("fila") === "sla" ? "sla" : "risk";
 
   return (
     <Box sx={{ minWidth: 0 }}>
@@ -24,24 +29,25 @@ export function RiskPendingHub() {
           navigate(
             value === "quality"
               ? "/pendencias-riscos/qualidade"
-              : "/pendencias-riscos",
+              : value === "sla" ? "/pendencias-riscos?fila=sla" : "/pendencias-riscos",
           )
         }
-        items={[
+        items={([
           {
             value: "risk",
             label: "Riscos operacionais",
             icon: <WarningAmberOutlined fontSize="small" />,
           },
+          { value: "sla", label: "SLA de solução", icon: <ScheduleOutlined fontSize="small" /> },
           {
             value: "quality",
             label: "Qualidade dos dados",
             icon: <FactCheckOutlined fontSize="small" />,
           },
-        ]}
+        ] satisfies HubNavigationItem<Section>[]).filter(item => user && canAccessRoutine(user, item.value === "quality" ? "data-quality" : "attention"))}
       />
 
-      {section === "quality" ? <DataQuality /> : <Attention />}
+      {section === "quality" ? <DataQuality /> : section === "sla" ? <SolutionSlaQueue key={user?.id} /> : <Attention />}
     </Box>
   );
 }

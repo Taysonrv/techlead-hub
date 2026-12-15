@@ -1,6 +1,9 @@
 export type CalculatedSlaKind = "response" | "solution";
 
 export type CalculatedSlaTicket = {
+  baseStatus?: string | null;
+  status?: string | null;
+  canceledDate?: string | null;
   category?: string | null;
   firstResponseDueDate?: string | null;
   firstResponseDate?: string | null;
@@ -35,11 +38,14 @@ export function calculateTimestampSla<T extends CalculatedSlaTicket>(
   const unmeasuredTickets: T[] = [];
 
   tickets.forEach((ticket) => {
+    const category = (ticket.category ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+    if (kind === "solution" && ["adequacao", "solicitacao", "solicitacao de servico"].includes(category)) return;
+    if (kind === "response" && (ticket.canceledDate || /cancel/i.test(ticket.baseStatus ?? "") || /cancel/i.test(ticket.status ?? ""))) return;
     const due = parseDate(kind === "response" ? ticket.firstResponseDueDate : ticket.dueDate);
     const completed = parseDate(
       kind === "response"
         ? ticket.firstResponseDate
-        : ticket.resolvedDate ?? ticket.closedDate,
+        : ticket.resolvedDate,
     );
 
     if (!due || !completed) {

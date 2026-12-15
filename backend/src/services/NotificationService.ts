@@ -1,11 +1,13 @@
 import { Prisma } from "@prisma/client";
 import { filterKnownProblemsToScope } from "./KnownProblemScopeService";
-import { scopedAzureNotificationWhere, scopedAzureWhere, scopedTicketWhere, supportCreatorNames } from "../domain/OperationalScope";
+import { scopedAzureNotificationWhere, scopedAzureWhere, movideskDashboardScope, implementationLinkQuery, supportCreatorNames } from "../domain/OperationalScope";
 import { canAccessRoutine } from "../middlewares/roleMiddleware";
 import { weeklyQualityReviewService } from "./WeeklyQualityReviewService";
 import {
   prisma,
 } from "../database/prisma";
+
+import { slaQueueNotifications, solutionSlaQueue } from "./SolutionSlaAlertService";
 
 export type AppNotification = {
   key: string;
@@ -176,6 +178,7 @@ export class NotificationService {
         where: { id: userId },
         select: {
           name: true,
+          movideskOwnerName: true,
           email: true,
           username: true,
           role: true,
@@ -197,16 +200,18 @@ export class NotificationService {
 
     const relatedTickets =
       await prisma.ticket.findMany({
-        where: scopedTicketWhere({
+        where: {
           AND: [
+            { OR: [movideskDashboardScope(), movideskDashboardScope("implementation")] },
             {
               owner: identityName,
             },
             { isDeleted: false },
             { baseStatus: { in: ["New", "InAttendance", "Stopped"] } },
           ],
-        }),
+        },
         select: {
+          client: true, createdDate: true,
           taskNumber: true,
           movideskId: true,
           subject: true,
@@ -279,7 +284,7 @@ export class NotificationService {
           take: 40,
           select: {
             id: true,
-            workItemType: true,
+            workItemType: true, client:true, azureCreatedAt:true,
             title: true,
             state: true,
             azureChangedAt: true,
@@ -372,7 +377,7 @@ export class NotificationService {
           : `${item.workItemType} atualizada`,
         message: `#${item.id} · ${item.title}`,
         occurredAt,
-        path: `${route}?task=${item.id}`,
+        path: `${route}?task=${item.id}${implementationLinkQuery(item.client,item.azureCreatedAt)}`,
         workItemId: item.id,
       } satisfies AppNotification;
     });
@@ -430,17 +435,18 @@ export class NotificationService {
     }));
 
     const now = new Date();
+    const hasSlaQueue = canAccessRoutine(user, "attention");
     const staleBefore = new Date(now.getTime() - 72 * 60 * 60 * 1_000);
     const operationalAlerts: AppNotification[] = relatedTickets.flatMap((ticket) => {
       const alerts: AppNotification[] = [];
-      if (ticket.dueDate && ticket.dueDate < now) {
+      if ((!hasSlaQueue || implementationLinkQuery(ticket.client, ticket.createdDate)) && ticket.dueDate && ticket.dueDate < now) {
         alerts.push({
           key: `operation:overdue:${ticket.movideskId}:${ticket.dueDate.toISOString().slice(0, 10)}`,
           kind: "OPERATION_ALERT",
           title: "Prazo vencido na sua operação",
           message: `#${ticket.movideskId} · ${ticket.subject}`,
           occurredAt: ticket.dueDate,
-          path: `/tickets?movidesk=${ticket.movideskId}`,
+          path: `/tickets?movidesk=${ticket.movideskId}${implementationLinkQuery(ticket.client,ticket.createdDate)}`,
         });
       }
       if (ticket.lastUpdate && ticket.lastUpdate < staleBefore) {
@@ -451,7 +457,7 @@ export class NotificationService {
           title: "Atendimento sem movimento há 72h",
           message: `#${ticket.movideskId} · ${ticket.subject}`,
           occurredAt,
-          path: `/tickets?movidesk=${ticket.movideskId}`,
+          path: `/tickets?movidesk=${ticket.movideskId}${implementationLinkQuery(ticket.client,ticket.createdDate)}`,
         });
       }
       return alerts;
@@ -477,10 +483,11 @@ export class NotificationService {
       path: "/chat",
     }));
 
-    const [preferences, teamActionNotifications, reviewDigests] = await Promise.all([
+    const [preferences, teamActionNotifications, reviewDigests, slaAlerts] = await Promise.all([
       this.preferences(userId),
       this.teamActionNotificationsForUser(userId, user.name),
       canAccessRoutine(user, "data-quality") ? weeklyQualityReviewService.recentDigestsForUser(userId) : [],
+      hasSlaQueue ? solutionSlaQueue(user, now).then(slaQueueNotifications) : [],
     ]);
     const regularNotifications = [...teamActionNotifications, ...onlineNotifications, ...meetingNotifications, ...knownProblemNotifications, ...operationalAlerts, ...mentionNotifications, ...itemNotifications, ...followedNotifications, ...versionNotifications]
       .filter((item) =>
@@ -495,21 +502,21 @@ export class NotificationService {
       .sort((left, right) =>
         right.occurredAt.getTime() - left.occurredAt.getTime(),
       )
-      .slice(0, 50 - reviewDigests.length);
+      .slice(0, 50 - reviewDigests.length - slaAlerts.length);
 
-    const notifications = [...regularNotifications];
+    const notifications = [...slaAlerts, ...regularNotifications];
     for (const digest of reviewDigests) {
       const date = digest.scheduledDate.toISOString().slice(0, 10);
       notifications.push({
         key: `weekly-quality:${date}`,
         kind: "OPERATION_ALERT",
         title: "Revisão de pendências · Qualidade Operacional",
-        message: `Sua fila tinha ${digest.pendingItems} registro(s) e ${digest.issues} pendência(s) na revisão de ${date.split("-").reverse().join("/")}. Abra para consultar os casos atuais.`,
-        occurredAt: digest.run.publishedAt,
+        message: `Lembrete de ${date.split("-").reverse().join("/")}. Sua fila atual tem ${digest.pendingItems} registro(s) e ${digest.issues} pendência(s).`,
+        occurredAt: digest.publishedAt,
         path: "/pendencias-riscos/qualidade?review=mine",
       });
     }
-    if (reviewDigests.length) notifications.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
+    if (reviewDigests.length || slaAlerts.length) notifications.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
 
     // Read status is needed only for the items sent to the client. Avoid
     // loading a user's entire read-key history on every notification poll.

@@ -30,7 +30,8 @@ export class AnalystProductivityService {
       prisma.movideskTimeAppointment.findMany({
         where: {
           date: { gte: start, lte: end },
-          action: { ticket: { AND: [ticketOperationalScope(), { isDeleted: false }] } },
+          action: { isDeleted: false, ticket: { isDeleted: false } },
+          createdByName: { in: analysts, mode: "insensitive" },
         },
         select: {
           accountedTime: true,

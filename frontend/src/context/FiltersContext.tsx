@@ -10,6 +10,8 @@ import type {
   ReactNode,
 } from "react";
 
+import type { Portfolio } from "../utils/portfolio";
+
 export type PeriodOption =
   | "7d"
   | "30d"
@@ -34,6 +36,8 @@ export const operationalPeriodOptions: ReadonlyArray<readonly [PeriodOption, str
 ];
 
 type FiltersContextData = {
+  portfolio: Portfolio;
+  setPortfolio: (value: Portfolio) => void;
   period: PeriodOption;
   setPeriod: (
     period: PeriodOption
@@ -84,6 +88,7 @@ export function FiltersProvider({
   ] =
     useState("");
 
+  const [portfolio, setPortfolio] = useState<Portfolio>("production");
   const [clients, setClients] = useState<string[]>([]);
   const [analysts, setAnalysts] = useState<string[]>([]);
 
@@ -211,6 +216,7 @@ export function FiltersProvider({
       FiltersContextData
     >(
       () => ({
+        portfolio, setPortfolio,
         period,
         setPeriod,
 
@@ -228,7 +234,7 @@ export function FiltersProvider({
         setAnalysts,
       }),
       [
-        period,
+        portfolio, period,
         startDate,
         endDate,
         effectiveStartDate,

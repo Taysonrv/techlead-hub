@@ -5,6 +5,7 @@ import type { Channel, Presence, RealtimeSnapshot } from "./chatTypes";
 
 type Props = {
   channels: Channel[];
+  drafts: Record<number, string>;
   selectedId: number | null;
   favorites: number[];
   presence: Presence[];
@@ -31,7 +32,7 @@ function relativeTime(value: string) {
   return date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 }
 
-export function ChannelList({ channels, selectedId, favorites, presence, remoteTyping, currentUserId, onSelect, onToggleFavorite }: Props) {
+export function ChannelList({ channels, drafts, selectedId, favorites, presence, remoteTyping, currentUserId, onSelect, onToggleFavorite }: Props) {
   const groupOf = (channel: Channel) => favorites.includes(channel.id) ? "Favoritos" : channel.type === "CONTEXT" ? "Incidentes ativos" : channel.type === "DIRECT" ? "Conversas diretas" : "Equipes";
   const groupedChannels = [...channels].sort((a, b) => groupOrder.indexOf(groupOf(a)) - groupOrder.indexOf(groupOf(b)));
   return (
@@ -46,6 +47,7 @@ export function ChannelList({ channels, selectedId, favorites, presence, remoteT
         const isOnline = channel.type === "DIRECT" ? peerPresence?.effectiveStatus === "ONLINE" : channel.members?.some((member) => presence.find((item) => item.userId === member.user.id)?.effectiveStatus === "ONLINE");
         const preview = typing ? `${typing.name} está digitando...` : latest ? latest.kind === "ATTACHMENT" || latest.content.startsWith("[anexo] ") ? "📎 Arquivo compartilhado" : latest.content.startsWith("[hub-card]") ? "Registro compartilhado" : `${latest.author.id === currentUserId ? "Você: " : ""}${latest.content.replace(/\s+/g, " ")}` : channel.clientName || channel.description || "Comece uma conversa";
         const active = channel.id === selectedId;
+        const draft = !active && drafts[channel.id]?.trim();
         return (
           <Box key={channel.id}>
             {group !== previousGroup && <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", px: 2.25, pt: index ? 2 : 1, pb: .6 }}>
@@ -77,7 +79,7 @@ export function ChannelList({ channels, selectedId, favorites, presence, remoteT
                   {latest && <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, fontSize: ".64rem" }}>{relativeTime(latest.createdAt)}</Typography>}
                 </Stack>
                 <Stack direction="row" spacing={.5} sx={{ alignItems: "center", mt: .35, minWidth: 0 }}>
-                  <Typography noWrap variant="caption" sx={{ flex: 1, color: typing ? "primary.main" : "text.secondary", fontWeight: channel.unread || typing ? 700 : 400, fontSize: ".73rem" }}>{preview}</Typography>
+                  <Typography noWrap variant="caption" sx={{ flex: 1, color: typing ? "primary.main" : "text.secondary", fontWeight: channel.unread || typing ? 700 : 400, fontSize: ".73rem" }}>{draft ? <><Box component="span" sx={{ color: "warning.main", fontWeight: 750 }}>Rascunho · </Box>{draft}</> : preview}</Typography>
                   {channel.unread > 0 && <Box component="span" sx={{ minWidth: 20, height: 20, px: .5, borderRadius: 10, display: "grid", placeItems: "center", bgcolor: "primary.main", color: "primary.contrastText", fontSize: ".66rem", fontWeight: 850 }}>{channel.unread > 99 ? "99+" : channel.unread}</Box>}
                 </Stack>
               </Box>

@@ -4,7 +4,7 @@ import type { AxiosResponse } from "axios";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { AZURE_WORK_ITEM_FIELDS } from "./AzureWorkItemMapper";
-import { resolveSimerClient } from "../domain/OperationalScope";
+import { isSupportTaskCreator, productionStartForClient, resolveProductionClient } from "../domain/OperationalScope";
 import { azureCollection, azureFailure, azureFailureMessage, type AzureFailure } from "./AzureDevOpsResponse";
 import { azureDevOpsConfiguration, createAzureDevOpsClient, AzureDevOpsConfigurationError } from "./AzureDevOpsClient";
 import { resolveCorrectionFields } from "./AzureCorrectionFields";
@@ -104,18 +104,7 @@ export function classifyMonthlyStateMovement(params: {
   };
 }
 
-// Nomes apresentados por System.CreatedBy nas exportações do Azure do time.
-// Mantém a seleção explícita; pertencer à carteira não implica ser criador do time.
-const CORRECTION_TEAM_DISPLAY_NAMES = new Set([
-  "alan neto", "alan kardek da silva barros neto",
-  "renan sousa", "renan breno carvalho",
-  "tayson araujo", "tayson alves de araujo",
-]);
-export function isCorrectionTeamCreator(value: string | null | undefined): boolean {
-  return !!value && CORRECTION_TEAM_DISPLAY_NAMES.has(
-    (identityName(value)??"").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR"),
-  );
-}
+export const isCorrectionTeamCreator = isSupportTaskCreator;
 
 // Reporting pode retornar apenas uniqueName: "Nome <email>". Batch ASOF
 // normalmente retorna displayName; ambas as representações são identidades.
@@ -406,7 +395,7 @@ ASOF '${asOf.toISOString()}'`;
   }
 
   private snapshotKey(month:string) {
-    const scope=createHash("sha256").update(`${process.env.AZURE_DEVOPS_ORGANIZATION??""}/${process.env.AZURE_DEVOPS_PROJECT??""}/support-simer-v2`).digest("hex").slice(0,24);
+    const scope=createHash("sha256").update(`${process.env.AZURE_DEVOPS_ORGANIZATION??""}/${process.env.AZURE_DEVOPS_PROJECT??""}/production-simer-v4`).digest("hex").slice(0,24);
     return `correction-monthly-close:${scope}:${month}`;
   }
 
@@ -606,7 +595,7 @@ ASOF '${asOf.toISOString()}'`;
     }
     const [savedClosing,currentItems]=await Promise.all([savedClosingPromise,currentPromise]);
     const archivedRows=new Map((savedClosing?.rows??[]).map(row=>[row.id,row]));
-    const current=currentItems.filter(item=>!!resolveSimerClient(item.client)&&isCorrectionTeamCreator(item.createdByName));
+    const current=currentItems.filter(item=>!!resolveProductionClient(item.client)&&isCorrectionTeamCreator(item.createdByName));
     const revisionIds=revisions
       .map(revision=>Number(revision.id??revision.fields?.["System.Id"]))
       .filter((id):id is number=>Number.isSafeInteger(id)&&id>0);
@@ -669,7 +658,7 @@ ASOF '${asOf.toISOString()}'`;
       const f=snapshot.fields??{};
       if(!isCorrectionTeamCreator(identityName(f["System.CreatedBy"]))) return false;
       if(!text(f[fields.client])) return true;
-      return !!resolveSimerClient(text(f[fields.client]))&&!date(f["Microsoft.VSTS.Common.StateChangeDate"]);
+      return !!resolveProductionClient(text(f[fields.client]))&&!date(f["Microsoft.VSTS.Common.StateChangeDate"]);
     });
     // Inclui estoque antigo sem movimento no mês e itens encerrados depois
     // da abertura. A fotografia é o último estado ANTES do início do mês,
@@ -678,14 +667,14 @@ ASOF '${asOf.toISOString()}'`;
       ((!historyAvailable||revisions.length===0)&&closingSnapshot.size===0&&current.length>0))){
       const ids=new Set(current.filter(item=>
         !!item.azureCreatedAt&&item.azureCreatedAt<=close&&
-        !!resolveSimerClient(item.client)&&isCorrectionTeamCreator(item.createdByName)&&
+        !!resolveProductionClient(item.client)&&isCorrectionTeamCreator(item.createdByName)&&
         (!TERMINAL.has(item.state)||!item.stateChangedAt||item.stateChangedAt>=start),
       ).sort((a,b)=>(a.azureCreatedAt?.getTime()??0)-(b.azureCreatedAt?.getTime()??0)).map(item=>item.id));
       // Inclui Tasks encontradas no Azure que ainda não existem no banco local.
       for(const [id,snapshot] of closingSnapshot){
         const f=snapshot.fields??{};
         if(isCorrectionTeamCreator(identityName(f["System.CreatedBy"]))&&
-          (!text(f[fields.client])||resolveSimerClient(text(f[fields.client])))) {
+          (!text(f[fields.client])||resolveProductionClient(text(f[fields.client])))) {
           const changed=date(f["Microsoft.VSTS.Common.StateChangeDate"]);
           if(!text(f[fields.client])||!TERMINAL.has(text(f["System.State"])??"")||!changed||changed>=start) ids.add(id);
         }
@@ -727,7 +716,7 @@ ASOF '${asOf.toISOString()}'`;
       openingScopeIds.every(id=>!!text(openingSnapshot.get(id)?.fields?.["System.State"]));
     const closingMovementCoverage=[...closingSnapshot].filter(([,snapshot])=>{
       const f=snapshot.fields??{};
-      return !!resolveSimerClient(text(f[fields.client]))&&isCorrectionTeamCreator(identityName(f["System.CreatedBy"]));
+      return !!resolveProductionClient(text(f[fields.client]))&&isCorrectionTeamCreator(identityName(f["System.CreatedBy"]));
     }).every(([id,snapshot])=>{
       const stateChanged=date(snapshot.fields?.["Microsoft.VSTS.Common.StateChangeDate"]);
       return (!!stateChanged&&stateChanged<=close)||recoveredRevisionIds.has(id);
@@ -1020,7 +1009,9 @@ ASOF '${asOf.toISOString()}'`;
     // Uma única carteira para cards, gráficos, filtros, detalhamento e exportação.
     // Normaliza os nomes abreviados do Azure usando a regra compartilhada.
     rows=rows.flatMap(row=>{
-      const client=resolveSimerClient(row.client);
+      const client=resolveProductionClient(row.client);
+      const start = client && productionStartForClient(client);
+      if (start && (!row.createdAt || new Date(row.createdAt) < start)) return [];
       return client && isCorrectionTeamCreator(row.createdBy) ? [{...row,client,createdBy:identityName(row.createdBy)}] : [];
     });
     for(const row of rows){

@@ -9,9 +9,20 @@ export type ReleaseNote = {
   items: readonly ReleaseNoteItem[];
 };
 
-export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.15" : "development");
+export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.16" : "development");
 
 export const releaseNotes: Record<string, ReleaseNote> = {
+  "2.1.0-rc.16": {
+    version: "2.1.0-rc.16",
+    title: "Carteiras, prazos e avisos da equipe",
+    items: [
+      { title: "Carteira nos indicadores", description: "No Dashboard e em Desempenho & SLA, escolha Produção, Implantação ou as duas carteiras juntas. Em Resultados da Equipe, combine carteira, período e responsável." },
+      { title: "André Dias no Suporte N1", description: "Os filtros, resultados e relatórios da equipe passaram a incluir André Luis de Lima Dias." },
+      { title: "Avisos de tarefas no Teams", description: "Quando o número do Movidesk é preenchido depois da abertura de um apoio ou correção, o Hub volta a avaliar o envio. A identificação de autores foi ajustada para reconhecer também as variações do nome de Luiz Antônio." },
+      { title: "Prazos e revisão de pendências", description: "Consulte os atendimentos com risco de vencer o SLA de solução e os casos em N1 que precisam de acompanhamento. Analistas podem programar seus lembretes de qualidade. A revisão considera tarefas concluídas ou canceladas ao identificar pendências." },
+      { title: "Conversas no Hub", description: "O chat diferencia arquivar um canal da equipe e remover uma conversa da sua lista. A busca e os rascunhos também foram ajustados." },
+    ],
+  },
   "2.1.0-rc.15": {
     version: "2.1.0-rc.15",
     title: "Relatórios por setor, revisão de pendências e uso do Hub",

@@ -1,3 +1,4 @@
+import type { Portfolio } from "../utils/portfolio";
 import { useState, type FormEvent } from "react";
 import { Alert, Box, Button, Card, CardContent, Chip, Divider, LinearProgress, Stack, TextField, Typography, MenuItem } from "@mui/material";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
@@ -13,7 +14,7 @@ type Investigation = { profile?:{tier:"PADRAO"|"VIP";kind:"BUG"|"OUTROS";priorit
 const metricLabels = { response:"1ª resposta", support:"OLA · Suporte", factory:"OLA · Fábrica", total:"SLA · Total" };
 const duration = (m:number|null) => m===null ? "Sem dados" : m < 60 ? `${m} min` : `${(m/60).toLocaleString("pt-BR",{maximumFractionDigits:1})} h`;
 
-export function SlaInvestigationPanel() {
+export function SlaInvestigationPanel({ portfolio = "production" }: { portfolio?: Portfolio }) {
  const theme=useTheme();
  const dark=theme.palette.mode==="dark";
  const [number,setNumber]=useState("");
@@ -27,7 +28,7 @@ export function SlaInvestigationPanel() {
   if(!/^\d+$/.test(number.trim())) return;
   setLoading(true); setError(""); setData(null);
   try {
-   const result=await api.get<Investigation>(`/coordination/sla-investigation/${number.trim()}`,{params:{tier}});
+   const result=await api.get<Investigation>(`/coordination/sla-investigation/${number.trim()}`,{params:{tier, portfolio}});
    setData(result.data);
   } catch(e) {
    setError((e as {response?:{data?:{message?:string}}}).response?.data?.message??"Não foi possível investigar este atendimento. Confira o número e tente novamente.");

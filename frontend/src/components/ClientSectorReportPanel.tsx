@@ -108,7 +108,7 @@ export function ClientSectorFilters({ client, sector, clients, disabled, onClien
   return <>
     <Autocomplete size="small" options={clients} value={client || null} disabled={disabled || !clients.length}
       onChange={(_, value) => { setLoaded(null); setFailure(null); onClient(value ?? ""); }}
-      renderInput={params => <TextField {...params} label="Cliente da carteira SIMER" placeholder="Selecionar cliente" />} />
+      renderInput={params => <TextField {...params} label="Cliente em produção" placeholder="Selecionar cliente" />} />
     <TextField select fullWidth size="small" label="Setor ou serviço" value={choices.some(item => item.key === sector) ? sector : ""}
       onChange={event => onSector(event.target.value)} disabled={!choices.length || disabled}
       helperText={loading ? "Consultando setores e serviços…" : client && !message && !choices.length ? "Nenhum setor ou serviço identificado para este cliente." : undefined}

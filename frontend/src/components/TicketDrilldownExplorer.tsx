@@ -3,6 +3,7 @@ import { Alert, Box, Button, Card, CardContent, Chip, InputAdornment, Snackbar, 
 import SearchOutlined from "@mui/icons-material/SearchOutlined";
 import ContentCopyOutlined from "@mui/icons-material/ContentCopyOutlined";
 import OpenInNewOutlined from "@mui/icons-material/OpenInNewOutlined";
+import { portfolioPath, type Portfolio } from "../utils/portfolio";
 import { Link } from "react-router-dom";
 import { isOperationallyOpen } from "../utils/operationalMetrics";
 
@@ -23,6 +24,7 @@ export type TicketDrilldownFilters = { query: string; status: "all" | "open" | "
 
 type Props<T extends TicketRow> = {
   tickets: T[];
+  portfolio?: Portfolio;
   onSelect?: (ticket: T) => void;
   onOpen?: (ticket: T) => void;
   onCopy?: (ticket: T) => void;
@@ -41,7 +43,7 @@ const choices = [
 ] as const;
 
 export function TicketDrilldownExplorer<T extends TicketRow>({
-  tickets, onSelect, onOpen, onCopy, isOpen = isOperationallyOpen, extra, actions, filters,
+  tickets, portfolio = "production", onSelect, onOpen, onCopy, isOpen = isOperationallyOpen, extra, actions, filters,
   emptyLabel = "Nenhum atendimento encontrado.", initialVisible = Number.POSITIVE_INFINITY,
 }: Props<T>) {
   const [visibleLimit, setVisibleLimit] = useState(initialVisible);
@@ -126,7 +128,7 @@ export function TicketDrilldownExplorer<T extends TicketRow>({
           {extra?.(ticket)}
           <Stack direction="row" spacing={.75} useFlexGap sx={{ flexWrap: "wrap", mt: 1.25 }}>
             {onSelect ? <Button size="small" variant="contained" onClick={() => onSelect(ticket)}>Ver detalhes</Button>
-              : id && <Button size="small" variant="contained" component={Link} to={`/operacao/tickets?movidesk=${id}`}>Ver detalhes</Button>}
+              : id && <Button size="small" variant="contained" component={Link} to={portfolioPath(`/operacao/tickets?movidesk=${id}`, portfolio)}>Ver detalhes</Button>}
             {onOpen ? <Button size="small" variant="outlined" endIcon={<OpenInNewOutlined fontSize="small" />}
               onClick={() => onOpen(ticket)}>Abrir atendimento</Button>
               : id && <Button size="small" variant="outlined" endIcon={<OpenInNewOutlined fontSize="small" />}

@@ -12,7 +12,7 @@ import { KpiCard } from "./KpiCard";
 import { KpiGrid } from "./KpiGrid";
 
 type Run = { scheduledDate: string; publishedAt: string; pendingItems: number; issues: number; undeliverable: number; notifiedUsers: number };
-type Schedule = { enabled: boolean; time: string; days?: number[]; timeZone: string; nextDate: string | null; lastRun?: Run | null };
+type Schedule = { enabled: boolean; time: string; days?: number[]; inherited?: boolean; timeZone: string; nextDate: string | null; lastRun?: Run | null };
 type ReviewItem = { id: number; title: string; client: string | null; source: "MOVIDESK" | "AZURE"; workItemType: string; issues: string[] };
 type Review = {
   pendingItems: number; issues: number; issueCounts: Record<string, number>; filteredTotal: number;
@@ -21,6 +21,7 @@ type Review = {
 
 const reviewRoute = "/workspace/data-quality/weekly-review";
 const scheduleRoute = reviewRoute + "/schedule";
+const myScheduleRoute = reviewRoute + "/my-schedule";
 const weekdayNames = [
   { day: 1, short: "Seg", full: "Segunda-feira" },
   { day: 2, short: "Ter", full: "Terça-feira" },
@@ -31,8 +32,8 @@ const weekdayNames = [
   { day: 0, short: "Dom", full: "Domingo" },
 ];
 const businessDays = [1, 2, 3, 4, 5];
-type Frequency = "weekly" | "business" | "custom";
-type ScheduleDraft = { enabled: boolean; time: string; days: number[]; frequency: Frequency };
+type Frequency = "weekly" | "business" | "daily" | "custom";
+type ScheduleDraft = { scope: "personal" | "team"; enabled: boolean; time: string; days: number[]; frequency: Frequency };
 
 function describeDays(days: number[]) {
   const selected = weekdayNames.filter(item => days.includes(item.day));
@@ -61,6 +62,7 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
   const [loadedReview, setLoadedReview] = useState<{ userId: number; review: Review } | null>(null);
   const review = loadedReview?.userId === userId ? loadedReview?.review : undefined;
   const [schedule, setSchedule] = useState<Schedule | null>(null);
+  const [teamSchedule, setTeamSchedule] = useState<Schedule | null>(null);
   const [loading, setLoading] = useState(true);
   const [reviewError, setReviewError] = useState("");
   const [scheduleError, setScheduleError] = useState("");
@@ -75,13 +77,19 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
     if (!userId) return;
     const controller = new AbortController();
     setScheduleError("");
-    api.get<Schedule>(scheduleRoute, { signal: controller.signal })
-      .then(response => { if (!controller.signal.aborted) setSchedule(response.data); })
+    setSchedule(null);
+    setTeamSchedule(null);
+    Promise.all([
+      api.get<Schedule>(myScheduleRoute, { signal: controller.signal }),
+      canManage ? api.get<Schedule>(scheduleRoute, { signal: controller.signal }) : null,
+    ]).then(([mine, team]) => {
+      if (!controller.signal.aborted) { setSchedule(mine.data); setTeamSchedule(team?.data ?? null); }
+    })
       .catch(error => {
         if (!controller.signal.aborted) setScheduleError(reviewErrorMessage(error, "Não foi possível consultar a programação da revisão."));
       });
     return () => controller.abort();
-  }, [userId, refresh]);
+  }, [userId, canManage, refresh]);
 
   useEffect(() => {
     if (!userId) return;
@@ -108,32 +116,34 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
     }, { replace: true });
   }
 
-  function editSchedule() {
-    if (!schedule) return;
-    const days = schedule.days?.length ? [...schedule.days] : [5];
-    const frequency = days.length === 1 ? "weekly"
+  function editSchedule(scope: ScheduleDraft["scope"]) {
+    const source = scope === "team" ? teamSchedule : schedule;
+    if (!source) return;
+    const days = source.days?.length ? [...source.days] : [5];
+    const frequency = days.length === 7 ? "daily" : days.length === 1 ? "weekly"
       : days.length === 5 && businessDays.every(day => days.includes(day)) ? "business" : "custom";
     setSaveError("");
-    setDraft({ enabled: schedule.enabled, time: schedule.time, days, frequency });
+    setDraft({ scope, enabled: source.enabled, time: source.time, days, frequency });
   }
 
   function changeFrequency(frequency: Frequency) {
     setDraft(previous => previous && {
       ...previous,
       frequency,
-      days: frequency === "business" ? [...businessDays]
+      days: frequency === "daily" ? [0,1,2,3,4,5,6] : frequency === "business" ? [...businessDays]
         : frequency === "weekly" ? [previous.days[0] ?? 5] : previous.days,
     });
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft || !draft.days.length || saving) return;
+  async function save(reset = false) {
+    if (!draft || (!reset && !draft.days.length) || saving) return;
     setSaving(true);
     setSaveError("");
     try {
-      const response = await api.put<Schedule>(scheduleRoute, { enabled: draft.enabled, time: draft.time, days: draft.days });
-      setSchedule(response.data);
+      const response = reset ? await api.delete<Schedule>(myScheduleRoute)
+        : await api.put<Schedule>(draft.scope === "team" ? scheduleRoute : myScheduleRoute, { enabled: draft.enabled, time: draft.time, days: draft.days });
+      if (draft.scope === "personal") setSchedule(response.data);
+      else { setTeamSchedule(response.data); setRefresh(value => value + 1); }
       setDraft(null);
     } catch (error) {
       setSaveError(reviewErrorMessage(error, "Não foi possível salvar a programação."));
@@ -142,21 +152,23 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
     }
   }
 
-  const lastRun = canManage ? schedule?.lastRun : undefined;
+  const lastRun = canManage ? teamSchedule?.lastRun : undefined;
   return <>
     <ExecutiveSection title="Revisão semanal de qualidade"
       subtitle="Cada responsável recebe no sino do Hub os registros atribuídos a ele que precisam de revisão."
       accent={accent} icon={<EventRepeatOutlined />} appearance="neutral" compact
-      action={canManage && <Button variant="outlined" color="info" size="small" disabled={!schedule}
-        onClick={editSchedule}>Programar notificação</Button>}
+      action={<Stack direction="row" useFlexGap sx={{ gap: .75, flexWrap: "wrap" }}>
+        {canManage && <Button size="small" disabled={!teamSchedule} onClick={() => editSchedule("team")}>Programação da equipe</Button>}
+        <Button variant="outlined" color="info" size="small" disabled={!schedule}
+        onClick={() => editSchedule("personal")}>Programar notificação</Button></Stack>}
     >
       <KpiGrid sx={{ gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))" } }}>
         <KpiCard appearance="neutral" density="compact" title="Meus registros para revisar" value={review?.pendingItems ?? "—"}
           subtitle={review ? `${review.issues} pendência(s) · Consultar minha fila` : "Consultar minha fila"}
           info="Um registro pode aparecer em mais de um card. Aqui, cada atendimento ou Task é contado uma vez."
           accent={accent} onClick={() => showReview(true)} />
-        <KpiCard appearance="neutral" density="compact" title="Próxima revisão" value={schedule?.nextDate ? qualityDate(schedule.nextDate) : schedule?.enabled === false ? "Pausada" : "—"}
-          subtitle={schedule?.enabled ? `${describeDays(schedule.days?.length ? schedule.days : [5])} · ${schedule.time}` : "Notificações no Hub"}
+        <KpiCard appearance="neutral" density="compact" title="Minha próxima revisão" value={schedule?.nextDate ? qualityDate(schedule.nextDate) : schedule?.enabled === false ? "Pausada" : "—"}
+          subtitle={schedule?.enabled ? `${describeDays(schedule.days?.length ? schedule.days : [5])} · ${schedule.time} · ${schedule.inherited ? "Agenda da equipe" : "Agenda pessoal"}` : "Notificações no Hub"}
           info="A fila é verificada nos dias selecionados, no horário de Brasília."
           accent={accent} />
       </KpiGrid>
@@ -223,23 +235,27 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
       open={Boolean(draft)}
       onClose={() => { if (!saving) setDraft(null); }}
       eyebrow="Qualidade operacional"
-      title="Programar notificação"
+      title={draft?.scope === "team" ? "Programação da equipe" : "Programar minha notificação"}
       compact
     >
-      {draft && <Stack component="form" onSubmit={save} spacing={2}>
+      {draft && <Stack component="form" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void save(); }} spacing={2}>
+        <Typography variant="body2" color="text.secondary">{draft.scope === "team"
+          ? "Esta agenda se aplica aos usuários que seguem o padrão da equipe."
+          : "Escolha quando receber no sino do Hub os atendimentos que você precisa revisar."}</Typography>
         <FormControlLabel label="Enviar lembretes no Hub"
-          control={<Switch color="info" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />} />
-        <TextField select label="Frequência" value={draft.frequency}
+          control={<Switch color="info" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked, days: draft.days.length ? draft.days : [5] })} />} />
+        <TextField select disabled={!draft.enabled} label="Frequência" value={draft.frequency}
           onChange={event => changeFrequency(event.target.value as Frequency)}>
           <MenuItem value="weekly">Semanal · um dia por semana</MenuItem>
           <MenuItem value="business">Dias úteis · segunda a sexta</MenuItem>
+          <MenuItem value="daily">Todos os dias</MenuItem>
           <MenuItem value="custom">Personalizado · escolher dias</MenuItem>
         </TextField>
-        {draft.frequency === "weekly" && <TextField select label="Dia da semana" value={draft.days[0] ?? 5}
+        {draft.frequency === "weekly" && <TextField select disabled={!draft.enabled} label="Dia da semana" value={draft.days[0] ?? 5}
           onChange={event => setDraft({ ...draft, days: [Number(event.target.value)] })}>
           {weekdayNames.map(day => <MenuItem key={day.day} value={day.day}>{day.full}</MenuItem>)}
         </TextField>}
-        {draft.frequency === "custom" && <Box component="fieldset" sx={{ border: 0, m: 0, p: 0, minWidth: 0 }}>
+        {draft.frequency === "custom" && <Box component="fieldset" disabled={!draft.enabled} sx={{ border: 0, m: 0, p: 0, minWidth: 0 }}>
           <Typography component="legend" variant="body2" sx={{ fontWeight: 800, mb: .9 }}>Dias de envio</Typography>
           <Stack direction="row" useFlexGap spacing={.65} sx={{ flexWrap: "wrap" }}>
             {weekdayNames.map(day => {
@@ -255,10 +271,14 @@ export function WeeklyQualityReviewPanel({ issueLabels, workItemRoute }: {
             Selecione ao menos um dia.
           </Typography>}
         </Box>}
-        <TextField label="Horário de envio" type="time" required value={draft.time}
+        <TextField label="Horário de envio" disabled={!draft.enabled} type="time" required value={draft.time}
           slotProps={{ inputLabel: { shrink: true }, htmlInput: { step: 60 } }}
           onChange={event => setDraft({ ...draft, time: event.target.value })}
           helperText="Horário de Brasília" />
+        <Typography role="status" variant="body2">{!draft.enabled ? "Lembretes pausados." : draft.days.length && draft.time
+          ? `${describeDays(draft.days)} às ${draft.time}, no horário de Brasília.` : "Escolha os dias e o horário de envio."}</Typography>
+        {draft.scope === "personal" && schedule?.inherited === false && <Button disabled={saving} onClick={() => void save(true)}
+          sx={{ alignSelf: "flex-start" }}>Voltar à programação da equipe</Button>}
         {saveError && <Alert severity="error">{saveError}</Alert>}
         <Button color="info" variant="contained" type="submit" disabled={saving || !draft.time || !draft.days.length} sx={{ alignSelf: "flex-start" }}>
           {saving ? "Salvando…" : "Salvar programação"}

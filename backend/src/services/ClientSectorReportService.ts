@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { buildClientSectorReport, reportSectorKey, sectorOptions, type SectorTicketInput } from "../domain/ClientSectorReport";
-import { resolveSimerClient, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES } from "../domain/OperationalScope";
+import { portfolioNames, productionStartForClient, scopedTicketWhere } from "../domain/OperationalScope";
 
 const ticketFields = {
   movideskId: true, subject: true, client: true, createdDate: true, status: true, baseStatus: true, category: true,
@@ -30,7 +30,7 @@ export class ClientSectorReportService {
   }
 
   private async load(client: string, withEvidence: boolean) {
-    const ticketWhere = scopedTicketWhere({ client: { equals: client, mode: "insensitive" } });
+    const ticketWhere = scopedTicketWhere({ client: { in: portfolioNames(client), mode: "insensitive" } });
     const tickets: SectorTicketInput[] = withEvidence
       ? await prisma.ticket.findMany({
           where: ticketWhere, orderBy: { createdDate: "desc" },
@@ -45,7 +45,8 @@ export class ClientSectorReportService {
           },
         })
       : (await prisma.ticket.findMany({ where: ticketWhere, select: ticketFields })).map(ticket => ({ ...ticket, actions: [] }));
-    const aliases = SIMER_CLIENT_SCOPE_NAMES.filter(name => resolveSimerClient(name) === client);
+    const aliases = portfolioNames(client);
+    const productionStart = productionStartForClient(client);
     const taskIds = tickets.flatMap(ticket => ticket.taskNumber ? [ticket.taskNumber] : []);
     const ticketIds = tickets.map(ticket => ticket.movideskId);
     // Para entregas, o vínculo com o cliente é a evidência de escopo. O criador da tarefa pode ser da fábrica.
@@ -60,7 +61,7 @@ export class ClientSectorReportService {
       ] : []),
     ];
     const tasks = await prisma.azureWorkItem.findMany({
-      where: { workItemType: { in: ["Correção Clientes", "Evolução", "APOIO"], mode: "insensitive" }, OR: related },
+      where: { ...(productionStart ? { azureCreatedAt: { gte: productionStart } } : {}), workItemType: { in: ["Correção Clientes", "Evolução", "APOIO"], mode: "insensitive" }, OR: related },
       select: workItemFields,
     });
     return { tickets, tasks };

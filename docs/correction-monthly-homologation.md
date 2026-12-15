@@ -1,6 +1,6 @@
 # Report mensal de Correções — conferência e entrega
 
-O report considera exclusivamente Correções Clientes da carteira SIMER, criadas por Alan, Renan e Tayson. O responsável atual pode pertencer ao desenvolvimento. Os limites de abertura e fechamento usam America/Sao_Paulo. Consultas WIQL ASOF usam timePrecision=true para explicitar a precisão de horário dos cortes, inclusive no teste histórico de Integrações.
+O report considera exclusivamente Correções Clientes da carteira SIMER, criadas por Alan, André Dias, Luiz Antônio, Renan e Tayson. O responsável atual pode pertencer ao desenvolvimento. Os limites de abertura e fechamento usam America/Sao_Paulo. Consultas WIQL ASOF usam timePrecision=true para explicitar a precisão de horário dos cortes, inclusive no teste histórico de Integrações.
 
 A descoberta de IDs consulta o Azure no fechamento, incluindo estados terminais e Registro. Portanto, Tasks ainda ausentes da sincronização local podem participar do relatório. Na abertura, Registro é consultado para reconstrução do pipeline, mas não integra o backlog. O fechamento anterior e a abertura do mês seguinte representam a mesma fotografia.
 

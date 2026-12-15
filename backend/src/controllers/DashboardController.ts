@@ -1,4 +1,6 @@
-import { scopedTicketWhere, scopedAzureWhere, movideskDashboardScope } from "../domain/OperationalScope";
+import { operationalRisk } from "../domain/OperationalRisk";
+import { qualityTicketOpen } from "../domain/OperationalQualityEvidence";
+import { scopedTicketWhere, scopedAzureWhere, parsePortfolio, movideskDashboardScope } from "../domain/OperationalScope";
 import type {
   Request,
   Response,
@@ -11,7 +13,7 @@ import { analyzeMovideskPayload } from "../services/MovideskPayloadAnalytics";
 
 import {
   ticketOperationalScope,
-  isSimerOperationalResponsibility,
+
 } from "../domain/OperationalScope";
 
 export class DashboardController {
@@ -54,19 +56,7 @@ export class DashboardController {
               },
             };
 
-      const closedDateWhere =
-        period
-          ? {
-              closedDate: {
-                gte: period.start,
-                lt: period.end,
-              },
-            }
-          : {
-              closedDate: {
-                not: null,
-              },
-            };
+      const closedDateWhere = { ...resolvedDateWhere, baseStatus: "Closed" };
 
       /*
        * IMPORTANTE:
@@ -76,7 +66,7 @@ export class DashboardController {
        *
        * Abertos    -> createdDate
        * Resolvidos -> resolvedDate
-       * Fechados   -> closedDate
+       * Fechados   -> resolvedDate com status Fechado
        *
        * "Pendentes" considera tickets públicos atualmente abertos,
        * cuja criação ocorreu no período. "Backlog atual" é o estoque
@@ -952,18 +942,18 @@ export class DashboardController {
     res: Response
   ) {
     try {
-      const snapshotWhere = await getLatestSnapshotWhere();
       const tickets = await prisma.ticket.findMany({
         where: scopedTicketWhere({
-          ...snapshotWhere,
-          baseStatus: { in: ["New", "InAttendance", "Stopped"] },
+          OR: [{ baseStatus: { in: ["New", "InAttendance", "Stopped"] } }, { baseStatus: null }],
         }),
         select: {
           id: true, movideskId: true, protocol: true, subject: true,
           client: true, contact: true, owner: true, ownerTeam: true,
           category: true, cause: true, reason: true, causeDetail: true, urgency: true, status: true,
           baseStatus: true, justification: true, service: true,
-          department: true, createdDate: true, dueDate: true,
+          department: true, createdDate: true, dueDate: true, ticketType: true, reopenedDate: true,
+          lastActionDate: true, lastUpdate: true, slaPaused: true, responseSlaIndicator: true,
+          slaRealResponseDate: true, slaSolutionDueDate: true, slaResponseDueDate: true, stoppedWorkingMinutes: true,
           firstResponseDueDate: true, firstResponseDate: true,
           resolvedDate: true, closedDate: true, lifetimeMinutes: true,
           stoppedMinutes: true, taskNumber: true, taskStatus: true,
@@ -997,20 +987,23 @@ export class DashboardController {
         : [];
 
       const byId = new Map(directAzure.map((item) => [item.id, item]));
-      const byMovidesk = new Map<number, (typeof directAzure)[number]>();
-      directAzure.forEach((item) => {
-        if (item.movideskTicket) byMovidesk.set(item.movideskTicket, item);
-      });
+      const byMovidesk = new Map<number, (typeof directAzure)[number] | null>();
+      for (const item of directAzure) {
+        if (item.movideskTicket) byMovidesk.set(item.movideskTicket, byMovidesk.has(item.movideskTicket) ? null : item);
+      }
 
-      return res.json(tickets.map((ticket) => ({
-        ...ticket,
-        team: ticket.ownerTeam,
-        isWithSimer: isSimerOperationalResponsibility(ticket.owner, ticket.ownerTeam),
-        azureWorkItem:
-          (ticket.taskNumber ? byId.get(ticket.taskNumber) : null) ??
-          byMovidesk.get(ticket.movideskId) ??
-          null,
-      })));
+      const now = new Date();
+      return res.json(tickets.filter(qualityTicketOpen).map(ticket => {
+        const reverse = byMovidesk.get(ticket.movideskId);
+        const task = (ticket.taskNumber ? byId.get(ticket.taskNumber) : reverse) ?? null;
+        return {
+          ...ticket, team: ticket.ownerTeam, isWithSimer: true, azureWorkItem: task,
+          dueDate: ticket.slaSolutionDueDate ?? ticket.dueDate,
+          firstResponseDueDate: ticket.slaResponseDueDate ?? ticket.firstResponseDueDate,
+          firstResponseDate: ticket.slaRealResponseDate ?? ticket.firstResponseDate,
+          riskEvidence: operationalRisk(ticket, task, !ticket.taskNumber && reverse === null, now),
+        };
+      }));
     } catch (error) {
       console.error("Erro ao buscar pendências:", error);
       return res.status(500).json({ error: "Não foi possível buscar as pendências." });
@@ -1029,13 +1022,11 @@ export class DashboardController {
     res: Response
   ) {
     try {
-      const snapshotWhere =
-        await getLatestSnapshotWhere();
+      const phase = parsePortfolio(req.query.portfolio);
+      if (!phase) return res.status(400).json({ error: "Carteira inválida." });
 
-      const tickets =
-        await prisma.ticket.findMany(
-          {
-            where: dashboardWhere(snapshotWhere),
+      const tickets = await prisma.ticket.findMany({
+            where: movideskDashboardScope(phase),
 
             /* O payload completo é carregado somente no detalhe. */
             select: {
@@ -1098,11 +1089,17 @@ export class DashboardController {
       const csatResponses = ticketMovideskIds.length ? await prisma.movideskSurveyResponse.findMany({
         where: { ticketId: { in: ticketMovideskIds }, type: 2 },
         orderBy: [{ ticketId: "asc" }, { responseDate: "desc" }],
-        distinct: ["ticketId"],
+
         select: { ticketId:true, value:true, commentary:true, responseDate:true },
       }) : [];
+      const surveys = new Map<number, { value: number; responseDate: Date }[]>();
       const csatByTicket = new Map<number, (typeof csatResponses)[number]>();
       for (const response of csatResponses) {
+        if (response.ticketId && response.responseDate && response.value != null && response.value >= 1 && response.value <= 5) {
+          const votes = surveys.get(response.ticketId) ?? [];
+          votes.push({ value: response.value, responseDate: response.responseDate });
+          surveys.set(response.ticketId, votes);
+        }
         if (response.ticketId && !csatByTicket.has(response.ticketId)) csatByTicket.set(response.ticketId, response);
       }
       const azureWorkItems =
@@ -1113,7 +1110,7 @@ export class DashboardController {
                   ...(taskNumbers.length ? [{ id: { in: taskNumbers } }] : []),
                   ...(unlinkedMovideskIds.length ? [{ movideskTicket: { in: unlinkedMovideskIds } }] : []),
                 ],
-              }),
+              }, phase),
               select: {
                 id:
                   true,
@@ -1239,7 +1236,7 @@ export class DashboardController {
              * contrato do snapshot consumido pelo Dashboard.
              */
             isWithSimer:
-              isSimerOperationalResponsibility(ticket.owner, ticket.ownerTeam),
+              true,
 
             /* Produto / serviço */
 
@@ -1299,6 +1296,7 @@ export class DashboardController {
             resolvedInFirstCall:
               ticket.resolvedInFirstCall,
 
+            surveyResponses: surveys.get(ticket.movideskId) ?? [],
             satisfactionScore:
               csatByTicket.get(ticket.movideskId)?.value ?? null,
 
@@ -1395,11 +1393,10 @@ export class DashboardController {
         return res.status(400).json({ error: "Atendimento inválido." });
       }
 
+      const phase = parsePortfolio(req.query.portfolio);
+      if (!phase) return res.status(400).json({ error: "Carteira inválida." });
       const ticket = await prisma.ticket.findFirst({
-        where: scopedTicketWhere({
-          ...(await getLatestSnapshotWhere()),
-          id,
-        }),
+        where: { AND: [movideskDashboardScope(phase), { id }] },
         select: {
           movideskId: true,
           rawData: true,

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0-rc.16 — 2026-12-15
+
+- **Carteira nos indicadores.** No Dashboard e em Desempenho & SLA, escolha Produção, Implantação ou as duas carteiras juntas. Em Resultados da Equipe, combine carteira, período e responsável.
+- **André Dias no Suporte N1.** Os filtros, resultados e relatórios da equipe passaram a incluir André Luis de Lima Dias.
+- **Avisos de tarefas no Teams.** Quando o número do Movidesk é preenchido depois da abertura de um apoio ou correção, o Hub volta a avaliar o envio. A identificação de autores foi ajustada para reconhecer também as variações do nome de Luiz Antônio.
+- **Prazos e revisão de pendências.** Consulte os atendimentos com risco de vencer o SLA de solução e os casos em N1 que precisam de acompanhamento. Analistas podem programar seus lembretes de qualidade. A revisão considera tarefas concluídas ou canceladas ao identificar pendências.
+- **Conversas no Hub.** O chat diferencia arquivar um canal da equipe e remover uma conversa da sua lista. A busca e os rascunhos também foram ajustados.
+- **Sincronização Movidesk.** A consulta incremental busca os atendimentos em grupos menores e preserva a paginação de cada grupo.
+
+Para o administrador, aplique as migrações pendentes no banco compartilhado com `npm run prisma:migrate:deploy --prefix backend` para habilitar as agendas pessoais de qualidade.
+
 ## 2.1.0-rc.15 — 2026-12-05
 
 - **Relatórios por cliente e setor.** Escolha o período no card e confira o resultado em tela, no Excel ou no PDF executivo. O diagnóstico reúne recorrências, correções, versões e ajustes solicitados ao Produto.

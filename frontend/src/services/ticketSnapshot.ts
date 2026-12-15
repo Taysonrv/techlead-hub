@@ -1,25 +1,35 @@
 import { api } from "./api";
 import { SnapshotCache } from "./snapshotCache";
 
-const cache = new SnapshotCache<unknown>(async () => {
-  const response = await api.get<unknown[]>("/dashboard/tickets", { timeout: 60_000 });
-  if (!Array.isArray(response.data)) throw new Error("A consulta de tickets retornou uma resposta inválida.");
-  return response.data;
-});
+import type { Portfolio } from "../utils/portfolio";
 
-/** Shared snapshot, refreshed after imports and isolated from previous sessions. */
-export async function getTicketSnapshot<T>(): Promise<T[]> {
-  return cache.get() as Promise<T[]>;
+function createCache(portfolio: Portfolio) {
+  return new SnapshotCache<unknown>(async () => {
+    const response = await api.get<unknown[]>("/dashboard/tickets", { params: { portfolio }, timeout: 60_000 });
+    if (!Array.isArray(response.data)) throw new Error("A consulta de tickets retornou uma resposta inválida.");
+    return response.data;
+  });
 }
 
-export function getTicketSnapshotState() { return cache.state(); }
+const caches = {
+  production: createCache("production"),
+  implementation: createCache("implementation"),
+  all: createCache("all"),
+};
+
+/** Shared snapshot, refreshed after imports and isolated from previous sessions. */
+export async function getTicketSnapshot<T>(portfolio: Portfolio = "production"): Promise<T[]> {
+  return caches[portfolio].get() as Promise<T[]>;
+}
+
+export function getTicketSnapshotState(portfolio: Portfolio = "production") { return caches[portfolio].state(); }
 
 export function invalidateTicketSnapshot() {
-  cache.refresh();
+  Object.values(caches).forEach(cache => cache.refresh());
   window.dispatchEvent(new Event("techlead-hub:tickets-changed"));
 }
 
-window.addEventListener("techlead-hub:session-changed", () => cache.invalidate());
+window.addEventListener("techlead-hub:session-changed", () => Object.values(caches).forEach(cache => cache.invalidate()));
 
 const subscribers = new Set<() => void>();
 let refreshTimer: number | null = null;
@@ -27,8 +37,7 @@ let listenersInstalled = false;
 
 function notifySubscribers() {
   if (document.visibilityState !== "visible") return;
-  // Prime the shared cache before consumers read it, avoiding the previous TTL race.
-  void cache.get().catch(() => undefined).finally(() => subscribers.forEach((refresh) => refresh()));
+  subscribers.forEach(refresh => refresh());
 }
 
 function onVisibilityChange() {
