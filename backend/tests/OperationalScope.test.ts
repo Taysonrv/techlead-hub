@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parsePortfolio, COMAG_PRODUCTION_START, PRODUCTION_CLIENTS, movideskDashboardScope, azureOperationalScope, coordinationAzureScope, coordinationTicketScope, resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS, ticketOperationalScope } from "../src/domain/OperationalScope";
+import { parsePortfolio, COMAG_PRODUCTION_START, PRODUCTION_CLIENTS, movideskDashboardScope, azureOperationalScope, coordinationAzureScope, coordinationTicketScope, resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS, SUPPORT_TEAMS, ticketOperationalScope } from "../src/domain/OperationalScope";
 import { knownProblemBelongsToScope } from "../src/services/KnownProblemScopeService";
 
 // Avalia os operadores usados pelo escopo em registros de carteiras diferentes.
@@ -47,11 +47,11 @@ test("Azure recognizes explicit team aliases and keeps developer assignment sepa
   for (const name of ["Alan Neto", "Renan Sousa", "Tayson Araujo", ...SUPPORT_ANALYSTS]) assert.equal(matches({ ...task, createdByName: name }, azureOperationalScope()), true);
   assert.equal(matches({ ...task, client: "BOM JESUS" }, azureOperationalScope()), true);
 });
-test("o sino associa os quatro nomes do Hub aos respectivos APOIOs e correções do Azure", async t => {
+test("o sino associa os cinco nomes do Hub aos respectivos APOIOs e correções do Azure", async t => {
   const { prisma } = await import("../src/database/prisma");
   const { NotificationService } = await import("../src/services/NotificationService");
-  const users = [SUPPORT_ANALYSTS[0], SUPPORT_ANALYSTS[4], SUPPORT_ANALYSTS[5], "Luiz Antônio"];
-  const creators = ["Alan Neto", "Renan Sousa", "Tayson Araujo", SUPPORT_ANALYSTS[3]];
+  const users = [SUPPORT_ANALYSTS[0], SUPPORT_ANALYSTS[4], SUPPORT_ANALYSTS[5], "Luiz Antônio", "André Dias"];
+  const creators = ["Alan Neto", "Renan Sousa", "Tayson Araujo", "Luiz Cunha", "ANDRÉ LUIS DE LIMA DIAS"];
   const now = new Date();
   const items = creators.flatMap((createdByName, index) => {
     const fields = { ...task, createdByName, azureChangedAt: now, updatedAt: now, deliveredVersion: null };
@@ -380,4 +380,11 @@ test("carteira combinada contém exatamente produção e implantação em ticket
   assert.equal(parsePortfolio("all"), "all");
   assert.equal(parsePortfolio(["all"]), null);
   assert.equal(parsePortfolio("unknown"), null);
+});
+
+test("André Dias integra o Suporte N1 nas consultas da operação", () => {
+  const owner = "ANDRÉ LUIS DE LIMA DIAS";
+  assert.ok(SUPPORT_ANALYSTS.includes(owner));
+  assert.deepEqual(Object.entries(SUPPORT_TEAMS).filter(([, members]) => (members as readonly string[]).includes(owner)).map(([team]) => team), ["Suporte N1"]);
+  assert.ok(matches({ ...ticket, owner, ownerTeam: "SUPORTE SIMER | N1" }, movideskDashboardScope()));
 });

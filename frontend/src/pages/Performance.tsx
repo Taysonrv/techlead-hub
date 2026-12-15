@@ -1,3 +1,4 @@
+import { SUPPORT_ANALYSTS } from "../config/supportAnalysts";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
@@ -82,16 +83,6 @@ import {
 import { formatSlaCompliance } from "../utils/coordinationSlaHealth";
 import { calculateTimestampSla } from "../utils/timestampSla";
 import { auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
-
-const SUPPORT_ANALYSTS = [
-  "ALAN KARDEK DA SILVA BARROS NETO",
-  "DÉBORA DAL CORREIA",
-  "DIEGO OLIVEIRA ARANTES",
-  "LUIZ ANTÔNIO COSTA CUNHA",
-  "RENAN BRENO CARVALHO",
-  "TAYSON ALVES DE ARAUJO",
-  "THIAGO DE LIMA MACHADO",
-] as const;
 
 const normalizePerson = (value?: string | null) => (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleUpperCase("pt-BR");
 const isOfficialSupportAnalyst = (value?: string | null) => SUPPORT_ANALYSTS.some((analyst) => normalizePerson(analyst) === normalizePerson(value));

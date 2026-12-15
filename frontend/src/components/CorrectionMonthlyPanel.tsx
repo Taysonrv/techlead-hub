@@ -533,7 +533,7 @@ export function CorrectionMonthlyPanel() {
             </Box>
             <InfoButton
               title="Report mensal de Correções"
-              description="Considera exclusivamente Work Items do tipo Correção Clientes da carteira SIMER criados por Tayson, Alan e Renan, conta System.Id distintos e usa America/Sao_Paulo. Cards, gráficos e listagem respeitam os filtros globais."
+              description="Considera exclusivamente Work Items do tipo Correção Clientes da carteira SIMER criados por Tayson, Alan, Renan, Luiz Antônio e André Dias, conta System.Id distintos e usa America/Sao_Paulo. Cards, gráficos e listagem respeitam os filtros globais."
             />
           </Box>
           <Stack direction={{xs:"column",sm:"row"}} gap={1} flexWrap="wrap" alignItems={{xs:"stretch",sm:"center"}}>

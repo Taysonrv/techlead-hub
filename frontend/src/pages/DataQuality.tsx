@@ -1,3 +1,4 @@
+import { analystDisplayNames } from "../config/supportAnalysts";
 import { useEffect, useMemo, useState } from "react";
 import {
   Autocomplete, Box, Button, InputAdornment, Stack, TextField, Typography,
@@ -15,16 +16,6 @@ import {
   historicalQualityMetric, qualityGroups, qualityIssueLabels, qualityMetrics, qualityNumber, qualityWorkItemRoute,
 } from "../features/operational-quality/qualityMetrics";
 import type { QualityData, QualityScope } from "../features/operational-quality/qualityTypes";
-
-const analystDisplayNames: Record<string, string> = {
-  "ALAN KARDEK DA SILVA BARROS NETO": "Alan Kardek da Silva Barros Neto",
-  "DÉBORA DAL CORREIA": "Débora Dal Correia",
-  "DIEGO OLIVEIRA ARANTES": "Diego Oliveira Arantes",
-  "LUIZ ANTÔNIO COSTA CUNHA": "Luiz Antônio Costa Cunha",
-  "RENAN BRENO CARVALHO": "Renan Breno Carvalho",
-  "TAYSON ALVES DE ARAUJO": "Tayson Alves de Araujo",
-  "THIAGO DE LIMA MACHADO": "Thiago de Lima Machado",
-};
 
 function drawerTitle(selection: string) {
   if (selection === "all") return "Pendências encontradas";

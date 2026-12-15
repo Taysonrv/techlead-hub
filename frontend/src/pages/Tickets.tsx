@@ -1,3 +1,4 @@
+import { SUPPORT_ANALYSTS } from "../config/supportAnalysts";
 import { portfolioLabels, portfolioFromUrl, portfolioUrlValue, portfolioPath, type Portfolio } from "../utils/portfolio";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
@@ -81,16 +82,6 @@ import {
    TIPOS
 ========================================================= */
 
-
-const SUPPORT_ANALYSTS = [
-  "ALAN KARDEK DA SILVA BARROS NETO",
-  "DÉBORA DAL CORREIA",
-  "DIEGO OLIVEIRA ARANTES",
-  "LUIZ ANTÔNIO COSTA CUNHA",
-  "RENAN BRENO CARVALHO",
-  "TAYSON ALVES DE ARAUJO",
-  "THIAGO DE LIMA MACHADO",
-] as const;
 
 function isSupportAnalystName(value: string | null | undefined) {
   const normalized = normalize(value).trim();

@@ -4,7 +4,7 @@ import type { AxiosResponse } from "axios";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { AZURE_WORK_ITEM_FIELDS } from "./AzureWorkItemMapper";
-import { productionStartForClient, resolveProductionClient } from "../domain/OperationalScope";
+import { isSupportTaskCreator, productionStartForClient, resolveProductionClient } from "../domain/OperationalScope";
 import { azureCollection, azureFailure, azureFailureMessage, type AzureFailure } from "./AzureDevOpsResponse";
 import { azureDevOpsConfiguration, createAzureDevOpsClient, AzureDevOpsConfigurationError } from "./AzureDevOpsClient";
 import { resolveCorrectionFields } from "./AzureCorrectionFields";
@@ -104,18 +104,7 @@ export function classifyMonthlyStateMovement(params: {
   };
 }
 
-// Nomes apresentados por System.CreatedBy nas exportações do Azure do time.
-// Mantém a seleção explícita; pertencer à carteira não implica ser criador do time.
-const CORRECTION_TEAM_DISPLAY_NAMES = new Set([
-  "alan neto", "alan kardek da silva barros neto",
-  "renan sousa", "renan breno carvalho",
-  "tayson araujo", "tayson alves de araujo",
-]);
-export function isCorrectionTeamCreator(value: string | null | undefined): boolean {
-  return !!value && CORRECTION_TEAM_DISPLAY_NAMES.has(
-    (identityName(value)??"").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR"),
-  );
-}
+export const isCorrectionTeamCreator = isSupportTaskCreator;
 
 // Reporting pode retornar apenas uniqueName: "Nome <email>". Batch ASOF
 // normalmente retorna displayName; ambas as representações são identidades.
@@ -406,7 +395,7 @@ ASOF '${asOf.toISOString()}'`;
   }
 
   private snapshotKey(month:string) {
-    const scope=createHash("sha256").update(`${process.env.AZURE_DEVOPS_ORGANIZATION??""}/${process.env.AZURE_DEVOPS_PROJECT??""}/production-simer-v3`).digest("hex").slice(0,24);
+    const scope=createHash("sha256").update(`${process.env.AZURE_DEVOPS_ORGANIZATION??""}/${process.env.AZURE_DEVOPS_PROJECT??""}/production-simer-v4`).digest("hex").slice(0,24);
     return `correction-monthly-close:${scope}:${month}`;
   }
 

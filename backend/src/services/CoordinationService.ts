@@ -2,7 +2,7 @@ import { type PortfolioSelection, scopedTicketWhere, scopedAzureWhere } from "..
 import { isBug, isConcluded, mapPriority, SLA_PRIORITY } from "../domain/TicketClassificationRules";
 import { slaBusinessMinutes } from "../domain/SlaCalendarRules";
 import { prisma } from "../database/prisma";
-import { PRODUCTION_CLIENTS, SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, coordinationAzureScope, coordinationTicketScope, ticketOperationalScope } from "../domain/OperationalScope";
+import { AZURE_SUPPORT_CREATORS, resolveSupportCreator, PRODUCTION_CLIENTS, SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, coordinationAzureScope, coordinationTicketScope, ticketOperationalScope } from "../domain/OperationalScope";
 import { SIMER_SERVICE_CATALOG, suggestSimerService, type SimerServiceCatalogItem } from "../domain/SimerServiceCatalog";
 import { coordinationAzurePriorityPredicate, coordinationOpenAzurePredicate, coordinationOpenTicketPredicate, coordinationTicketPriorityPredicate, type CoordinationPriorityKind } from "../domain/CoordinationPredicates";
 import { productivityExpectedHours, sameOperationalPerson } from "../domain/ProductivityRules";
@@ -744,7 +744,7 @@ export class CoordinationService {
                 coordinationOpenAzurePredicate(),
                 ...periodAzureFilter,
               ],
-              assignedToName: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" },
+              assignedToName: { in: AZURE_SUPPORT_CREATORS, mode: "insensitive" },
             },
           ],
         }),
@@ -780,9 +780,7 @@ export class CoordinationService {
 
     for (const row of workItemOwners) {
       if (!row.assignedToName) continue;
-      const analyst = SUPPORT_ANALYSTS.find(
-        (name) => name.localeCompare(row.assignedToName!, "pt-BR", { sensitivity: "base" }) === 0,
-      );
+      const analyst = resolveSupportCreator(row.assignedToName);
       if (!analyst) continue;
       workload.get(analyst)!.workItems += row._count.id;
     }

@@ -140,10 +140,11 @@ export const SUPPORT_ANALYSTS = [
   "RENAN BRENO CARVALHO",
   "TAYSON ALVES DE ARAUJO",
   "THIAGO DE LIMA MACHADO",
+  "ANDRÉ LUIS DE LIMA DIAS",
 ] as const;
 
 export const SUPPORT_TEAMS = {
-  "Suporte N1": ["DÉBORA DAL CORREIA", "THIAGO DE LIMA MACHADO", "TAYSON ALVES DE ARAUJO"],
+  "Suporte N1": ["ANDRÉ LUIS DE LIMA DIAS", "DÉBORA DAL CORREIA", "THIAGO DE LIMA MACHADO", "TAYSON ALVES DE ARAUJO"],
   "Suporte N2": ["TAYSON ALVES DE ARAUJO", "LUIZ ANTÔNIO COSTA CUNHA"],
   "Suporte N3": ["TAYSON ALVES DE ARAUJO", "RENAN BRENO CARVALHO"],
   "Legislação N1": ["ALAN KARDEK DA SILVA BARROS NETO", "TAYSON ALVES DE ARAUJO"],
@@ -312,10 +313,11 @@ export function coordinationTicketScope(): Prisma.TicketWhereInput {
 
 /** Criadores de APOIO e Correção Clientes que entram nos avisos automáticos. */
 const TASK_NOTIFICATION_CREATORS = [
+  { name: "ANDRÉ LUIS DE LIMA DIAS", aliases: ["André Dias"] },
   { name: "TAYSON ALVES DE ARAUJO", aliases: ["Tayson Araujo"] },
   { name: "RENAN BRENO CARVALHO", aliases: ["Renan Sousa", "Renan Breno"] },
   { name: "ALAN KARDEK DA SILVA BARROS NETO", aliases: ["Alan Neto", "Alan Kardek"] },
-  { name: "LUIZ ANTÔNIO COSTA CUNHA", aliases: ["Luiz Antônio"] },
+  { name: "LUIZ ANTÔNIO COSTA CUNHA", aliases: ["Luiz Antônio", "Luiz Cunha", "Luiz Antônio Cunha", "Luiz Antônio da Costa Cunha"] },
 ] as const;
 
 function azureNameVariants(names: readonly string[]) {
@@ -348,10 +350,14 @@ export function supportCreatorNames(value: string): string[] {
   return canonical ? [...new Set(AZURE_SUPPORT_CREATORS.filter(name => resolveSupportCreator(name) === canonical))] : [];
 }
 
+export function isSupportTaskCreator(value: string | null | undefined) {
+  const creator = resolveSupportCreator(value);
+  return TASK_NOTIFICATION_CREATORS.some(({ name }) => name === creator);
+}
+
 export function isSupportTaskNotificationEligible(workItemType: string, createdByName: string | null | undefined) {
-  const creator = resolveSupportCreator(createdByName);
   const type = normalizeClientScopeValue(workItemType);
-  return TASK_NOTIFICATION_CREATORS.some(({ name }) => name === creator)
+  return isSupportTaskCreator(createdByName)
     && supportTaskTypes.some(supportType => normalizeClientScopeValue(supportType) === type);
 }
 

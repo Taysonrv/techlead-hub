@@ -2,7 +2,7 @@ import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope"
 import {
   prisma,
 } from "../database/prisma";
-import { SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, SUPPORT_TEAMS, azureOperationalScope, ticketOperationalScope, type SupportTeamName } from "../domain/OperationalScope";
+import { SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, SUPPORT_TEAMS, supportCreatorNames, azureOperationalScope, ticketOperationalScope, type SupportTeamName } from "../domain/OperationalScope";
 import { MovideskService } from "./MovideskService";
 import { AnalystProductivityService } from "./AnalystProductivityService";
 import { dataQualityService, type DataQualityParams } from "./DataQualityService";
@@ -79,10 +79,11 @@ export class WorkspaceService {
     const taskIds = tickets.map((item) => item.taskNumber)
       .filter((value): value is number => value !== null);
     const ownedMovideskIds = tickets.map((item) => item.movideskId);
+    const azureOwners = [...new Set(operationOwners.flatMap(owner => [owner, ...supportCreatorNames(owner)]))];
     const identity = {
       OR: [
-        { createdByName: { in: operationOwners, mode: "insensitive" as const } },
-        { assignedToName: { in: operationOwners, mode: "insensitive" as const } },
+        { createdByName: { in: azureOwners, mode: "insensitive" as const } },
+        { assignedToName: { in: azureOwners, mode: "insensitive" as const } },
         ...(user.email ? [
           { createdByEmail: { equals: user.email, mode: "insensitive" as const } },
           { assignedToEmail: { equals: user.email, mode: "insensitive" as const } },
@@ -125,8 +126,8 @@ export class WorkspaceService {
     const same = (left: string | null, right: string | null) =>
       Boolean(left && right && left.localeCompare(right, "pt-BR", { sensitivity: "base" }) === 0);
     const workItems = workItemCandidates.filter((item) =>
-      operationOwners.some((owner) => same(item.createdByName, owner))
-      || operationOwners.some((owner) => same(item.assignedToName, owner))
+      azureOwners.some((owner) => same(item.createdByName, owner))
+      || azureOwners.some((owner) => same(item.assignedToName, owner))
       || same(item.createdByEmail, user.email)
       || same(item.assignedToEmail, user.email)
       || taskIdSet.has(item.id)
