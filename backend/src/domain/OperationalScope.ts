@@ -229,9 +229,15 @@ const legislationTeams = [1, 2, 3].flatMap(level =>
 const indicatorTeams = [...simerTeamNames(squadLabels), ...legislationTeams];
 const coordinationTeams = simerTeamNames(["COORDENAÇÃO", "COORDENACAO"]);
 
-export type PortfolioPhase = "production" | "implementation";
+export type PortfolioSelection = "production" | "implementation" | "all";
 
-export function portfolioTicketScope(phase: PortfolioPhase): Prisma.TicketWhereInput {
+export function parsePortfolio(value: unknown): PortfolioSelection | null {
+  if (value === undefined) return "production";
+  return value === "production" || value === "implementation" || value === "all" ? value : null;
+}
+
+export function portfolioTicketScope(phase: PortfolioSelection): Prisma.TicketWhereInput {
+  if (phase === "all") return { OR: [portfolioTicketScope("production"), portfolioTicketScope("implementation")] };
   const implementation = phase === "implementation";
   const names = implementation ? implementationNames : PRODUCTION_CLIENT_NAMES.filter(name => resolveSimerClient(name) !== comag);
   return {
@@ -243,7 +249,7 @@ export function portfolioTicketScope(phase: PortfolioPhase): Prisma.TicketWhereI
   };
 }
 
-export function movideskDashboardScope(phase: PortfolioPhase = "production", includeDeleted = false): Prisma.TicketWhereInput {
+export function movideskDashboardScope(phase: PortfolioSelection = "production", includeDeleted = false): Prisma.TicketWhereInput {
   const responsibility: Prisma.TicketWhereInput = { OR: [
     { ownerTeam: { in: indicatorTeams, mode: "insensitive" } },
     { ownerTeam: { in: coordinationTeams, mode: "insensitive" },
@@ -362,7 +368,8 @@ function azurePortfolioScope(creatorNames: readonly string[], clients: string[])
   };
 }
 
-export function azureOperationalScope(phase: PortfolioPhase = "production"): Prisma.AzureWorkItemWhereInput {
+export function azureOperationalScope(phase: PortfolioSelection = "production"): Prisma.AzureWorkItemWhereInput {
+  if (phase === "all") return { OR: [azureOperationalScope("production"), azureOperationalScope("implementation")] };
   const clients = phase === "production" ? PRODUCTION_CLIENT_NAMES : [...implementationNames, ...portfolioNames(comag)];
   return { AND: [
     azurePortfolioScope(AZURE_SUPPORT_CREATORS, clients),
@@ -383,11 +390,11 @@ export function coordinationAzureScope(): Prisma.AzureWorkItemWhereInput {
 }
 
 /** Os filtros opcionais apenas restringem a carteira obrigatória. */
-export function scopedTicketWhere(where: Prisma.TicketWhereInput = {}, includeDeleted = false, phase: PortfolioPhase = "production"): Prisma.TicketWhereInput {
+export function scopedTicketWhere(where: Prisma.TicketWhereInput = {}, includeDeleted = false, phase: PortfolioSelection = "production"): Prisma.TicketWhereInput {
   return { AND: [movideskDashboardScope(phase, includeDeleted), where] };
 }
 
-export function scopedAzureWhere(where: Prisma.AzureWorkItemWhereInput = {}, phase: PortfolioPhase = "production"): Prisma.AzureWorkItemWhereInput {
+export function scopedAzureWhere(where: Prisma.AzureWorkItemWhereInput = {}, phase: PortfolioSelection = "production"): Prisma.AzureWorkItemWhereInput {
   return { AND: [azureOperationalScope(phase), where] };
 }
 

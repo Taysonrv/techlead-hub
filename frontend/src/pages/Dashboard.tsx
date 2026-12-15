@@ -48,7 +48,8 @@ import { useAuth } from "../context/AuthContext";
 import { readFavorites, toggleFavorite } from "../utils/favorites";
 
 import { getTicketSnapshot, getTicketSnapshotState, subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
-import { PeriodFilter } from "../components/PeriodFilter";
+import { PortfolioPeriodFilters } from "../components/PortfolioFilter";
+import { portfolioLabels, portfolioPath, type Portfolio } from "../utils/portfolio";
 import { PageHeader } from "../components/PageHeader";
 import { ContentState } from "../components/ContentState";
 import { analyticalPanelSx } from "../theme/layoutTokens";
@@ -217,6 +218,11 @@ type MetricInfoDefinition = {
 ========================================================= */
 
 export function Dashboard() {
+  const { portfolio } = useFilters();
+  return <FilteredDashboard key={portfolio} portfolio={portfolio} />;
+}
+
+function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
@@ -306,11 +312,11 @@ export function Dashboard() {
       try {
         if (initial) setLoading(true);
         setError(null);
-        const snapshot = await getTicketSnapshot<Ticket>();
+        const snapshot = await getTicketSnapshot<Ticket>(portfolio);
         if (!controller.signal.aborted) {
           setTickets(snapshot);
-          setLastLoadedAt(getTicketSnapshotState().cachedAt);
-          setError(getTicketSnapshotState().lastErrorAt ? "A atualização falhou. Exibindo os últimos dados carregados; uma nova tentativa será feita automaticamente." : null);
+          setLastLoadedAt(getTicketSnapshotState(portfolio).cachedAt);
+          setError(getTicketSnapshotState(portfolio).lastErrorAt ? "A atualização falhou. Exibindo os últimos dados carregados; uma nova tentativa será feita automaticamente." : null);
         }
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -328,7 +334,7 @@ export function Dashboard() {
       unsubscribeRefresh();
       controller.abort();
     };
-  }, []);
+  }, [portfolio]);
 
   /* =======================================================
      PERÍODO + CONJUNTOS EXECUTIVOS
@@ -983,17 +989,17 @@ export function Dashboard() {
     {
       title: "Abertos no Período",
       value: summary.abertosNoPeriodo,
-      description: "Atendimentos públicos de clientes em produção",
+      description: `Atendimentos públicos · ${portfolioLabels[portfolio]}`,
       severity: "default" as Severity,
       info: {
         title: "Abertos no Período",
-        summary: "Atendimentos públicos de clientes em produção nas equipes SIMER do relatório.",
-        calculation: "Data de abertura no período e carteira de produção.",
+        summary: `Atendimentos públicos das equipes SIMER · ${portfolioLabels[portfolio]}.`,
+        calculation: "Data de abertura no período e carteira selecionada.",
         source: "Movidesk",
         reference: "Ticket.createdDate",
         periodRule: "Respeita integralmente o período global selecionado.",
       },
-      onClick: () => showTickets("Abertos no Período", openedInPeriod, "Atendimentos públicos de clientes em produção"),
+      onClick: () => showTickets("Abertos no Período", openedInPeriod, `Atendimentos públicos · ${portfolioLabels[portfolio]}`),
     },
     {
       title: "Pendentes no Período",
@@ -1121,9 +1127,7 @@ export function Dashboard() {
 
   if (error && tickets.length === 0) {
     return (
-      <Alert severity="error">
-        {error}
-      </Alert>
+      <Stack spacing={2}><PortfolioPeriodFilters /><Alert severity="error">{error}</Alert></Stack>
     );
   }
 
@@ -1161,9 +1165,9 @@ export function Dashboard() {
       <PageHeader
         eyebrow="Operação"
         title="Dashboard"
-        description="Indicadores de suporte dos clientes SIMER em produção"
+        description={`Indicadores de suporte da carteira SIMER · ${portfolioLabels[portfolio]}`}
         meta={<>{periodLabel(period)}{" • "}{filteredTickets.length} ticket(s) analisado(s){lastLoadedAt>0&&` · Leitura do Hub às ${new Date(lastLoadedAt).toLocaleTimeString("pt-BR")}`}</>}
-        action={<PeriodFilter />}
+        action={<PortfolioPeriodFilters />}
       />
       {metricAudit.length > 0 && (
         <Alert severity="warning" variant="outlined" sx={{ mb: 2 }}>
@@ -1304,7 +1308,7 @@ export function Dashboard() {
               ["Liderança Técnica", "/gestao-inteligencia/lideranca"], ["Chat", "/chat"],
               ["Conhecimento", "/conhecimento"], ["Configurações", "/configuracoes"],
             ].map(([label, path]) => (
-              <Button key={path} variant="outlined" size="small" onClick={() => navigate(path)}
+              <Button key={path} variant="outlined" size="small" onClick={() => navigate(path === "/operacao/tickets" ? portfolioPath(path, portfolio) : path)}
                 sx={{ justifyContent: "flex-start", minWidth: 0, textAlign: "left", minHeight: 38, fontSize: ".75rem", lineHeight: 1.25, color: "text.primary", borderColor: "divider", "&:hover": { borderColor: "primary.main", bgcolor: "action.hover" } }}>
                 {label}
               </Button>
@@ -1314,7 +1318,7 @@ export function Dashboard() {
       </Card>
       <Box component="section" aria-label="Sua operação agora" sx={{ mb: { xs: 2.5, md: 3 }, minWidth: 0 }}>
         <Typography variant="h6" sx={{ fontWeight: 850, mb: 1.5, letterSpacing: "-.025em" }}>Sua operação agora</Typography>
-        <HomeWorkspace embedded />
+        <HomeWorkspace embedded portfolio={portfolio} />
       </Box>
 
       {/* =================================================
@@ -2073,10 +2077,10 @@ export function Dashboard() {
         subtitle={drilldown?.subtitle}
         actions={drilldown && <>
           <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle} /></Box>
-          <Button size="small" onClick={() => navigate(drilldown.destinationPath ?? "/tickets")}>{drilldown.destinationLabel ?? "Ir para Tickets"}</Button>
+          <Button size="small" onClick={() => navigate(drilldown.destinationPath ?? portfolioPath("/tickets", portfolio))}>{drilldown.destinationLabel ?? "Ir para Tickets"}</Button>
         </>}
       >
-        {drilldown && <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
+        {drilldown && <TicketDrilldownExplorer portfolio={portfolio} key={drilldown.title} tickets={drilldown.tickets}
           onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
       </DetailDrawer>
 
@@ -2411,7 +2415,7 @@ export function Dashboard() {
                 }}
                 onClick={() => {
                   if (!selectedTicket) return;
-                  navigate(`/tickets?movidesk=${selectedTicket.movideskId}`);
+                  navigate(portfolioPath(`/tickets?movidesk=${selectedTicket.movideskId}`, portfolio));
                 }}
               >
                 Abrir tela de Tickets

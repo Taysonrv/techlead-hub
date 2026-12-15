@@ -1,4 +1,4 @@
-import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
+import { type PortfolioSelection, scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import { isBug, isConcluded, mapPriority, SLA_PRIORITY } from "../domain/TicketClassificationRules";
 import { slaBusinessMinutes } from "../domain/SlaCalendarRules";
 import { prisma } from "../database/prisma";
@@ -228,7 +228,7 @@ export class CoordinationService {
     };
   }
 
-  async csatOverview(days = 180, startDate?: string, endDate?: string) {
+  async csatOverview(days = 180, startDate?: string, endDate?: string, portfolio: PortfolioSelection = "production") {
     const safeDays = Math.min(Math.max(days, 30), 730);
     const since = coordinationDateBoundary(startDate) ?? new Date(Date.now() - safeDays * 86400000);
     const until = coordinationDateBoundary(endDate, true);
@@ -238,7 +238,7 @@ export class CoordinationService {
     });
     const ticketIds = [...new Set(responses.map((item) => item.ticketId).filter((id): id is number => id !== null))];
     const tickets = ticketIds.length ? await prisma.ticket.findMany({
-      where: scopedTicketWhere({ AND: [{ movideskId: { in: ticketIds }, isDeleted: false }, ticketOperationalScope()] }),
+      where: scopedTicketWhere({ movideskId: { in: ticketIds } }, false, portfolio),
       select: { movideskId: true, subject: true, client: true, owner: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true },
     }) : [];
     const byTicket = new Map(tickets.map((ticket) => [ticket.movideskId, ticket]));
@@ -321,13 +321,13 @@ export class CoordinationService {
     return { periodDays:safeDays, total:items.length, truncated:items.length>500, items:items.slice(0,500) };
   }
 
-  async slaDevelopmentFlow(days = 180, startDate?: string, endDate?: string) {
+  async slaDevelopmentFlow(days = 180, startDate?: string, endDate?: string, portfolio: PortfolioSelection = "production") {
     const customStart = coordinationDateBoundary(startDate);
     const customEnd = coordinationDateBoundary(endDate, true);
     const since = customStart ?? new Date(Date.now() - Math.min(Math.max(days, 1), 730) * 86400000);
     const until = customEnd ?? new Date();
     const tickets = await prisma.ticket.findMany({
-      where: scopedTicketWhere({ createdDate: { gte: since, lte: until } }),
+      where: scopedTicketWhere({ createdDate: { gte: since, lte: until } }, false, portfolio),
       select: { movideskId:true, subject:true, category:true, client:true, owner:true, urgency:true, createdDate:true, taskNumber:true, taskStatus:true, taskTitle:true, taskType:true }
     });
     const bugTickets = tickets.filter(ticket => isBug(ticket.category, ticket.taskType));
@@ -339,7 +339,7 @@ export class CoordinationService {
         { id: { in: taskIds } },
         { movideskTicket: { in: movideskIds } },
         { participantMovideskTickets: { not: null } },
-      ] }),
+      ] }, portfolio),
       orderBy: { id: "asc" },
       select: {
         id: true, state: true, azureCreatedAt: true, stateChangedAt: true, azureChangedAt: true, azureClosedAt: true,

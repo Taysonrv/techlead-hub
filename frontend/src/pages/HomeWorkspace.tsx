@@ -1,3 +1,4 @@
+import { portfolioPath, type Portfolio } from "../utils/portfolio";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { useEffect, useMemo, useState } from "react";
@@ -18,7 +19,7 @@ type Ticket = {
 };
 const clean = (value: string | null | undefined) => (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
-export function HomeWorkspace({ embedded = false }: { embedded?: boolean }) {
+export function HomeWorkspace({ embedded = false, portfolio = "production" }: { embedded?: boolean; portfolio?: Portfolio }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -28,7 +29,7 @@ export function HomeWorkspace({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => {
     let active = true;
     const refresh = () => {
-      void getTicketSnapshot<Ticket>().then((items) => {
+      void getTicketSnapshot<Ticket>(portfolio).then((items) => {
         if (active) { setTickets(items); setError(""); setLoading(false); }
       }).catch(() => {
         if (active) { setError("Não foi possível atualizar a visão operacional. As demais rotinas continuam disponíveis."); setLoading(false); }
@@ -37,7 +38,7 @@ export function HomeWorkspace({ embedded = false }: { embedded?: boolean }) {
     refresh();
     const unsubscribe = subscribeTicketSnapshotRefresh(refresh);
     return () => { active = false; unsubscribe(); };
-  }, []);
+  }, [portfolio]);
 
   const open = useMemo(() => tickets.filter((ticket) =>
     ticket.isWithSimer !== false && !["closed","resolved","cancelled","canceled"].includes(clean(ticket.baseStatus))), [tickets]);
@@ -107,7 +108,7 @@ export function HomeWorkspace({ embedded = false }: { embedded?: boolean }) {
             subtitle={metric.subtitle}
             accent={metric.accent}
             info={metric.subtitle}
-            onClick={() => navigate(metric.route)}
+            onClick={() => navigate(metric.route === "/operacao/tickets" ? portfolioPath(metric.route, portfolio) : metric.route)}
           />
         ))}
       </Box>
@@ -120,8 +121,8 @@ export function HomeWorkspace({ embedded = false }: { embedded?: boolean }) {
             {priority.length === 0 ? <Alert severity="success">Nenhuma prioridade identificada no snapshot atual.</Alert> :
               <Stack spacing={1}>{orderedPriority.slice(0,8).map((ticket) =>
                 <Box key={ticket.movideskId} role="button" tabIndex={0}
-                  onClick={() => navigate("/operacao/tickets?movidesk=" + ticket.movideskId)}
-                  onKeyDown={(event) => { if (event.key === "Enter") navigate("/operacao/tickets?movidesk=" + ticket.movideskId); }}
+                  onClick={() => navigate(portfolioPath("/operacao/tickets?movidesk=" + ticket.movideskId, portfolio))}
+                  onKeyDown={(event) => { if (event.key === "Enter") navigate(portfolioPath("/operacao/tickets?movidesk=" + ticket.movideskId, portfolio)); }}
                   sx={{ p: 1.25, border: "1px solid", borderColor: "divider", borderRadius: 1.5, cursor: "pointer", "&:hover": { bgcolor: "action.hover" } }}>
                   <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                     <Typography sx={{ color: "primary.main", fontWeight: 800 }}>#{ticket.movideskId}</Typography>
@@ -172,8 +173,8 @@ export function HomeWorkspace({ embedded = false }: { embedded?: boolean }) {
                 <Stack spacing={.75}>
                   {recentUpdates.slice(0, embedded ? 2 : 6).map((item) => (
                     <Box key={item.id} role="button" tabIndex={0}
-                      onClick={() => navigate(item.path)}
-                      onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); navigate(item.path); } }}
+                      onClick={() => navigate(portfolioPath(item.path, portfolio))}
+                      onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); navigate(portfolioPath(item.path, portfolio)); } }}
                       sx={{ cursor: "pointer", border: "1px solid", borderColor: "divider", borderRadius: 1.5, p: 1, "&:hover": { bgcolor: "action.hover", borderColor: "primary.main" } }}>
                       <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", gap: 1 }}>
                         <Typography variant="caption" sx={{ fontWeight: 800, color: item.kind === "Azure" ? "info.main" : "success.main" }}>{item.title}</Typography>
@@ -214,7 +215,7 @@ export function HomeWorkspace({ embedded = false }: { embedded?: boolean }) {
       subtitle={activePulse?.description}
     >
       {activePulse && <TicketDrilldownExplorer key={activePulse.title} tickets={activePulse.items}
-        onSelect={item => { setPulseSelection(null); navigate("/operacao/tickets?movidesk=" + item.movideskId); }}
+        onSelect={item => { setPulseSelection(null); navigate(portfolioPath("/operacao/tickets?movidesk=" + item.movideskId, portfolio)); }}
         emptyLabel="Nenhum atendimento identificado neste recorte."
         extra={item => <Button size="small" sx={{ mt: .65 }} onClick={() => { setPulseSelection(null); navigate("/analise-atendimento?ticket=" + item.movideskId); }}>Analisar</Button>} />}
     </DetailDrawer>

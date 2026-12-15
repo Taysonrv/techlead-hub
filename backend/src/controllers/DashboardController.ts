@@ -1,6 +1,6 @@
 import { operationalRisk } from "../domain/OperationalRisk";
 import { qualityTicketOpen } from "../domain/OperationalQualityEvidence";
-import { scopedTicketWhere, scopedAzureWhere, movideskDashboardScope } from "../domain/OperationalScope";
+import { scopedTicketWhere, scopedAzureWhere, parsePortfolio, movideskDashboardScope } from "../domain/OperationalScope";
 import type {
   Request,
   Response,
@@ -1022,10 +1022,8 @@ export class DashboardController {
     res: Response
   ) {
     try {
-      const phase = req.query.portfolio ?? "production";
-      if (phase !== "production" && phase !== "implementation") {
-        return res.status(400).json({ error: "Carteira inválida." });
-      }
+      const phase = parsePortfolio(req.query.portfolio);
+      if (!phase) return res.status(400).json({ error: "Carteira inválida." });
 
       const tickets = await prisma.ticket.findMany({
             where: movideskDashboardScope(phase),
@@ -1395,8 +1393,10 @@ export class DashboardController {
         return res.status(400).json({ error: "Atendimento inválido." });
       }
 
+      const phase = parsePortfolio(req.query.portfolio);
+      if (!phase) return res.status(400).json({ error: "Carteira inválida." });
       const ticket = await prisma.ticket.findFirst({
-        where: { AND: [movideskDashboardScope(req.query.portfolio === "implementation" ? "implementation" : "production"), { id }] },
+        where: { AND: [movideskDashboardScope(phase), { id }] },
         select: {
           movideskId: true,
           rawData: true,

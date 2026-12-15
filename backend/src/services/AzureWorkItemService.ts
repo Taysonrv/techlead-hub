@@ -1,5 +1,5 @@
 import {
-  type PortfolioPhase, azureOperationalScope, resolveSimerClient, resolveSupportCreator, scopedAzureWhere, scopedTicketWhere,
+  type PortfolioSelection, azureOperationalScope, resolveSimerClient, resolveSupportCreator, scopedAzureWhere, scopedTicketWhere,
   PRODUCTION_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames,
 } from "../domain/OperationalScope";
 import { azureDevOpsConfiguration } from "./AzureDevOpsClient";
@@ -197,7 +197,7 @@ export class AzureWorkItemService {
   public async getById(
     id:
       number,
-    phase: PortfolioPhase = "production",
+    phase: PortfolioSelection = "production",
   ) {
     const workItem =
       await prisma.azureWorkItem.findFirst({

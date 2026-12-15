@@ -1,19 +1,19 @@
 import { prisma } from "../database/prisma";
-import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
+import { type PortfolioSelection, scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import { isBug, mapPriority } from "../domain/TicketClassificationRules";
 import { ALIARE_TARGETS, aliareBusinessMinutes, isSlaEligibleCategory, isAliarePause, type SlaTier, type SlaKind } from "../domain/AliareSlaRules";
 
 type Event = { at:Date; title:string; category:string; detail:string; evidence:string };
 type History = {field:string;oldValue:string|null;newValue:string|null;changedAt:Date};
 export class SlaInvestigationService {
- async byTicket(ticketNumber:number,tier:SlaTier="PADRAO") {
+ async byTicket(ticketNumber:number,tier:SlaTier="PADRAO", portfolio:PortfolioSelection="production") {
   if(!Number.isSafeInteger(ticketNumber)||ticketNumber<1) return {status:400 as const,message:"Número de atendimento inválido."};
-  const ticket=await prisma.ticket.findFirst({where:scopedTicketWhere({movideskId:ticketNumber,isDeleted:false}),
+  const ticket=await prisma.ticket.findFirst({where:scopedTicketWhere({movideskId:ticketNumber}, false, portfolio),
    include:{ownerHistories:{orderBy:{changedDate:"asc"},take:200},statusHistories:{orderBy:{changedDate:"asc"},take:300}}});
   if(!ticket) return {status:404 as const,message:"Atendimento não encontrado na carteira SIMER."};
   const task=await prisma.azureWorkItem.findFirst({where:scopedAzureWhere({
    OR:[...(ticket.taskNumber?[{id:ticket.taskNumber}]:[]),{movideskTicket:ticket.movideskId}]
-  }),orderBy:{azureChangedAt:"desc"}});
+  }, portfolio),orderBy:{azureChangedAt:"desc"}});
   const history:History[]=task?await prisma.$queryRaw<History[]>`
    SELECT "field","oldValue","newValue","changedAt" FROM "AzureWorkItemHistory"
    WHERE "workItemId" = ${task.id} ORDER BY "changedAt" ASC LIMIT 300

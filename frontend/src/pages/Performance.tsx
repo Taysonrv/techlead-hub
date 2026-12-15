@@ -53,7 +53,8 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../services/api";
 import { getTicketSnapshot, getTicketSnapshotState, subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { useFilters } from "../context/FiltersContext";
-import { PeriodFilter } from "../components/PeriodFilter";
+import { PortfolioPeriodFilters } from "../components/PortfolioFilter";
+import { type Portfolio } from "../utils/portfolio";
 import { PageHeader } from "../components/PageHeader";
 import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
@@ -179,6 +180,11 @@ type AnalystPerformance = {
 };
 
 export function Performance() {
+  const { portfolio } = useFilters();
+  return <FilteredPerformance key={portfolio} portfolio={portfolio} />;
+}
+
+function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
   const navigate = useNavigate();
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
@@ -222,10 +228,10 @@ export function Performance() {
       try {
         if (initial) setLoading(true);
         setError(null);
-        const snapshot = await getTicketSnapshot<Ticket>();
+        const snapshot = await getTicketSnapshot<Ticket>(portfolio);
         if (!controller.signal.aborted) {
           setTickets(snapshot);
-          setError(getTicketSnapshotState().lastErrorAt ? "A atualização falhou. Exibindo os últimos dados carregados; uma nova tentativa será feita automaticamente." : null);
+          setError(getTicketSnapshotState(portfolio).lastErrorAt ? "A atualização falhou. Exibindo os últimos dados carregados; uma nova tentativa será feita automaticamente." : null);
         }
       } catch (requestError) {
         if (controller.signal.aborted) return;
@@ -243,19 +249,19 @@ export function Performance() {
       unsubscribeRefresh();
       controller.abort();
     };
-  }, []);
+  }, [portfolio]);
 
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
-      api.get("/coordination/csat", { params:{ days:180 }, signal:controller.signal }),
-      api.get("/coordination/sla-development", { params:{ days:180 }, signal:controller.signal }),
+      api.get("/coordination/csat", { params:{ days:180, portfolio }, signal:controller.signal }),
+      api.get("/coordination/sla-development", { params:{ days:180, portfolio }, signal:controller.signal }),
     ]).then(([csat,sla]) => {
       if (!controller.signal.aborted) setExecutiveQuality({csat:csat.data,sla:sla.data});
     })
       .catch(()=>{ if(!controller.signal.aborted) setExecutiveQuality(null); });
     return ()=>controller.abort();
-  }, [qualityRefreshVersion]);
+  }, [qualityRefreshVersion, portfolio]);
 
   const periodBounds = useMemo(() => ({
     start: startOfDay(effectiveStartDate),
@@ -625,14 +631,14 @@ export function Performance() {
 
   if (loading || (error && tickets.length === 0)) {
     return (
-      <AsyncState
+      <Stack spacing={2}><PortfolioPeriodFilters /><AsyncState
         status={loading ? "loading" : "error"}
         data={tickets}
         error={error}
         loading={<ContentState kind="loading" title="Carregando desempenho" minHeight={360} />}
       >
         {() => null}
-      </AsyncState>
+      </AsyncState></Stack>
     );
   }
 
@@ -649,9 +655,9 @@ export function Performance() {
         title="Desempenho & SLA"
         description="Análise especializada de prazos, OLA, efetividade e risco — indicadores gerais permanecem no Dashboard Executivo."
         meta="SLA calculado pelos marcos temporais disponíveis, separado do risco operacional"
-        action={<PeriodFilter />}
+        action={<PortfolioPeriodFilters />}
       />
-      <SlaInvestigationPanel />
+      <SlaInvestigationPanel portfolio={portfolio} />
       {metricAudit.length > 0 && (
         <Alert severity="warning" variant="outlined" sx={{ mb: 2 }}>
           Auditoria de consistência detectou {metricAudit.length} divergência(s): {metricAudit.map((item) => item.message).join(" · ")}
@@ -1382,7 +1388,7 @@ export function Performance() {
         subtitle={drilldown?.subtitle ?? "Atendimentos que compõem este indicador"}
         actions={drilldown && <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise de desempenho"} /></Box>}
       >
-        {drilldown && <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
+        {drilldown && <TicketDrilldownExplorer portfolio={portfolio} key={drilldown.title} tickets={drilldown.tickets}
         extra={(ticket) => <Stack direction="row" spacing={1} sx={{alignItems:"center",justifyContent:"space-between",mt:1}}>
           <Typography variant="caption" color="text.secondary">Solução: {formatRemainingTime(ticket)}</Typography>
           <DeadlineMiniChip bucket={getDeadlineBucketFromTicket(ticket)}/>

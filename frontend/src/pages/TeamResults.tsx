@@ -1,3 +1,6 @@
+import { portfolioLabels } from "../utils/portfolio";
+import { PortfolioFilter } from "../components/PortfolioFilter";
+import { useFilters } from "../context/FiltersContext";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { api } from "../services/api";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
@@ -8,7 +11,7 @@ import { KpiGrid } from "../components/KpiGrid";
 import { semanticChartColors } from "../theme/chartPalette";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, Chip, FormControl, MenuItem, Select, Stack, TextField, Typography, Alert } from "@mui/material";
+import { Box, Button, Chip, MenuItem, Stack, TextField, Typography, Alert } from "@mui/material";
 import { useTicketSnapshot } from "../hooks/useTicketSnapshot";
 import { ContentState } from "../components/ContentState";
 import { isReportClosed } from "../utils/operationalMetrics";
@@ -144,7 +147,8 @@ function Metric({ title, value, subtitle, onClick }: { title: string; value: str
     icon={metricIcons[title]} accent={title.startsWith("SLA")&&typeof value==="string"&&value!=="—"?(parseFloat(value.replace(",","."))>=90?semanticChartColors.positive:parseFloat(value.replace(",","."))>=80?semanticChartColors.attention:semanticChartColors.overdue):(metricAccents[title] || "#18C77A")} onClick={onClick} />;
 }
 export default function TeamResults() {
-  const { data, updatedAt, checkedAt, loading, error, refresh } = useTicketSnapshot<Ticket>();
+  const { portfolio } = useFilters();
+  const { data, updatedAt, checkedAt, loading, error, refresh } = useTicketSnapshot<Ticket>(portfolio);
   const [sourceDates, setSourceDates] = useState<{ movidesk: string | null; azure: string | null }>();
   const [sourceError, setSourceError] = useState(false);
 
@@ -233,6 +237,7 @@ export default function TeamResults() {
     <PageHeader eyebrow="INTELIGÊNCIA OPERACIONAL • REUNIÃO SEMANAL" title="Resultados da Equipe"
       description="Painel executivo de produtividade, carteira, qualidade e entregas da operação"
       meta={<Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+        <Chip size="small" label={portfolioLabels[portfolio]} variant="outlined" />
         <Chip size="small" icon={<GroupsOutlined />} label={owner === "all" ? "Equipe completa" : owner} variant="outlined" />
         {range && <Chip size="small" icon={<CalendarMonthOutlined />} label={range.start.toLocaleDateString("pt-BR") + " — " + range.end.toLocaleDateString("pt-BR")} variant="outlined" />}
       </Stack>}
@@ -241,23 +246,33 @@ export default function TeamResults() {
         <Button variant="outlined" disabled={!results || loading} startIcon={<FileDownloadOutlined />} onClick={printReport}>Exportar PDF</Button>
         <Button variant="contained" disabled={!results} startIcon={presentation ? <TrendingUpOutlined /> : <PresentToAllOutlined />} onClick={() => void togglePresentation()}>{presentation ? "Sair da apresentação" : "Apresentar"}</Button>
       </Stack>} />
-    <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mb: 3, p: { xs: 1.5, md: 2 }, border: "1px solid", borderColor: "divider", borderRadius: "var(--hub-radius-lg)", bgcolor: "background.paper", boxShadow: "var(--hub-shadow-card)", alignItems: { sm: "center" }, flexWrap: "wrap", "& .MuiOutlinedInput-root": { borderRadius: 2 } }}>
-      <FormControl size="small" sx={{ minWidth: 180 }}><Select aria-label="Período dos resultados" value={period} onChange={e => setPeriod(e.target.value as Period)}>
-        <MenuItem value="day">Hoje</MenuItem><MenuItem value="week">Esta semana</MenuItem><MenuItem value="month">Este mês</MenuItem><MenuItem value="lastMonth">Mês anterior</MenuItem><MenuItem value="semester">Este semestre</MenuItem><MenuItem value="year">Este ano</MenuItem><MenuItem value="custom">Personalizado</MenuItem>
-      </Select></FormControl>
-      {period === "custom" && <><TextField size="small" label="De" type="date" value={startInput} onChange={e => setStartInput(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} /><TextField size="small" label="Até" type="date" value={endInput} onChange={e => setEndInput(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} /></>}
-      <FormControl size="small" sx={{ minWidth: 210 }}><Select aria-label="Responsável" value={owner} onChange={e => setOwner(e.target.value)}>
+    <Box role="group" aria-label="Filtros dos resultados da equipe" sx={{
+      mb: 3, p: { xs: 1.5, md: 2 }, display: "grid", gap: 1.5, alignItems: "start",
+      gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))", md: "minmax(210px, 1fr) minmax(180px, 1fr) minmax(220px, 1.5fr)" },
+      border: "1px solid", borderColor: "divider", borderRadius: "var(--hub-radius-lg)", bgcolor: "background.paper",
+      "@media print": { display: "none" },
+    }}>
+      <PortfolioFilter onChange={() => { setOwner("all"); setDetail(null); }} />
+      <TextField fullWidth size="small" select id="team-period" label="Período" value={period} onChange={e => setPeriod(e.target.value as Period)}>
+        <MenuItem value="day">Hoje</MenuItem><MenuItem value="week">Esta semana</MenuItem><MenuItem value="month">Este mês</MenuItem><MenuItem value="lastMonth">Mês passado</MenuItem><MenuItem value="semester">Este semestre</MenuItem><MenuItem value="year">Este ano</MenuItem><MenuItem value="custom">Personalizado</MenuItem>
+      </TextField>
+      <TextField fullWidth size="small" select id="team-owner" label="Responsável" value={owner} onChange={e => setOwner(e.target.value)}>
         <MenuItem value="all">Toda a equipe</MenuItem>{owners.map(name => <MenuItem key={name} value={name}>{name}</MenuItem>)}
-      </Select></FormControl>
-      {range && <Chip label={`${range.start.toLocaleDateString("pt-BR")} a ${range.end.toLocaleDateString("pt-BR")}`} />}
-    </Stack>
+      </TextField>
+      {period === "custom" && <>
+        <TextField fullWidth size="small" label="Data inicial" type="date" value={startInput} onChange={e => setStartInput(e.target.value)}
+          slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: endInput || undefined } }} />
+        <TextField fullWidth size="small" label="Data final" type="date" value={endInput} onChange={e => setEndInput(e.target.value)}
+          error={Boolean(startInput && endInput && endInput < startInput)} slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: startInput || undefined } }} />
+      </>}
+    </Box>
     {presentation && <Stack direction="row" spacing={1} sx={{ position: "sticky", top: 0, zIndex: 5, bgcolor: "background.paper", p: 1, borderRadius: 2, mb: 2, justifyContent: "space-between", "@media print": { display: "none" } }}><Button size="small" disabled={sectionIndex === 0} onClick={() => jump(sectionIndex - 1)}>Anterior</Button><Typography variant="body2" sx={{ alignSelf: "center" }}>Seção {sectionIndex + 1} de {sections.length}</Typography><Button size="small" disabled={sectionIndex === sections.length - 1} onClick={() => jump(sectionIndex + 1)}>Próxima</Button></Stack>}
     {loading && data === null && <ContentState kind="loading" title="Carregando resultados da equipe" />}
     {error && data === null && !loading && <ContentState kind="error" description={error} onRetry={refresh} />}
     {error && data !== null && <Alert severity="warning" sx={{ mb: 2 }} action={<Button color="inherit" disabled={loading} onClick={refresh}>Tentar novamente</Button>}>
       {error} {updatedAt && `Última consulta concluída: ${updatedAt.toLocaleString("pt-BR")}.`}
     </Alert>}
-    {data !== null && data.length === 0 && !loading && !error && <ContentState kind="empty" title="Nenhum ticket disponível na base" description="Verifique a sincronização e a importação antes de analisar os resultados." />}
+    {data !== null && data.length === 0 && !loading && !error && <ContentState kind="empty" title="Nenhum atendimento nesta carteira" description="Selecione outra carteira para consultar os resultados disponíveis." />}
     {!range && <Alert severity="info">Selecione um intervalo personalizado válido para apresentar os resultados.</Alert>}
     {results && <>
       <Alert severity="info" icon={<AssessmentOutlined/>} sx={{mb:2}}>
@@ -401,7 +416,7 @@ export default function TeamResults() {
       subtitle="Atendimentos que compõem este indicador"
       actions={detail && <Box><ExportTicketsButton title={detail.title} tickets={detail.tickets.map(t=>({...t,id:t.azureWorkItem?.id??null,taskNumber:t.azureWorkItem?.id??null,taskStatus:t.azureWorkItem?.state??null,deliveredVersion:t.azureWorkItem?.deliveredVersion??null}))}/></Box>}
     >
-      {detail && <TicketDrilldownExplorer key={detail.title} tickets={detail.tickets} initialVisible={50}/>}
+      {detail && <TicketDrilldownExplorer portfolio={portfolio} key={detail.title} tickets={detail.tickets} initialVisible={50}/>}
     </DetailDrawer>
   </Box>;
 }

@@ -1,3 +1,4 @@
+import { portfolioLabels, portfolioFromUrl, portfolioUrlValue, portfolioPath, type Portfolio } from "../utils/portfolio";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { useId } from "react";
@@ -250,11 +251,11 @@ type KpiCardProps = {
 
 export function Tickets() {
   const [params] = useSearchParams();
-  const portfolio = params.get("carteira") === "implantacao" ? "implementation" : "production";
+  const portfolio = portfolioFromUrl(params.get("carteira"));
   return <PortfolioTickets key={portfolio} portfolio={portfolio} />;
 }
 
-function PortfolioTickets({ portfolio }: { portfolio: "production" | "implementation" }) {
+function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const defaultAnalystApplied = useRef(false);
@@ -383,9 +384,8 @@ function PortfolioTickets({ portfolio }: { portfolio: "production" | "implementa
       refreshing = true;
       try {
         if (initial) setLoading(true);
-        const snapshot = portfolio === "production" ? await getTicketSnapshot<Ticket>() :
-          (await api.get<Ticket[]>("/dashboard/tickets", { params: { portfolio }, signal: controller.signal })).data;
-        if (!controller.signal.aborted) { setTickets(snapshot); setError(portfolio === "production" && getTicketSnapshotState().lastErrorAt ? "A atualização falhou. Exibindo os últimos dados disponíveis." : null); }
+        const snapshot = await getTicketSnapshot<Ticket>(portfolio);
+        if (!controller.signal.aborted) { setTickets(snapshot); setError(getTicketSnapshotState(portfolio).lastErrorAt ? "A atualização falhou. Exibindo os últimos dados disponíveis." : null); }
       } catch {
         if (!controller.signal.aborted) setError("Não foi possível atualizar os tickets. Os últimos dados disponíveis foram preservados.");
       } finally {
@@ -484,7 +484,7 @@ function PortfolioTickets({ portfolio }: { portfolio: "production" | "implementa
 
   function openTaskInHub(task: AzureTaskDetail) {
     const route = task.workItemType === "Evolução" ? "/evolucoes" : "/correcoes";
-    navigate(`${route}?task=${task.id}${portfolio === "implementation" ? "&carteira=implantacao" : ""}`);
+    navigate(portfolioPath(`${route}?task=${task.id}`, portfolio));
   }
 
   /* =======================================================
@@ -1186,12 +1186,14 @@ function PortfolioTickets({ portfolio }: { portfolio: "production" | "implementa
           <TextField select label="Carteira" size="small" value={portfolio} onChange={event => {
             const next = new URLSearchParams(searchParams);
             next.delete("movidesk"); next.delete("task");
-            if (event.target.value === "implementation") next.set("carteira", "implantacao");
+            const value = portfolioUrlValue(event.target.value as Portfolio);
+            if (value) next.set("carteira", value);
             else next.delete("carteira");
             setSearchParams(next);
           }}>
             <MenuItem value="production">Produção</MenuItem>
             <MenuItem value="implementation">Implantação</MenuItem>
+            <MenuItem value="all">{portfolioLabels.all}</MenuItem>
           </TextField>
           <PeriodFilter />
         </Stack>}
@@ -1208,7 +1210,7 @@ function PortfolioTickets({ portfolio }: { portfolio: "production" | "implementa
             2,
         }}
       >
-        <strong>Escopo SIMER:</strong>{" "}{portfolio === "production" ? "Atendimentos públicos da carteira em produção." : "Atendimentos públicos da carteira de implantação, separados dos indicadores de produção."} Tickets dos mesmos clientes que estejam com outras equipes não entram nos indicadores. O card “No período” é fluxo de entradas pela data de abertura; “Abertos”, “Parados” e “Sem responsável” são a situação atual desse mesmo recorte.{" "}<strong>Prazo operacional:</strong>{" "}
+        <strong>Escopo SIMER:</strong>{" "}{`Atendimentos públicos · ${portfolioLabels[portfolio]}.`} Tickets dos mesmos clientes que estejam com outras equipes não entram nos indicadores. O card “No período” é fluxo de entradas pela data de abertura; “Abertos”, “Parados” e “Sem responsável” são a situação atual desse mesmo recorte.{" "}<strong>Prazo operacional:</strong>{" "}
         esta fila usa a regra local de horas úteis, urgência, categoria e tempo parado
         para apoiar a priorização dos atendimentos ativos. Os indicadores históricos
         oficiais de SLA do Movidesk devem ser tratados separadamente. Até a identificação
@@ -2529,7 +2531,7 @@ function PortfolioTickets({ portfolio }: { portfolio: "production" | "implementa
               <Box sx={{ mt: 2 }}>
                 <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 900 }}>Ações rápidas</Typography>
                 <Box sx={{ mt: .45, display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" }, gap: .8 }}>
-                  <Button size="small" variant="contained" startIcon={<ShareOutlined />} onClick={() => window.dispatchEvent(new CustomEvent("techlead-hub:share-chat", { detail: { label: "Ticket", recordId: selectedTicket.movideskId, title: selectedTicket.subject, client: selectedTicket.client, status: selectedTicket.status, path: `/operacao/tickets?movidesk=${selectedTicket.movideskId}${portfolio === "implementation" ? "&carteira=implantacao" : ""}` } }))}>Compartilhar</Button>
+                  <Button size="small" variant="contained" startIcon={<ShareOutlined />} onClick={() => window.dispatchEvent(new CustomEvent("techlead-hub:share-chat", { detail: { label: "Ticket", recordId: selectedTicket.movideskId, title: selectedTicket.subject, client: selectedTicket.client, status: selectedTicket.status, path: portfolioPath(`/operacao/tickets?movidesk=${selectedTicket.movideskId}`, portfolio) } }))}>Compartilhar</Button>
                   <Button size="small" variant="outlined" startIcon={<ShareOutlined />} onClick={() => navigate(`/chat?contextTicket=${encodeURIComponent(String(selectedTicket.movideskId))}&contextTitle=${encodeURIComponent(selectedTicket.subject)}&contextClient=${encodeURIComponent(selectedTicket.client ?? "")}`)}>Abrir sala</Button>
                   <Button size="small" variant="outlined" endIcon={<OpenInNewOutlined />} onClick={() => openMovideskTicket(selectedTicket)}>Abrir origem</Button>
                   <Button size="small" variant="outlined" startIcon={<SearchOutlined />} onClick={() => navigate(`/investigacao?q=${selectedTicket.movideskId}`)}>Investigar</Button>

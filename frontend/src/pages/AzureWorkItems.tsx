@@ -1,3 +1,4 @@
+import { portfolioFromUrl, type Portfolio } from "../utils/portfolio";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
@@ -2525,7 +2526,7 @@ export function AzureWorkItems({
       async (
         id:
           number,
-        portfolio: "production" | "implementation" = "production",
+        portfolio: Portfolio = "production",
       ) => {
         try {
           setDrawerOpen(
@@ -2576,7 +2577,7 @@ export function AzureWorkItems({
     const taskParam = Number(searchParams.get("task"));
 
     if (Number.isInteger(taskParam) && taskParam > 0) {
-      void openDetail(taskParam, searchParams.get("carteira") === "implantacao" ? "implementation" : "production").finally(() => {
+      void openDetail(taskParam, portfolioFromUrl(searchParams.get("carteira"))).finally(() => {
         const next = new URLSearchParams(searchParams);
         next.delete("task");
         setSearchParams(next, { replace: true });

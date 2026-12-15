@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { COMAG_PRODUCTION_START, PRODUCTION_CLIENTS, movideskDashboardScope, azureOperationalScope, coordinationAzureScope, coordinationTicketScope, resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS, ticketOperationalScope } from "../src/domain/OperationalScope";
+import { parsePortfolio, COMAG_PRODUCTION_START, PRODUCTION_CLIENTS, movideskDashboardScope, azureOperationalScope, coordinationAzureScope, coordinationTicketScope, resolveSimerClient, scopedAzureWhere, scopedTicketWhere, SIMER_CLIENTS, SUPPORT_ANALYSTS, ticketOperationalScope } from "../src/domain/OperationalScope";
 import { knownProblemBelongsToScope } from "../src/services/KnownProblemScopeService";
 
 // Avalia os operadores usados pelo escopo em registros de carteiras diferentes.
@@ -360,4 +360,24 @@ test("salvaguarda de Coordenação e tickets abertos pela equipe em nome do clie
   assert.equal(matches({...coordination, owner:"WELLINGTON ALVES GOLD"}, movideskDashboardScope()), false);
   assert.ok(matches({...coordination, owner:null, movideskId:839948}, movideskDashboardScope()));
   assert.ok(matches({...ticket, owner:null, ownerTeam:"SUPORTE SIMER | BDS", createdBy:SUPPORT_ANALYSTS[0]}, movideskDashboardScope()));
+});
+
+test("carteira combinada contém exatamente produção e implantação em tickets e tarefas", () => {
+  const before = new Date(COMAG_PRODUCTION_START.getTime() - 1);
+  for (const client of [...SIMER_CLIENTS, "COMAG", "COAGRO", "SIAGRI SISTEMAS", "OUTRO"]) {
+    for (const date of [before, COMAG_PRODUCTION_START]) {
+      for (const data of [{}, { isDeleted: true }, { ticketType: 1 }, { ownerTeam: "Produto" }]) {
+        const row = { ...ticket, ...data, client, createdDate: date };
+        const phases = (["production", "implementation"] as const).filter(p => matches(row, movideskDashboardScope(p)));
+        assert.equal(matches(row, movideskDashboardScope("all")), phases.length === 1);
+      }
+      const row = { ...task, client, azureCreatedAt: date };
+      assert.equal(matches(row, azureOperationalScope("all")),
+        matches(row, azureOperationalScope("production")) || matches(row, azureOperationalScope("implementation")));
+    }
+  }
+  assert.equal(parsePortfolio(undefined), "production");
+  assert.equal(parsePortfolio("all"), "all");
+  assert.equal(parsePortfolio(["all"]), null);
+  assert.equal(parsePortfolio("unknown"), null);
 });
