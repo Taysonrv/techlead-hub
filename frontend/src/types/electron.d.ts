@@ -118,6 +118,8 @@ declare global {
       };
 
       notifications: {
+        setChatUnread?: (count: number) => void;
+        onChatOpen?: (listener: (key: string) => void) => () => void;
         show: (notification: { key: string; title: string; body: string; silent: boolean }) => Promise<boolean>;
       };
 

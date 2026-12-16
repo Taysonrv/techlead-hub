@@ -112,8 +112,9 @@ export class ChatService {
     });
     if (!memberships.length) return [];
 
-    const unreadRows = await prisma.$queryRaw<Array<{ channelId: number; unread: bigint }>>`
-      SELECT m."channelId", COUNT(msg."id")::bigint AS unread
+    const unreadRows = await prisma.$queryRaw<Array<{ channelId: number; unread: bigint; latestUnreadId: number | null; latestUnreadAt: Date | null }>>`
+      SELECT m."channelId", COUNT(msg."id")::bigint AS unread,
+             MAX(msg."id") AS "latestUnreadId", MAX(msg."createdAt") AS "latestUnreadAt"
       FROM "ChatChannelMember" m
       LEFT JOIN "ChatMessage" msg
         ON msg."channelId" = m."channelId"
@@ -124,12 +125,15 @@ export class ChatService {
         AND m."channelId" IN (${Prisma.join(memberships.map(({ channel }) => channel.id))})
       GROUP BY m."channelId"
     `;
-    const unreadByChannel = new Map(unreadRows.map((row) => [row.channelId, Number(row.unread)]));
+    const unreadByChannel = new Map(unreadRows.map((row) => [row.channelId, row]));
 
-    return memberships.map(({ channel, lastReadAt }) => ({
+    return memberships.map(({ channel, lastReadAt, mutedAt }) => ({
       ...channel,
       lastReadAt,
-      unread: unreadByChannel.get(channel.id) ?? 0,
+      mutedAt,
+      unread: Number(unreadByChannel.get(channel.id)?.unread ?? 0),
+      latestUnreadId: unreadByChannel.get(channel.id)?.latestUnreadId ?? null,
+      latestUnreadAt: unreadByChannel.get(channel.id)?.latestUnreadAt ?? null,
     }));
   }
 
@@ -286,13 +290,26 @@ export class ChatService {
     return attachment;
   }
 
-  async markRead(userId: number, channelId: number) {
+  async markRead(userId: number, channelId: number, throughMessageId?: number) {
     await this.assertMember(userId, channelId);
-    await prisma.chatChannelMember.update({
-      where: { channelId_userId: { channelId, userId } },
-      data: { lastReadAt: new Date() },
+    // Older clients omit the cursor. Bound those receipts to the latest stored message.
+    const message = await prisma.chatMessage.findFirst({
+      where: { channelId, deletedAt: null, id: throughMessageId },
+      orderBy: { id: "desc" },
+      select: { createdAt: true },
     });
-    await this.notifyChannel(channelId);
+    if (!message) {
+      if (throughMessageId !== undefined) throw Object.assign(new Error("Mensagem não encontrada."), { statusCode: 404 });
+      return { ok: true };
+    }
+    const result = await prisma.chatChannelMember.updateMany({
+      where: {
+        channelId, userId, joinedAt: { lt: message.createdAt },
+        OR: [{ lastReadAt: null }, { lastReadAt: { lt: message.createdAt } }],
+      },
+      data: { lastReadAt: message.createdAt },
+    });
+    if (result.count) await this.notifyChannel(channelId);
     return { ok: true };
   }
 
