@@ -6,7 +6,6 @@ import type { Message } from "../chatTypes";
 type Options = {
   selectedId: number | null;
   messagesRef: RefObject<HTMLDivElement | null>;
-  markRead: (channelId: number) => void;
   setError: (error: string) => void;
 };
 
@@ -21,7 +20,7 @@ export function prependOlderMessages(current: Message[], older: Message[]): Mess
 }
 
 /** Owns history requests, pagination, scroll restoration and active-channel race guards. */
-export function useChatHistory({ selectedId, messagesRef, markRead, setError }: Options) {
+export function useChatHistory({ selectedId, messagesRef, setError }: Options) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [hasOlder, setHasOlder] = useState(false);
@@ -59,8 +58,6 @@ export function useChatHistory({ selectedId, messagesRef, markRead, setError }: 
         setMessages(response.data.messages);
         olderCursor.current = response.data.messages[0]?.id ?? null;
         setHasOlder(response.data.messages.length === 100);
-        const container = messagesRef.current;
-        if (document.visibilityState === "visible" && (!container || container.scrollHeight - container.scrollTop - container.clientHeight < 160)) markRead(channelId);
       }
       setError("");
     } catch (error: unknown) {
@@ -72,7 +69,7 @@ export function useChatHistory({ selectedId, messagesRef, markRead, setError }: 
       if (request.current === controller) request.current = null;
       if (!quiet && !controller.signal.aborted && activeId.current === channelId) setLoading(false);
     }
-  }, [markRead, messagesRef, setError]);
+  }, [setError]);
 
   useEffect(() => {
     abortRequests();
@@ -144,8 +141,7 @@ export function useChatHistory({ selectedId, messagesRef, markRead, setError }: 
     const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
     setShowJumpToLatest(distance > 180);
     if (container.scrollTop < 120 && hasOlder && !loadingOlder && !search.trim()) void loadOlder();
-    if (distance < 140 && activeId.current && document.visibilityState === "visible") markRead(activeId.current);
-  }, [hasOlder, loadingOlder, loadOlder, markRead, messagesRef]);
+  }, [hasOlder, loadingOlder, loadOlder, messagesRef]);
 
   const jumpToLatest = useCallback(() => {
     const container = messagesRef.current;

@@ -113,6 +113,12 @@ const techLeadHubApi = {
   },
 
   notifications: {
+    setChatUnread: (count: number) => ipcRenderer.send("notifications:chat-unread", count),
+    onChatOpen: (listener: (key: string) => void) => {
+      const receive = (_event: Electron.IpcRendererEvent, key: string) => listener(key);
+      ipcRenderer.on("notifications:open-chat", receive);
+      return () => { ipcRenderer.removeListener("notifications:open-chat", receive); };
+    },
     show: async (notification: { key: string; title: string; body: string; silent: boolean }): Promise<boolean> =>
       ipcRenderer.invoke("notifications:show", notification),
   },
