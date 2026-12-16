@@ -889,6 +889,9 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
       sortMode,
     ]);
 
+  const protocol = selectedTicket?.protocol?.trim();
+  const hasSeparateProtocol = protocol && protocol.replace(/^#\s*/, "") !== String(selectedTicket?.movideskId);
+
   const paginatedTickets = useMemo(
     () => sortedTickets.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage),
     [sortedTickets, page, rowsPerPage],
@@ -1943,8 +1946,8 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
           <Table
             size="small"
             sx={{
-              tableLayout:
-                "fixed",
+              tableLayout: "fixed",
+              minWidth: 1160,
             }}
           >
             <TableHead
@@ -1972,14 +1975,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
               }}
             >
               <TableRow>
-                <TableCell
-                  sx={{
-                    width:
-                      140,
-                  }}
-                >
-                  Ticket
-                </TableCell>
+                <TableCell sx={{ width: 156 }}>Ticket</TableCell>
 
                 <TableCell>
                   Assunto / Cliente
@@ -2078,116 +2074,43 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
                           },
                       }}
                     >
-                      <TableCell>
-                        <Stack
-                          direction="row"
-                          spacing={0.35}
+                      <TableCell sx={{ pr: 0.5 }}>
+                        <Box
                           sx={{
-                            alignItems:
-                              "center",
+                            display: "grid",
+                            gridTemplateColumns: "minmax(max-content, 1fr) auto auto",
+                            alignItems: "center",
+                            columnGap: "2px",
+                            whiteSpace: "nowrap",
+                            "& .MuiIconButton-root": { width: 25, height: 25, color: "text.secondary" },
                           }}
                         >
-                          <Typography
-                            sx={{
-                              fontWeight:
-                                800,
-
-                              fontSize:
-                                "0.82rem",
-                            }}
-                          >
-                            #
-                            {
-                              ticket.movideskId
-                            }
+                          <Typography component="span" sx={{ fontWeight: 800, fontSize: "0.82rem" }}>
+                            #{ticket.movideskId}
                           </Typography>
-
                           <IconButton
                             size="small"
                             title="Copiar número"
-                            onClick={(
-                              event
-                            ) => {
+                            aria-label={`Copiar número do ticket ${ticket.movideskId}`}
+                            onClick={(event) => {
                               event.stopPropagation();
-
-                              void copyTicketNumber(
-                                ticket
-                              );
-                            }}
-                            sx={{
-                              width:
-                                25,
-
-                              height:
-                                25,
-
-                              color:
-                                "text.secondary",
+                              void copyTicketNumber(ticket);
                             }}
                           >
-                            <ContentCopyOutlined
-                              sx={{
-                                fontSize:
-                                  14,
-                              }}
-                            />
+                            <ContentCopyOutlined sx={{ fontSize: 14 }} />
                           </IconButton>
-
                           <IconButton
                             size="small"
                             title="Abrir no Movidesk"
-                            onClick={(
-                              event
-                            ) => {
+                            aria-label={`Abrir ticket ${ticket.movideskId} no Movidesk`}
+                            onClick={(event) => {
                               event.stopPropagation();
-
-                              openMovideskTicket(
-                                ticket
-                              );
-                            }}
-                            sx={{
-                              width:
-                                25,
-
-                              height:
-                                25,
-
-                              color:
-                                "text.secondary",
+                              openMovideskTicket(ticket);
                             }}
                           >
-                            <OpenInNewOutlined
-                              sx={{
-                                fontSize:
-                                  15,
-                              }}
-                            />
+                            <OpenInNewOutlined sx={{ fontSize: 15 }} />
                           </IconButton>
-                        </Stack>
-
-                        <Typography
-                          variant="caption"
-                          color="text.secondary"
-                          sx={{
-                            display:
-                              "block",
-
-                            mt:
-                              0.1,
-
-                            overflow:
-                              "hidden",
-
-                            textOverflow:
-                              "ellipsis",
-
-                            whiteSpace:
-                              "nowrap",
-                          }}
-                        >
-                          {ticket.protocol ??
-                            "Sem protocolo"}
-                        </Typography>
+                        </Box>
                       </TableCell>
 
                       <TableCell>
@@ -2445,7 +2368,6 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         }
         ModalProps={{ disableEnforceFocus: true }}
         title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
-        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
       >
         <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
@@ -2735,12 +2657,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
                   }
                 />
 
-                <TicketField
-                  label="Protocolo"
-                  value={
-                    selectedTicket.protocol
-                  }
-                />
+                {hasSeparateProtocol && <TicketField label="Protocolo" value={protocol} />}
               </Box>
 
               <Divider
