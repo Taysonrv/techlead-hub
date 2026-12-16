@@ -54,8 +54,19 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
         py: global ? .7 : .4, px: global ? 1.15 : .5, fontSize: global ? ".79rem" : ".72rem",
         "& .MuiButton-startIcon": { mr: .6 }, "& .MuiButton-endIcon": { ml: .4 },
         "& .MuiButton-startIcon > *, & .MuiButton-endIcon > *": { fontSize: 16 },
+        ...(global && {
+          width: "100%", minHeight: 40, px: 1.5, fontSize: ".88rem", fontWeight: 500,
+          borderColor: "divider", borderRadius: "8px", whiteSpace: "nowrap",
+          "& .MuiButton-endIcon": { ml: "auto", pl: .5 },
+        }),
       }}>
-      {global ? "Período geral · " : selected ? "Período próprio · " : "Geral · "}{dates}
+      {global ? (
+        <Box component="span" sx={{
+          position: "absolute", top: 0, left: 10, transform: "translateY(-50%)",
+          px: .5, bgcolor: "var(--hub-surface)", color: "text.secondary", fontSize: ".75rem", fontWeight: 400,
+        }}>Período geral</Box>
+      ) : selected ? "Período próprio · " : "Geral · "}
+      {dates}
     </Button>
     {!global && <Typography variant="caption" sx={{ display: "none", displayPrint: "block" }}>
       {selected ? "Período próprio · " : "Período geral · "}{dates}
