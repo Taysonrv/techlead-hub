@@ -37,6 +37,8 @@ import type {
   UpdateInfo,
 } from "electron-updater";
 
+import { enableWindowFullscreen } from "./window/fullscreen.js";
+
 import {
   compareAppVersions,
   findBestUpdateRelease,
@@ -3048,10 +3050,10 @@ function createWindow() {
       },
     });
 
-  /*
-   * Mantém o layout mais confortável em notebooks menores,
-   * equivalente ao zoom de 90% que já vinha funcionando bem.
-   */
+  if (process.platform === "win32") {
+    enableWindowFullscreen(mainWindow);
+  }
+
   mainWindow.on("close", (event) => {
     if (process.platform === "win32" && tray && !isQuitting) {
       event.preventDefault();
@@ -3059,6 +3061,10 @@ function createWindow() {
     }
   });
 
+  /*
+   * Mantém o layout mais confortável em notebooks menores,
+   * equivalente ao zoom de 90% que já vinha funcionando bem.
+   */
   mainWindow.webContents.setZoomFactor(
     metrics.zoomFactor
   );

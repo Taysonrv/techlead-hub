@@ -79,6 +79,16 @@ const techLeadHubApi = {
   desktop:
     true,
 
+  fullscreen: process.platform === "win32" ? {
+    get: (): Promise<boolean> => ipcRenderer.invoke("window:fullscreen", "get"),
+    toggle: (): Promise<boolean> => ipcRenderer.invoke("window:fullscreen", "toggle"),
+    onChange: (listener: (active: boolean) => void) => {
+      const receive = (_event: Electron.IpcRendererEvent, active: boolean) => listener(active);
+      ipcRenderer.on("window:fullscreen-changed", receive);
+      return () => { ipcRenderer.removeListener("window:fullscreen-changed", receive); };
+    },
+  } : undefined,
+
   /* =======================================================
      VERSÃO
   ======================================================= */
