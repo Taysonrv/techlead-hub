@@ -279,10 +279,9 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
   ] =
     useState<HTMLElement | null>(null);
 
-  const [openSections, setOpenSections] = useState<Record<"cadastros" | "movimentos" | "analises" | "development" | "gestao" | "conhecimento", boolean>>(() => ({
+  const [openSections, setOpenSections] = useState<Record<"movimentos" | "analises" | "development" | "gestao" | "conhecimento", boolean>>(() => ({
     // O sidebar sempre inicia com os grupos de rotinas recolhidos.
     // A expansão passa a ser uma ação explícita do usuário durante a sessão.
-    cadastros: false,
     movimentos: false,
     analises: false,
     development: false,
@@ -580,14 +579,6 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
     [user?.permissions, user?.role],
   );
 
-  const registrationMenu = useMemo<MenuItemData[]>(
-    () => [
-      ...(canAccess("analysts") ? [{ label: "Analistas", path: "/analistas", icon: <GroupsOutlined fontSize="small" /> }] : []),
-      ...(canAccess("clients") ? [{ label: "Clientes", path: "/clientes", icon: <BusinessOutlined fontSize="small" /> }] : []),
-    ],
-    [canAccess],
-  );
-
   const movementMenu = useMemo<MenuItemData[]>(
     () => [
       ...(canAccess("tickets") ? [{ label: "Tickets", path: "/operacao/tickets", icon: <ConfirmationNumberOutlined fontSize="small" /> }] : []),
@@ -603,6 +594,8 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
     () => [
       ...(canAccess("dashboard") ? [{ label: "Dashboard Executivo", path: "/visao-operacional", icon: <HomeOutlined fontSize="small" /> },
         { label: "Resultados da Equipe", path: "/visao-operacional/resultados-equipe", icon: <AssessmentOutlined fontSize="small" /> }] : []),
+      ...(canAccess("analysts") ? [{ label: "Analistas", path: "/analistas", icon: <GroupsOutlined fontSize="small" /> }] : []),
+      ...(canAccess("clients") ? [{ label: "Clientes", path: "/clientes", icon: <BusinessOutlined fontSize="small" /> }] : []),
       ...(canAccess("performance") ? [{ label: "Desempenho & SLA", path: "/visao-operacional/desempenho", icon: <SpeedOutlined fontSize="small" /> }] : []),
       ...(canAccess("reports") ? [{ label: "Relatórios", path: "/relatorios", icon: <AssessmentOutlined fontSize="small" /> }] : []),
       ...(canAccess("services")
@@ -997,7 +990,7 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
         {favorites.length > 0 && <MenuSection
           title="Favoritos"
           ariaLabel="Navegação de favoritos"
-          items={favorites.filter((favorite) => [...movementMenu, ...managementMenu, ...analysisMenu, ...developmentMenu, ...registrationMenu, ...knowledgeMenu].some((item) => favorite.kind === "card" ? (favorite.path.split("#")[0] === item.path || favorite.path.split("#")[0].startsWith(item.path + "/")) : item.path === favorite.path)).map((favorite) => ({ label: favorite.label, path: favorite.kind === "card" && favorite.id.startsWith("card:") && !favorite.id.includes(":/") ? "/visao-operacional#kpi-" + encodeURIComponent(favorite.label) : favorite.path, icon: <StarOutlineRounded fontSize="small" /> }))}
+          items={favorites.filter((favorite) => [...movementMenu, ...managementMenu, ...analysisMenu, ...developmentMenu, ...knowledgeMenu].some((item) => favorite.kind === "card" ? (favorite.path.split("#")[0] === item.path || favorite.path.split("#")[0].startsWith(item.path + "/")) : item.path === favorite.path)).map((favorite) => ({ label: favorite.label, path: favorite.kind === "card" && favorite.id.startsWith("card:") && !favorite.id.includes(":/") ? "/visao-operacional#kpi-" + encodeURIComponent(favorite.label) : favorite.path, icon: <StarOutlineRounded fontSize="small" /> }))}
           compact={sidebarCollapsed}
           open={true}
           onToggle={() => setFavorites((current) => [...current])}
@@ -1037,15 +1030,6 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
           compact={sidebarCollapsed}
           open={openSections.development}
           onToggle={() => setOpenSections((current) => ({ ...current, development: !current.development }))}
-        />
-
-        <MenuSection
-          title="Cadastros"
-          ariaLabel="Navegação de cadastros"
-          items={registrationMenu}
-          compact={sidebarCollapsed}
-          open={openSections.cadastros}
-          onToggle={() => setOpenSections((current) => ({ ...current, cadastros: !current.cadastros }))}
         />
 
         <MenuSection
