@@ -223,6 +223,7 @@ export default function TeamResults() {
     };
     return { windows, weeklyOwners: ownerRows(0), monthlyOwners: ownerRows(1) };
   }, [scope,range]);
+  const [pair, setPair] = useState(["", ""]);
   const comparison=results?.comparison??null;
   const togglePresentation = async () => {
     if (!document.fullscreenElement) {
@@ -304,6 +305,27 @@ export default function TeamResults() {
         <Metric title="SLA atendimento" value={results.solutionSla.percentage == null ? "—" : results.solutionSla.percentage.toLocaleString("pt-BR") + "%"} subtitle={results.solutionSla.measured + " tickets medidos"} onClick={() => setDetail({ title: "SLA de atendimento", tickets: results.solutionSla.measuredTickets })} />
       </KpiGrid>
       <Typography variant="body2" color="text.secondary" sx={{mb:2}}>Cobertura: primeira resposta em {results.responseSla.measured} de {results.opened.length} entradas; solução em {results.solutionSla.measured} de {results.resolved.length} resoluções. Sem medição não é cumprimento nem descumprimento.</Typography>
+      {!presentation && results.team.filter(t => t.name !== "Sem responsável").length >= 2 && <Box sx={{ mb: 2 }}>
+        <Section id="team-pair" title="Comparar analistas">
+          <Typography variant="caption" color="text.secondary">Responsável atual · entradas e resoluções no período · backlog atual sem limite de abertura</Typography>
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5, mt: 1 }}>
+            {pair.map((name, i) => {
+              const options = results.team.filter(t => t.name !== "Sem responsável" && t.name !== pair[1 - i]);
+              const analyst = options.find(t => t.name === name);
+              return <Box key={i} sx={{ minWidth: 0 }}>
+                <TextField size="small" select fullWidth label={"Analista " + (i + 1)} value={analyst?.name ?? ""}
+                  onChange={e => setPair(pair.map((v, j) => j === i ? e.target.value : v))}>
+                  <MenuItem value="">Selecionar</MenuItem>
+                  {options.map(t => <MenuItem key={t.name} value={t.name}>{t.name}</MenuItem>)}
+                </TextField>
+                {analyst && <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: .75, mt: 1 }}>
+                  <Chip label={"Entradas " + analyst.opened} /><Chip label={"Resoluções " + analyst.resolved} /><Chip label={"Backlog " + analyst.backlog} />
+                </Stack>}
+              </Box>;
+            })}
+          </Box>
+        </Section>
+      </Box>}
       {comparison && <Box sx={{ mb: 2 }}><Section id="team-results-comparison" title="Comparativo com período anterior">
         <Typography variant="caption" color="text.secondary">Período anterior equivalente: {comparison.previousStart.toLocaleDateString("pt-BR")} a {comparison.previousEnd.toLocaleDateString("pt-BR")}. Produtividade é representada por resoluções; não mede esforço ou horas trabalhadas.</Typography>
         <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 1.5, mt: 2 }}>

@@ -15,7 +15,6 @@ import {
   MenuItem as MuiMenuItem,
   Stack,
   Typography,
-  Snackbar,
   Paper,
   TextField,
   Tooltip,
@@ -93,7 +92,8 @@ import {
 } from "../context/AuthContext";
 import { UserAvatar } from "./UserAvatar";
 import { BugReportDialog } from "./BugReportDialog";
-import { playNotificationSound } from "../utils/notificationSound";
+import { chatInbox, type ChatInbox, type ChatSummary } from "../utils/chatAlerts";
+import { ChatReadMarker } from "./chat/ChatReadMarker";
 
 import {
   api,
@@ -108,6 +108,7 @@ import {
   NotificationCenter,
 } from "./NotificationCenter";
 import { TopBarActionButton } from "./TopBarActionButton";
+import { portfolioFromUrl, portfolioPath } from "../utils/portfolio";
 import { readFavorites, toggleFavorite, type Favorite } from "../utils/favorites";
 
 /* =========================================================
@@ -217,10 +218,13 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
   }, [toggleSidebar]);
 
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [chatUnread, setChatUnread] = useState(0);
-  const [chatPopup, setChatPopup] = useState<{ channelId: number; channelName: string; authorName: string; preview: string } | null>(null);
-  const chatSnapshotRef = useRef<Map<number, { unread: number; lastMessageId: number | null }>>(new Map());
-  const chatPollInFlightRef = useRef(false);
+  const [inbox, setInbox] = useState<ChatInbox | null>(null);
+  const currentInbox = inbox?.userId === userId ? inbox : null;
+  const chatUnread = currentInbox?.total ?? 0;
+  useEffect(() => {
+    window.techLeadHub?.notifications?.setChatUnread?.(chatUnread);
+  }, [chatUnread]);
+  useEffect(() => () => window.techLeadHub?.notifications?.setChatUnread?.(0), []);
   type FloatingChat = { channelId: number; channelName: string; minimized: boolean; unread: number; peerId?: number; peerName?: string; presence?: "ONLINE" | "AWAY" | "BUSY" | "OFFLINE"; typingNames: string[]; messages: Array<{ id: number; content: string; createdAt: string; author: { id: number; name: string } }> };
   const [floatingChats, setFloatingChats] = useState<FloatingChat[]>([]);
   const [floatingDrafts, setFloatingDrafts] = useState<Record<number, string>>({});
@@ -275,10 +279,9 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
   ] =
     useState<HTMLElement | null>(null);
 
-  const [openSections, setOpenSections] = useState<Record<"cadastros" | "movimentos" | "analises" | "development" | "gestao" | "conhecimento", boolean>>(() => ({
+  const [openSections, setOpenSections] = useState<Record<"movimentos" | "analises" | "development" | "gestao" | "conhecimento", boolean>>(() => ({
     // O sidebar sempre inicia com os grupos de rotinas recolhidos.
     // A expansão passa a ser uma ação explícita do usuário durante a sessão.
-    cadastros: false,
     movimentos: false,
     analises: false,
     development: false,
@@ -293,14 +296,20 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
   // de uma seção; o usuário decide quais grupos deseja expandir.
 
   useEffect(() => {
-    if (!userId) { setChatUnread(0); chatSnapshotRef.current.clear(); return; }
-    type GlobalChatMessage = { id: number; content: string; author: { id: number; name: string } };
-    type GlobalChatChannel = { id: number; name: string; type?: string; unread?: number; updatedAt?: string; members?: Array<{ user: SharePerson }>; messages?: GlobalChatMessage[] };
+    setInbox(null);
+    setFloatingChats([]);
+    setShareChannels([]);
+    if (!userId) return;
+    let disposed = false;
+    let inFlight = false;
+    let refreshPending = false;
+    // The desktop renderer keeps running while its window is in the Windows tray.
     const loadChatUnread = async () => {
-      if (chatPollInFlightRef.current || document.visibilityState === "hidden") return;
-      chatPollInFlightRef.current = true;
+      if (inFlight) { refreshPending = true; return; }
+      inFlight = true;
       try {
-        const response = await api.get<{ channels: GlobalChatChannel[] }>("/chat/channels");
+        const response = await api.get<{ channels: Array<ChatSummary & ShareChannel> }>("/chat/channels");
+        if (disposed || refreshPending) return;
         const channels = Array.isArray(response.data.channels) ? response.data.channels : [];
         setShareChannels((previous) => {
           const next = channels as ShareChannel[];
@@ -312,48 +321,31 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
           )) return previous;
           return next;
         });
-        const unreadTotal = channels.reduce((total, channel) => total + (channel.unread ?? 0), 0);
-        setChatUnread((previous) => previous === unreadTotal ? previous : unreadTotal);
-
-        const previous = chatSnapshotRef.current;
-        if (previous.size && location.pathname !== "/chat") {
-          const incoming = channels.flatMap((channel) => {
-            const latest = channel.messages?.[channel.messages.length - 1];
-            const before = previous.get(channel.id);
-            return before && latest && latest.author.id !== userId && (channel.unread ?? 0) > before.unread && latest.id !== before.lastMessageId
-              ? [{ channel, latest }]
-              : [];
-          });
-          const newest = incoming[incoming.length - 1];
-          if (newest) {
-            setChatPopup({
-              channelId: newest.channel.id,
-              channelName: newest.channel.name,
-              authorName: newest.latest.author.name,
-              preview: newest.latest.content.startsWith("[anexo] ") ? "📎 Enviou um arquivo" : newest.latest.content,
-            });
-            setFloatingChats((current) => current.map((item) => item.channelId === newest.channel.id ? { ...item, unread: item.minimized ? item.unread + 1 : item.unread } : item));
-            if (localStorage.getItem("techlead-chat-sound") !== "off") playNotificationSound("chat");
-          }
+        setInbox(chatInbox(channels, userId));
+        setFloatingChats(current => current.length ? current.map(chat => ({
+          ...chat, unread: channels.find(channel => channel.id === chat.channelId)?.unread ?? 0,
+        })) : current);
+      } catch { /* Keep the last successful snapshot while offline. */ }
+      finally {
+        inFlight = false;
+        if (!disposed && refreshPending) {
+          refreshPending = false;
+          void loadChatUnread();
         }
-        chatSnapshotRef.current = new Map(channels.map((channel) => [channel.id, {
-          unread: channel.unread ?? 0,
-          lastMessageId: channel.messages?.[channel.messages.length - 1]?.id ?? null,
-        }]));
-      } catch { /* chat global não deve afetar a navegação */ }
-      finally { chatPollInFlightRef.current = false; }
+      }
     };
     void loadChatUnread();
-    const timer = window.setInterval(() => void loadChatUnread(), 8_000);
+    const timer = window.setInterval(() => { if (!inFlight) void loadChatUnread(); }, 8_000);
     const refresh = () => void loadChatUnread();
     window.addEventListener("techlead-hub:chat-read", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
+      disposed = true;
       window.clearInterval(timer);
       window.removeEventListener("techlead-hub:chat-read", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [userId, location.pathname]);
+  }, [userId]);
 
   const openFloatingChat = useCallback(async (channelId: number, channelName: string) => {
     try {
@@ -363,7 +355,6 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
         if (existing) return current.map((item) => item.channelId === channelId ? { ...item, minimized: false, unread: 0, messages: response.data.messages } : item);
         return [...current.slice(-2), { channelId, channelName, minimized: false, unread: 0, typingNames: [], messages: response.data.messages }];
       });
-      window.dispatchEvent(new Event("techlead-hub:chat-read"));
     } catch { navigate(`/chat?channel=${channelId}`); }
   }, [navigate]);
 
@@ -588,14 +579,6 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
     [user?.permissions, user?.role],
   );
 
-  const registrationMenu = useMemo<MenuItemData[]>(
-    () => [
-      ...(canAccess("analysts") ? [{ label: "Analistas", path: "/analistas", icon: <GroupsOutlined fontSize="small" /> }] : []),
-      ...(canAccess("clients") ? [{ label: "Clientes", path: "/clientes", icon: <BusinessOutlined fontSize="small" /> }] : []),
-    ],
-    [canAccess],
-  );
-
   const movementMenu = useMemo<MenuItemData[]>(
     () => [
       ...(canAccess("tickets") ? [{ label: "Tickets", path: "/operacao/tickets", icon: <ConfirmationNumberOutlined fontSize="small" /> }] : []),
@@ -611,6 +594,8 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
     () => [
       ...(canAccess("dashboard") ? [{ label: "Dashboard Executivo", path: "/visao-operacional", icon: <HomeOutlined fontSize="small" /> },
         { label: "Resultados da Equipe", path: "/visao-operacional/resultados-equipe", icon: <AssessmentOutlined fontSize="small" /> }] : []),
+      ...(canAccess("analysts") ? [{ label: "Analistas", path: "/analistas", icon: <GroupsOutlined fontSize="small" /> }] : []),
+      ...(canAccess("clients") ? [{ label: "Clientes", path: "/clientes", icon: <BusinessOutlined fontSize="small" /> }] : []),
       ...(canAccess("performance") ? [{ label: "Desempenho & SLA", path: "/visao-operacional/desempenho", icon: <SpeedOutlined fontSize="small" /> }] : []),
       ...(canAccess("reports") ? [{ label: "Relatórios", path: "/relatorios", icon: <AssessmentOutlined fontSize="small" /> }] : []),
       ...(canAccess("services")
@@ -1005,7 +990,7 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
         {favorites.length > 0 && <MenuSection
           title="Favoritos"
           ariaLabel="Navegação de favoritos"
-          items={favorites.filter((favorite) => [...movementMenu, ...managementMenu, ...analysisMenu, ...developmentMenu, ...registrationMenu, ...knowledgeMenu].some((item) => favorite.kind === "card" ? (favorite.path.split("#")[0] === item.path || favorite.path.split("#")[0].startsWith(item.path + "/")) : item.path === favorite.path)).map((favorite) => ({ label: favorite.label, path: favorite.kind === "card" && favorite.id.startsWith("card:") && !favorite.id.includes(":/") ? "/visao-operacional#kpi-" + encodeURIComponent(favorite.label) : favorite.path, icon: <StarOutlineRounded fontSize="small" /> }))}
+          items={favorites.filter((favorite) => [...movementMenu, ...managementMenu, ...analysisMenu, ...developmentMenu, ...knowledgeMenu].some((item) => favorite.kind === "card" ? (favorite.path.split("#")[0] === item.path || favorite.path.split("#")[0].startsWith(item.path + "/")) : item.path === favorite.path)).map((favorite) => ({ label: favorite.label, path: favorite.kind === "card" && favorite.id.startsWith("card:") && !favorite.id.includes(":/") ? "/visao-operacional#kpi-" + encodeURIComponent(favorite.label) : favorite.path, icon: <StarOutlineRounded fontSize="small" /> }))}
           compact={sidebarCollapsed}
           open={true}
           onToggle={() => setFavorites((current) => [...current])}
@@ -1045,15 +1030,6 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
           compact={sidebarCollapsed}
           open={openSections.development}
           onToggle={() => setOpenSections((current) => ({ ...current, development: !current.development }))}
-        />
-
-        <MenuSection
-          title="Cadastros"
-          ariaLabel="Navegação de cadastros"
-          items={registrationMenu}
-          compact={sidebarCollapsed}
-          open={openSections.cadastros}
-          onToggle={() => setOpenSections((current) => ({ ...current, cadastros: !current.cadastros }))}
         />
 
         <MenuSection
@@ -1155,35 +1131,13 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
       </Box>
       </Drawer>
 
-      <Snackbar
-        open={Boolean(chatPopup)}
-        autoHideDuration={9000}
-        onClose={(_, reason) => { if (reason !== "clickaway") setChatPopup(null); }}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-        sx={{ zIndex: (theme) => theme.zIndex.modal + 20 }}
-      >
-        <Paper elevation={14} sx={{ width: 350, maxWidth: "calc(100vw - 24px)", p: 1.4, borderRadius: 2.75, border: "1px solid", borderColor: "rgba(24,199,122,.38)", borderLeft: "4px solid", borderLeftColor: aliareColors.green, background: (theme) => theme.palette.mode === "dark" ? "linear-gradient(135deg,#111f2f,#11342d)" : "linear-gradient(135deg,#fff,#effff8)", boxShadow: "0 22px 58px rgba(15,23,42,.24)" }}>
-          {chatPopup && <Stack direction="row" spacing={1.1} sx={{ alignItems: "flex-start" }}>
-            <UserAvatar user={{ name: chatPopup.authorName } as any} size={40} sx={{ backgroundColor: aliareColors.green, color: aliareColors.black }} />
-            <Box sx={{ minWidth: 0, flex: 1 }}>
-              <Typography variant="caption" sx={{ fontWeight: 900, color: aliareColors.green, letterSpacing: ".04em" }}>{chatUnread > 1 ? `${chatUnread} NOVAS MENSAGENS` : "NOVA MENSAGEM"}</Typography>
-              <Typography sx={{ fontWeight: 900, lineHeight: 1.2 }} noWrap>{chatPopup.authorName}</Typography>
-              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>{chatPopup.channelName}</Typography>
-              <Typography variant="body2" sx={{ mt: .55, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{chatPopup.preview}</Typography>
-              <Button size="small" sx={{ mt: .7, px: 0, fontWeight: 850 }} onClick={() => { const popup = chatPopup; setChatPopup(null); if (location.pathname === "/chat") navigate(`/chat?channel=${popup.channelId}`); else void openFloatingChat(popup.channelId, popup.channelName); }}>Abrir conversa</Button>
-            </Box>
-            <IconButton size="small" aria-label="Fechar notificação" onClick={() => setChatPopup(null)}><CloseRounded fontSize="small" /></IconButton>
-          </Stack>}
-        </Paper>
-      </Snackbar>
-
       {location.pathname !== "/chat" && floatingChats.length > 0 && <Box sx={{ position: "fixed", right: 18, bottom: 18, zIndex: (theme) => theme.zIndex.modal + 10, display: "flex", flexDirection: "row-reverse", alignItems: "flex-end", gap: 1.25, pointerEvents: "none" }}>
         {floatingChats.map((chat) => <Paper key={chat.channelId} elevation={16} sx={{ width: chat.minimized ? 230 : 310, height: chat.minimized ? 48 : 390, display: "flex", flexDirection: "column", overflow: "hidden", borderRadius: 2.5, border: "1px solid", borderColor: "divider", boxShadow: "0 18px 48px rgba(15,23,42,.24)", pointerEvents: "auto", transition: "height .18s ease,width .18s ease" }}>
           <Stack direction="row" sx={{ minHeight: 48, px: 1.15, alignItems: "center", bgcolor: (theme) => theme.palette.mode === "dark" ? "#18232f" : "#f7faf9", color: "text.primary", borderBottom: "1px solid", borderColor: "divider" }}>
             <Box sx={{ position: "relative", width: 30, height: 30, mr: .8, borderRadius: "50%", bgcolor: "action.selected", color: "text.primary", border: "1px solid", borderColor: "divider", display: "grid", placeItems: "center", fontWeight: 900 }}>{(chat.peerName || chat.channelName).slice(0,1).toUpperCase()}{chat.peerId && <Circle sx={{ position: "absolute", right: -1, bottom: -1, fontSize: 9, color: chat.presence === "ONLINE" ? "success.main" : chat.presence === "AWAY" ? "warning.main" : chat.presence === "BUSY" ? "error.main" : "text.disabled", stroke: "background.paper", strokeWidth: 4 }} />}</Box>
-            <Box onClick={() => setFloatingChats((current) => current.map((item) => item.channelId === chat.channelId ? { ...item, minimized: !item.minimized, unread: 0 } : item))} sx={{ minWidth: 0, flex: 1, cursor: "pointer" }}><Typography variant="body2" noWrap sx={{ fontWeight: 850 }}>{chat.channelName}</Typography>{chat.peerId && <Typography variant="caption" sx={{ display: "block", lineHeight: 1, opacity: .72 }}>{chat.presence === "ONLINE" ? "Online" : chat.presence === "AWAY" ? "Ausente" : chat.presence === "BUSY" ? "Ocupado" : "Offline"}</Typography>}</Box>
+            <Box onClick={() => setFloatingChats((current) => current.map((item) => item.channelId === chat.channelId ? { ...item, minimized: !item.minimized } : item))} sx={{ minWidth: 0, flex: 1, cursor: "pointer" }}><Typography variant="body2" noWrap sx={{ fontWeight: 850 }}>{chat.channelName}</Typography>{chat.peerId && <Typography variant="caption" sx={{ display: "block", lineHeight: 1, opacity: .72 }}>{chat.presence === "ONLINE" ? "Online" : chat.presence === "AWAY" ? "Ausente" : chat.presence === "BUSY" ? "Ocupado" : "Offline"}</Typography>}</Box>
             {chat.unread > 0 && <Badge badgeContent={chat.unread} color="error" sx={{ mr: 1 }} />}
-            <Tooltip title="Buscar nesta conversa"><IconButton size="small" color="inherit" aria-label="Buscar nesta conversa" onClick={(event) => { event.stopPropagation(); setFloatingSearchOpen((current) => ({ ...current, [chat.channelId]: !current[chat.channelId] })); }}><SearchOutlined fontSize="small" /></IconButton></Tooltip><Tooltip title="Abrir no Hub de Conversas"><IconButton size="small" color="inherit" aria-label="Abrir no Hub de Conversas" onClick={(event) => { event.stopPropagation(); navigate(`/chat?channel=${chat.channelId}`); }}><OpenInFullRounded fontSize="small" /></IconButton></Tooltip><Tooltip title={chat.minimized ? "Restaurar" : "Minimizar"}><IconButton size="small" color="inherit" aria-label={chat.minimized ? "Restaurar conversa" : "Minimizar conversa"} onClick={(event) => { event.stopPropagation(); setFloatingChats((current) => current.map((item) => item.channelId === chat.channelId ? { ...item, minimized: !item.minimized, unread: 0 } : item)); }}><RemoveRounded fontSize="small" /></IconButton></Tooltip>
+            <Tooltip title="Buscar nesta conversa"><IconButton size="small" color="inherit" aria-label="Buscar nesta conversa" onClick={(event) => { event.stopPropagation(); setFloatingSearchOpen((current) => ({ ...current, [chat.channelId]: !current[chat.channelId] })); }}><SearchOutlined fontSize="small" /></IconButton></Tooltip><Tooltip title="Abrir no Hub de Conversas"><IconButton size="small" color="inherit" aria-label="Abrir no Hub de Conversas" onClick={(event) => { event.stopPropagation(); navigate(`/chat?channel=${chat.channelId}`); }}><OpenInFullRounded fontSize="small" /></IconButton></Tooltip><Tooltip title={chat.minimized ? "Restaurar" : "Minimizar"}><IconButton size="small" color="inherit" aria-label={chat.minimized ? "Restaurar conversa" : "Minimizar conversa"} onClick={(event) => { event.stopPropagation(); setFloatingChats((current) => current.map((item) => item.channelId === chat.channelId ? { ...item, minimized: !item.minimized } : item)); }}><RemoveRounded fontSize="small" /></IconButton></Tooltip>
             <Tooltip title="Fechar"><IconButton size="small" color="inherit" aria-label="Fechar conversa flutuante" onClick={(event) => { event.stopPropagation(); setFloatingChats((current) => current.filter((item) => item.channelId !== chat.channelId)); }}><CloseRounded fontSize="small" /></IconButton></Tooltip>
           </Stack>
           {!chat.minimized && <>
@@ -1194,6 +1148,9 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
                 const mine = message.author.id === userId;
                 return <Box key={message.id} sx={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", mb: .65 }}><Box sx={{ maxWidth: "82%", px: 1, py: .65, borderRadius: mine ? "12px 12px 3px 12px" : "12px 12px 12px 3px", bgcolor: mine ? (theme) => theme.palette.mode === "dark" ? "rgba(24,199,122,.16)" : "rgba(24,199,122,.10)" : "background.paper", color: "text.primary", border: "1px solid", borderColor: mine ? "rgba(24,199,122,.28)" : "divider" }}><Typography variant="caption" sx={{ fontWeight: 800, opacity: .72 }}>{mine ? "Você" : message.author.name}</Typography>{message.content.startsWith("[hub-card]") ? (() => { try { const card = JSON.parse(message.content.slice(10)) as { type: string; id?: number; title: string; client?: string | null; status?: string | null; path: string }; return <Paper elevation={0} sx={{ mt: .35, p: 1, minWidth: 220, bgcolor: "background.paper", color: "text.primary", border: "1px solid", borderColor: mine ? "rgba(24,199,122,.30)" : "divider", borderRadius: 1.75 }}><Stack direction="row" spacing={.7} sx={{ alignItems: "center", mb: .5 }}><ShareOutlined sx={{ fontSize: 15 }} /><Typography variant="caption" sx={{ fontWeight: 900 }}>{card.type}{card.id ? ` #${card.id}` : ""}</Typography></Stack><Typography variant="body2" sx={{ fontWeight: 850, lineHeight: 1.3 }}>{card.title}</Typography>{card.client && <Typography variant="caption" sx={{ display: "block", mt: .35, opacity: .75 }}>Cliente: {card.client}</Typography>}{card.status && <Typography variant="caption" sx={{ display: "block", opacity: .75 }}>Status: {card.status}</Typography>}<Button size="small" variant="text" sx={{ mt: .7, px: 0, color: "primary.main" }} onClick={() => navigate(card.path)}>Abrir registro</Button></Paper>; } catch { return <Typography variant="body2">Registro compartilhado</Typography>; } })() : <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.content.startsWith("[anexo] ") ? "📎 Arquivo" : message.content}</Typography>}<Stack direction="row" spacing={.35} sx={{ mt: .25, justifyContent: "flex-end", alignItems: "center", opacity: .68 }}><Typography variant="caption" sx={{ fontSize: ".62rem" }}>{new Date(message.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</Typography>{mine && <DoneAllRounded sx={{ fontSize: 13 }} />}</Stack></Box></Box>;
               })}
+              {!floatingSearch[chat.channelId]?.trim() && (
+                <ChatReadMarker channelId={chat.channelId} messageId={chat.messages.findLast(message => message.author.id !== userId)?.id} />
+              )}
             </Box>
             {chat.typingNames.length > 0 && <Typography variant="caption" sx={{ px: 1.1, py: .35, color: "primary.main", fontWeight: 750, bgcolor: "background.default" }}>{chat.typingNames.join(", ")} {chat.typingNames.length > 1 ? "estão digitando..." : "está digitando..."}</Typography>}
             <Stack direction="row" spacing={.65} sx={{ p: .8, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper", position: "relative", zIndex: 2, pointerEvents: "auto", alignItems: "flex-end" }} onClick={(event) => event.stopPropagation()}>
@@ -1237,10 +1194,10 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
             onClick={() => navigate("/chat")}
             active={location.pathname === "/chat"}
           >
-            <Badge badgeContent={location.pathname === "/chat" ? 0 : chatUnread} color="error" max={99}><ChatBubbleOutlineRounded /></Badge>
+            <Badge badgeContent={chatUnread} color="error" max={99}><ChatBubbleOutlineRounded /></Badge>
           </TopBarActionButton>
 
-          <NotificationCenter />
+          <NotificationCenter key={userId} inbox={currentInbox} />
 
           <Button
             id="profile-menu-button"
@@ -1588,6 +1545,9 @@ function MenuItem({
   badge?: number;
 }) {
   const { user } = useAuth();
+  const current = useLocation();
+  const destination = ["/operacao/minha-operacao", "/operacao/tickets"].includes(path)
+    ? portfolioPath(path, portfolioFromUrl(new URLSearchParams(current.search).get("carteira"))) : path;
   const [starred, setStarred] = useState(false);
   useEffect(() => {
     const refresh = () => setStarred(user?.id != null && readFavorites(user.id).some((favorite) => favorite.id === "routine:" + path));
@@ -1606,7 +1566,7 @@ function MenuItem({
       component={
         NavLink
       }
-      to={path}
+      to={destination}
       title={label}
       end
       sx={{

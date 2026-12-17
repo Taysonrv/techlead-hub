@@ -1,0 +1,117 @@
+.clients-header {
+  container: clients-header / inline-size;
+  margin-bottom: 16px;
+  padding: 16px clamp(14px, 1.5vw, 22px);
+  border: 1px solid var(--hub-border);
+  border-radius: var(--hub-radius-lg);
+  background: var(--hub-surface);
+  box-shadow: var(--hub-shadow-card);
+}
+
+.clients-header-summary,
+.clients-header-actions,
+.clients-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.clients-header-summary {
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.clients-portfolio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hub-accent) 11%, transparent);
+  color: var(--hub-action-text);
+  font-size: .75rem;
+  font-weight: 700;
+}
+
+.clients-portfolio::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hub-accent);
+}
+
+.clients-header-actions,
+.clients-filter-actions {
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.clients-header-actions .MuiButton-root,
+.clients-filter-actions .MuiButton-root {
+  min-height: 40px;
+  padding-inline: 14px;
+  white-space: nowrap;
+  font-size: .84rem;
+}
+
+.clients-header-filters {
+  margin-top: 14px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hub-border);
+}
+
+.clients-header-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 620px) minmax(16rem, 20rem) max-content;
+  align-items: center;
+  gap: 12px;
+}
+
+.clients-header-toolbar .MuiAutocomplete-root .MuiOutlinedInput-root {
+  min-height: 40px;
+}
+
+/* Adapt to the actual space left by the collapsible sidebar. */
+@container clients-header (max-width: 54rem) {
+  .clients-header-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .clients-header-toolbar .MuiAutocomplete-root {
+    grid-column: 1 / -1;
+  }
+}
+
+@container clients-header (max-width: 43rem) {
+  .clients-header-summary {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .clients-header-actions .MuiButton-root {
+    flex: 1 0 auto;
+  }
+}
+
+@container clients-header (max-width: 36rem) {
+  .clients-header-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 16px;
+  }
+
+  .clients-filter-actions .MuiButton-root {
+    flex: 1 0 auto;
+  }
+}
+
+@media print {
+  .clients-header {
+    container-type: normal;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    break-inside: avoid;
+  }
+}

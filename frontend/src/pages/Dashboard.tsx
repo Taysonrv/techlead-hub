@@ -1308,7 +1308,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
               ["Liderança Técnica", "/gestao-inteligencia/lideranca"], ["Chat", "/chat"],
               ["Conhecimento", "/conhecimento"], ["Configurações", "/configuracoes"],
             ].map(([label, path]) => (
-              <Button key={path} variant="outlined" size="small" onClick={() => navigate(path === "/operacao/tickets" ? portfolioPath(path, portfolio) : path)}
+              <Button key={path} variant="outlined" size="small" onClick={() => navigate(path.startsWith("/operacao/") ? portfolioPath(path, portfolio) : path)}
                 sx={{ justifyContent: "flex-start", minWidth: 0, textAlign: "left", minHeight: 38, fontSize: ".75rem", lineHeight: 1.25, color: "text.primary", borderColor: "divider", "&:hover": { borderColor: "primary.main", bgcolor: "action.hover" } }}>
                 {label}
               </Button>

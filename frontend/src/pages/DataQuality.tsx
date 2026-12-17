@@ -106,6 +106,15 @@ export function DataQuality() {
       : error ? <ContentState kind="error" title={error} onRetry={() => setRetry(value => value + 1)} />
         : data && <>
           <QualityOverview summary={data.summary} criticalIssues={data.criticalIssues ?? []} openIssues={openIssues} />
+          <QualityPanel title="Preenchimento por analista" subtitle="Todos os tickets abertos no recorte, inclusive os sem pendências. Avalia categoria e serviço, mais causa em problemas e motivo em dúvidas.">
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(230px,100%),1fr))", gap: 1 }}>
+              {data.completion?.map(row => <Box key={row.name} sx={{ p: 1.25, border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
+                <Typography variant="body2" sx={{ fontWeight: 750 }}>{analystDisplayNames[row.name] ?? row.name}</Typography>
+                <Typography variant="body2">{(row.filled / row.total).toLocaleString("pt-BR", {style: "percent", maximumFractionDigits: 1})} · {row.filled}/{row.total} campos · {row.tickets} ticket(s)</Typography>
+              </Box>)}
+              {!data.completion?.length && <Typography variant="body2">Sem tickets abertos neste recorte.</Typography>}
+            </Box>
+          </QualityPanel>
           <QualityTrend points={data.trend ?? []} searching={Boolean(search)} />
           <QualityPanel title="Pendências encontradas" subtitle="Atendimentos e tarefas com pelo menos uma ocorrência no recorte."
             action={<Button variant="outlined" color="info" onClick={() => openIssues(["all"])} endIcon={<ChevronRightRounded />}>

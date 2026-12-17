@@ -83,6 +83,10 @@ test("a revisão semanal usa a mesma causa ausente do card e inclui ocorrências
   const card = await quality.analyze({ issue: "problemWithoutCause", search: "Registro de teste" }, friday) as {
     summary: Record<string, number>; samples: unknown[]; samplesTotal: number;
   };
+  const { completion } = await quality.analyze({ search: "Registro de teste" }, friday);
+  assert.deepEqual(completion, [{ name: tayson, tickets: 107, total: 321, filled: 215 }]);
+  const one = await quality.analyze({ search: String(tickets[106]!.movideskId) }, friday);
+  assert.deepEqual(one.completion, [{ name: tayson, tickets: 1, total: 3, filled: 3 }]);
   assert.equal(card.summary.problemWithoutCause, 105);
   assert.equal(card.samples.length, 100);
   assert.equal(card.samplesTotal, 105);

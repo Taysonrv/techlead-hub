@@ -331,6 +331,8 @@ export function createAppTheme(mode: PaletteMode = "light") {
             minWidth: 0,
             overflowX: "auto",
             overscrollBehaviorX: "contain",
+            "@media screen": { "&:has(tbody > tr:nth-child(13))": { maxHeight: "68vh" } },
+            "@media print": { maxHeight: "none !important", overflow: "visible !important" },
             backgroundColor: paper,
             "& .MuiTableBody-root .MuiTableRow-root:last-child .MuiTableCell-root": { borderBottom: 0 },
           },

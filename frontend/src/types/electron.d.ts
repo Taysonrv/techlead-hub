@@ -43,6 +43,12 @@ declare global {
 
       desktop: boolean;
 
+      fullscreen?: {
+        get: () => Promise<boolean>;
+        toggle: () => Promise<boolean>;
+        onChange: (listener: (active: boolean) => void) => () => void;
+      };
+
       getVersion: () =>
         Promise<string>;
 
@@ -118,6 +124,8 @@ declare global {
       };
 
       notifications: {
+        setChatUnread?: (count: number) => void;
+        onChatOpen?: (listener: (key: string) => void) => () => void;
         show: (notification: { key: string; title: string; body: string; silent: boolean }) => Promise<boolean>;
       };
 

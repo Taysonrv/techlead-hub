@@ -1,0 +1,123 @@
+.correction-tasks {
+  container-type: inline-size;
+}
+.correction-tasks .MuiTable-root {
+  table-layout: fixed;
+}
+.correction-tasks .MuiTableCell-root {
+  padding: 11px 8px;
+  overflow-wrap: normal;
+  word-break: normal;
+  vertical-align: middle;
+}
+.correction-tasks .MuiTableCell-head {
+  font-size: .75rem;
+  text-transform: none;
+  white-space: normal;
+  text-wrap: balance;
+  letter-spacing: 0;
+}
+.correction-tasks .MuiTableCell-root:first-child {
+  padding-left: 14px;
+}
+.correction-tasks .task-id .MuiButton-root {
+  min-width: 0;
+  padding: 3px 0;
+  white-space: nowrap;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.correction-tasks .task-id .MuiButton-endIcon {
+  margin-inline: 4px 0;
+}
+.correction-tasks .task-id .MuiButton-endIcon svg {
+  font-size: 14px;
+}
+.correction-tasks time {
+  white-space: nowrap;
+  font-size: .8rem;
+}
+.correction-tasks .task-lines {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.correction-tasks .task-client {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.correction-tasks .task-heading button:hover {
+  color: var(--hub-action-text);
+}
+.correction-tasks .task-heading button:focus-visible {
+  outline: 2px solid var(--hub-action-text);
+  outline-offset: 2px;
+}
+
+/* Keep each record together when the dashboard or the desktop window narrows. */
+@container (max-width: 1100px) {
+  .correction-tasks .MuiTable-root,
+  .correction-tasks tbody {
+    display: block;
+  }
+  .correction-tasks colgroup {
+    display: none;
+  }
+  .correction-tasks thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .correction-tasks tbody tr {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 10px 12px;
+    padding: 14px;
+    border-bottom: 1px solid var(--hub-divider, rgba(128, 145, 160, .3));
+  }
+  .correction-tasks tbody tr > .MuiTableCell-root {
+    display: block;
+    padding: 0;
+    min-width: 0;
+    border: 0;
+    max-width: none;
+  }
+  .correction-tasks .task-heading {
+    grid-column: 2 / -1;
+  }
+  .correction-tasks td[colspan] {
+    grid-column: 1 / -1;
+  }
+  .correction-tasks [data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: .72rem;
+    font-weight: 650;
+    color: var(--hub-text-secondary);
+    margin-bottom: 3px;
+  }
+  .correction-tasks .task-client {
+    white-space: normal;
+  }
+  .correction-tasks .MuiChip-root {
+    height: auto;
+    min-height: 24px;
+    max-width: 100%;
+  }
+  .correction-tasks .MuiChip-label {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+}
+@container (max-width: 875px) {
+  .correction-tasks tbody tr { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (max-width: 540px) {
+  .correction-tasks tbody tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .correction-tasks .task-heading,
+  .correction-tasks .task-id { grid-column: 1 / -1; }
+}

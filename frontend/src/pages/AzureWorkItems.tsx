@@ -1,4 +1,5 @@
-import { portfolioFromUrl, type Portfolio } from "../utils/portfolio";
+import { remember } from "../utils/workspaceTools";
+import { portfolioPath, portfolioFromUrl, type Portfolio } from "../utils/portfolio";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
@@ -1239,7 +1240,7 @@ export function AzureWorkItems({
   type,
 }: Props) {
   const navigate = useNavigate();
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [
@@ -2550,6 +2551,7 @@ export function AzureWorkItems({
               `/azure-work-items/${id}`, { params: { portfolio } },
             );
 
+          remember(user?.id, "Tarefa #" + id, portfolioPath(window.location.pathname + "?task=" + id, portfolio));
           setSelectedWorkItem(
             response.data,
           );
@@ -2570,7 +2572,7 @@ export function AzureWorkItems({
           );
         }
       },
-      [],
+      [user?.id],
     );
 
   useEffect(() => {

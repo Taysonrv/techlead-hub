@@ -1,5 +1,7 @@
+import { chatAlertPath, mergeChatInbox, type ChatInbox } from "../utils/chatAlerts";
 import { selectPopupCandidates } from "../utils/notificationPopup";
 import {
+  Dialog, DialogTitle, DialogContent, DialogActions, TextField,
   Badge,
   Box,
   Button,
@@ -16,6 +18,7 @@ import {
 } from "@mui/material";
 
 import {
+  ChatBubbleOutlineRounded,
   CheckCircleRounded,
   Inventory2Rounded,
   NotificationsActiveRounded,
@@ -51,7 +54,7 @@ import {
 import {
   aliareColors,
 } from "../theme/theme";
-import { getLocalNotificationPreferences, saveDesktopAlertsEnabled, saveLocalNotificationPreferences, playNotificationSound, type LocalNotificationPreferences } from "../utils/notificationSound";
+import { getDesktopAlertsEnabled, getLocalNotificationPreferences, saveDesktopAlertsEnabled, saveLocalNotificationPreferences, playNotificationSound, type LocalNotificationPreferences } from "../utils/notificationSound";
 import { mergeNotificationItems } from "../utils/notificationItems";
 import { TopBarActionButton } from "./TopBarActionButton";
 
@@ -61,6 +64,7 @@ type NotificationKind =
   | "AZURE_COMPLETED"
   | "AZURE_UPDATED"
   | "USER_ONLINE"
+  | "CHAT_MESSAGE"
   | "CHAT_MENTION"
   | "OPERATION_ALERT"
   | "KNOWN_PROBLEM"
@@ -105,23 +109,73 @@ type DesktopUpdateState = {
   availableVersion: string | null;
 };
 
-export function NotificationCenter() {
+function inForeground() {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
+function chatSoundMuted(item: HubNotification) {
+  if (item.kind !== "CHAT_MESSAGE") return false;
+  try { return localStorage.getItem("techlead-chat-sound") === "off"; }
+  catch { return false; }
+}
+
+export function NotificationCenter({ inbox }: { inbox: ChatInbox | null }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const userId = user?.id ?? null;
+  const [reply, setReply] = useState<{ title: string; channel: number; parentId: number; text: string; id: string; failed?: boolean } | null>(null);
+  const [replySending, setReplySending] = useState(false);
+  function beginReply(item: HubNotification) {
+    const path = chatAlertPath(item.key, userId);
+    if (!path) return;
+    setAnchor(null);
+    setToastQueue(current => current.filter(x => x.key !== item.key));
+    setReply({ title: item.title, channel: Number(path.split("=")[1]), parentId: Number(item.key.split(":").at(-1)),
+      text: "", id: "reply_" + Date.now() + "_" + Math.random().toString(36).slice(2) });
+  }
+  async function sendReply() {
+    if (!reply?.text.trim() || replySending) return;
+    setReplySending(true);
+    try {
+      await api.post(`/chat/channels/${reply.channel}/messages`, {
+        content: reply.text.trim(), parentId: reply.parentId, clientMessageId: reply.id,
+      });
+      if (identityRef.current === userId) setReply(null);
+    } catch { if (identityRef.current === userId) setReply({ ...reply, failed: true }); }
+    finally { setReplySending(false); }
+  }
   const [toastQueue, setToastQueue] = useState<HubNotification[]>([]);
   const toast = toastQueue[0] ?? null;
-  const [visibility,setVisibility]=useState(document.visibilityState);
-  useEffect(()=>{const refresh=()=>setVisibility(document.visibilityState);document.addEventListener("visibilitychange",refresh);return()=>document.removeEventListener("visibilitychange",refresh);},[]);
+  const [foreground, setForeground] = useState(inForeground);
+  useEffect(() => {
+    const refresh = () => setForeground(inForeground());
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("blur", refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("blur", refresh);
+    };
+  }, []);
+  useEffect(() => window.techLeadHub?.notifications?.onChatOpen?.(key => {
+    const path = chatAlertPath(key, userId);
+    if (path) navigate(path);
+  }), [navigate, userId]);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError,setLoadError] = useState("");
   const [saving,setSaving] = useState(false);
   const identityRef=useRef(userId);
-  identityRef.current=userId;
-  const [items, setItems] = useState<HubNotification[]>([]);
+  useEffect(() => {
+    identityRef.current = userId;
+    return () => { identityRef.current = null; };
+  }, [userId]);
+  const [serverItems, setItems] = useState<HubNotification[]>([]);
+  const items = useMemo<HubNotification[]>(() => mergeChatInbox(serverItems, inbox), [serverItems, inbox]);
   const [readKeys, setReadKeys] = useState<string[]>([]);
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [showPreferences, setShowPreferences] = useState(false);
   const [onlyUnread,setOnlyUnread] = useState(false);
   const [localPreferences, setLocalPreferences] = useState<LocalNotificationPreferences>(() => getLocalNotificationPreferences());
@@ -197,6 +251,7 @@ export function NotificationCenter() {
       if(identityRef.current!==userId) return;
       setLoadError("");
       setPreferences(response.data.preferences);
+      setPreferencesLoaded(true);
       saveDesktopAlertsEnabled(userId, response.data.preferences.desktopAlerts);
       let storedReadKeys: string[] = [];
       try {
@@ -207,7 +262,11 @@ export function NotificationCenter() {
       setReadKeys([...new Set([...storedReadKeys, ...serverReadKeys])].slice(-500));
       setItems(current=>mergeNotificationItems(current,response.data.notifications));
     } catch (error) {
-      if(identityRef.current===userId) setLoadError("Não foi possível atualizar as notificações. Tente novamente.");
+      if (identityRef.current === userId) {
+        setPreferences(current => ({ ...current, desktopAlerts: getDesktopAlertsEnabled(userId) }));
+        setPreferencesLoaded(true);
+        setLoadError("Não foi possível atualizar as notificações. Tente novamente.");
+      }
       console.warn("[notifications] Não foi possível carregar:", error);
     } finally {
       loadingRef.current = false;
@@ -291,20 +350,22 @@ export function NotificationCenter() {
   }, [addDesktopUpdate]);
 
   const enabledForKind = useCallback((kind: NotificationKind) => {
-    if(kind==="USER_ONLINE"||kind==="CHAT_MENTION")return localPreferences.chat;
+    if(kind==="USER_ONLINE"||kind==="CHAT_MENTION"||kind==="CHAT_MESSAGE")return localPreferences.chat;
     if(["OPERATION_ALERT","KNOWN_PROBLEM","MEETING_REMINDER","TEAM_ACTION"].includes(kind))return localPreferences.operation;
     if(kind==="APP_VERSION")return localPreferences.appVersion&&preferences.appVersion;
     if(kind==="SIMER_VERSION")return localPreferences.simerVersion&&preferences.simerVersion;
     if(kind==="AZURE_COMPLETED")return localPreferences.azureCompleted&&preferences.azureCompleted;
     return localPreferences.azureUpdated&&preferences.azureUpdated;
   },[localPreferences,preferences]);
+  const isUnreadItem = useCallback((item: HubNotification) =>
+    item.kind === "CHAT_MESSAGE" || (item.kind !== "CHAT_MENTION" && !readKeys.includes(item.key)), [readKeys]);
   const unread = useMemo(
-    () => items.filter((item) => enabledForKind(item.kind) && !readKeys.includes(item.key)),
-    [items, readKeys, enabledForKind],
+    () => items.filter((item) => enabledForKind(item.kind) && isUnreadItem(item)),
+    [items, isUnreadItem, enabledForKind],
   );
 
   const openNotification = useCallback((item: HubNotification) => {
-    if (!readKeys.includes(item.key)) {
+    if (item.kind !== "CHAT_MESSAGE" && !readKeys.includes(item.key)) {
       persistReadKeys([...readKeys, item.key]);
       void api.post("/notifications/read", { keys: [item.key] }).catch(() => {
         setLoadError("Não foi possível salvar a leitura da notificação.");
@@ -314,6 +375,12 @@ export function NotificationCenter() {
     setAnchor(null);
     navigate(item.path);
   }, [readKeys, persistReadKeys, load, navigate]);
+
+  useEffect(() => {
+    const active = new Set(unread.map(item => item.key));
+    setToastQueue(queue => queue.some(item => !active.has(item.key))
+      ? queue.filter(item => active.has(item.key)) : queue);
+  }, [unread]);
 
   // Pop-ups são avisos transitórios, não uma caixa de entrada paralela.
   // Histórico completo permanece no sino. Chaves já exibidas nesta sessão
@@ -333,36 +400,42 @@ export function NotificationCenter() {
     // Expired records stay in the bell, without replaying the history as popups.
     unread.forEach(item=>{const age=now-Date.parse(item.occurredAt);if(Number.isFinite(age)&&age>=5*60_000)alertedKeys.current.add(item.key);});
     const queued=new Set([...alertedKeys.current,...nativePendingKeys.current,...toastQueue.map(item=>item.key)]);
-    const batch=selectPopupCandidates(unread,queued,now,visibility==="visible"?2-toastQueue.length:2);
-    if(visibility==="visible"){
+    const batch=selectPopupCandidates(unread,queued,now,foreground?2-toastQueue.length:2);
+    if(foreground){
       batch.forEach(item=>alertedKeys.current.add(item.key));
       if(batch.length)setToastQueue(current=>[...current,...batch.filter(item=>!current.some(existing=>existing.key===item.key))].slice(0,2));
-    }else if(preferences.desktopAlerts){
+    }else if(preferencesLoaded && preferences.desktopAlerts){
       batch.forEach(item=>{
         const identity=userId;
+        const silent = !localPreferences.sound || chatSoundMuted(item);
         const acknowledge=()=>{if(identityRef.current!==identity)return;alertedKeys.current.add(item.key);persistShown();};
         const browserFallback=()=>{
           if(identityRef.current!==identity)return;
           if("Notification" in window&&Notification.permission==="granted"){
-            const native=new Notification(item.title,{body:item.message,silent:!localPreferences.sound});
-            native.onclick=()=>window.focus();window.setTimeout(()=>native.close(),8_000);acknowledge();
+            const native=new Notification(item.title,{body:item.message,silent});
+            native.onclick = () => {
+              window.focus();
+              const path = chatAlertPath(item.key, identityRef.current);
+              if (path && identityRef.current === identity) navigate(path);
+            };
+            window.setTimeout(()=>native.close(),8_000);acknowledge();
           }
         };
         if(window.techLeadHub?.notifications){
           nativePendingKeys.current.add(item.key);
-          void window.techLeadHub.notifications.show({key:item.key,title:item.title,body:item.message,silent:!localPreferences.sound})
+          void window.techLeadHub.notifications.show({key:item.key,title:item.title,body:item.message,silent})
             .then(shown=>{if(shown)acknowledge();else browserFallback();}).catch(browserFallback).finally(()=>nativePendingKeys.current.delete(item.key));
         }else browserFallback();
       });
     }
     notificationHydratedRef.current=true;
     persistShown();
-  }, [unread,items.length,userId,preferences.desktopAlerts,localPreferences.sound,visibility,toastQueue]);
+  }, [unread,items.length,userId,preferences.desktopAlerts,localPreferences.sound,foreground,preferencesLoaded,toastQueue,navigate]);
 
   useEffect(() => {
     if (!toast) return;
-    if (document.visibilityState === "visible") {
-      playNotificationSound(toast.kind === "CHAT_MENTION" ? "chat" : "system");
+    if (inForeground() && !chatSoundMuted(toast)) {
+      playNotificationSound(toast.kind === "CHAT_MESSAGE" ? "chat" : "system");
     }
 
   }, [toast]);
@@ -371,7 +444,7 @@ export function NotificationCenter() {
     alertedKeys.current.clear();
     nativePendingKeys.current.clear();
     notificationHydratedRef.current = false;
-    setToastQueue([]);setItems([]);setAnchor(null);setLoadError("");
+    setReply(null);setToastQueue([]);setItems([]);setAnchor(null);setLoadError("");
   }, [userId]);
 
   function openMenu(event: MouseEvent<HTMLElement>) {
@@ -380,9 +453,9 @@ export function NotificationCenter() {
   }
 
   async function markAllRead() {
-    if(saving) return;
+    const keys = unread.filter(item => item.kind !== "CHAT_MESSAGE").map(item => item.key);
+    if (saving || !keys.length) return;
     setSaving(true);
-    const keys=unread.map(item=>item.key);
     try {
       await api.post("/notifications/read", { keys });
       if(identityRef.current===userId) { persistReadKeys([...new Set([...readKeys,...keys])]);setLoadError(""); }
@@ -464,7 +537,7 @@ export function NotificationCenter() {
               {unread.length} não lida(s)
             </Typography>
           </Box>
-          <Button size="small" onClick={markAllRead} disabled={saving || unread.length === 0}>
+          <Button size="small" onClick={markAllRead} disabled={saving || !unread.some(item => item.kind !== "CHAT_MESSAGE")}>
             Marcar lidas
           </Button>
         </Stack>
@@ -491,8 +564,8 @@ export function NotificationCenter() {
         )}
 
         {!loading && onlyUnread && unread.length===0 && items.length>0 && <Typography variant="body2" color="text.secondary" sx={{p:2}}>Nenhuma notificação não lida.</Typography>}
-        {items.filter(item=>enabledForKind(item.kind)&&(!onlyUnread||!readKeys.includes(item.key))).map((item) => {
-          const isUnread = !readKeys.includes(item.key);
+        {items.filter(item=>enabledForKind(item.kind)&&(!onlyUnread||isUnreadItem(item))).map((item) => {
+          const isUnread = isUnreadItem(item);
           const Icon = item.kind === "APP_VERSION"
             ? Inventory2Rounded
             : item.kind === "SIMER_VERSION"
@@ -501,6 +574,8 @@ export function NotificationCenter() {
                 ? VideoCallRounded
               : item.kind === "USER_ONLINE"
                 ? PersonAddAltRounded
+              : item.kind === "CHAT_MESSAGE"
+                ? ChatBubbleOutlineRounded
               : item.kind === "CHAT_MENTION"
                 ? AlternateEmailRounded
                 : (item.kind === "OPERATION_ALERT" || item.kind === "KNOWN_PROBLEM")
@@ -512,7 +587,7 @@ export function NotificationCenter() {
             ? "#f59e0b"
             : item.kind === "MEETING_REMINDER"
               ? "#7c83ff"
-              : item.kind === "CHAT_MENTION" || item.kind === "USER_ONLINE"
+              : item.kind === "CHAT_MESSAGE" || item.kind === "CHAT_MENTION" || item.kind === "USER_ONLINE"
                 ? "#20c9b5"
                 : item.kind === "AZURE_COMPLETED"
                   ? "#18c77a"
@@ -547,6 +622,7 @@ export function NotificationCenter() {
                 <Typography variant="caption" color="text.disabled">
                   {new Date(item.occurredAt).toLocaleString("pt-BR")}
                 </Typography>
+                {item.kind === "CHAT_MESSAGE" && <Button size="small" onClick={e => { e.stopPropagation(); beginReply(item); }}>Responder</Button>}
               </Box>
               {isUnread && <Box sx={{ mt: 0.7, width: 7, height: 7, borderRadius: "50%", bgcolor: aliareColors.green }} />}
             </MenuItem>
@@ -591,6 +667,18 @@ export function NotificationCenter() {
           </Stack>
         )}
       </Menu>
+      <Dialog fullWidth maxWidth="xs" open={!!reply} onClose={() => { if (!replySending) setReply(null); }}>
+        <DialogTitle>Responder · {reply?.title}</DialogTitle>
+        <DialogContent>
+          <TextField autoFocus fullWidth multiline minRows={3} label="Mensagem" sx={{ mt: 1 }} disabled={replySending}
+            value={reply?.text ?? ""} onChange={e => reply && setReply({ ...reply, text: e.target.value })} />
+          {reply?.failed && <Alert severity="error">Não foi possível confirmar o envio. Tente novamente.</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={replySending} onClick={() => setReply(null)}>Cancelar</Button>
+          <Button disabled={replySending || !reply?.text.trim()} variant="contained" onClick={() => void sendReply()}>Enviar</Button>
+        </DialogActions>
+      </Dialog>
       <Snackbar
         key={toast?.key ?? "notification-toast"}
         open={Boolean(toast)}
@@ -608,11 +696,12 @@ export function NotificationCenter() {
             setToastQueue((current) => current.slice(1));
             openNotification(item);
           }}
-          sx={{ cursor:"pointer",width:{xs:"calc(100vw - 32px)",sm:360},maxWidth:360,minHeight:100,maxHeight:100,boxSizing:"border-box",alignItems:"flex-start",boxShadow:"0 10px 28px rgba(0,0,0,.20)","& .MuiAlert-icon":{mt:.5},"& .MuiAlert-message":{minWidth:0,overflow:"hidden",flex:1,py:.2},"& .MuiAlert-action":{pt:0} }}
+          sx={{ cursor:"pointer",width:{xs:"calc(100vw - 32px)",sm:360},maxWidth:360,minHeight:100,maxHeight:toast?.kind === "CHAT_MESSAGE" ? 150 : 100,boxSizing:"border-box",alignItems:"flex-start",boxShadow:"0 10px 28px rgba(0,0,0,.20)","& .MuiAlert-icon":{mt:.5},"& .MuiAlert-message":{minWidth:0,overflow:"hidden",flex:1,py:.2},"& .MuiAlert-action":{pt:0} }}
         >
           <Typography sx={{fontWeight:850,fontSize:".82rem",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={toast?.title}>{toast?.title}</Typography>
           <Typography sx={{fontSize:".76rem",opacity:.92,display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden",overflowWrap:"anywhere"}} title={toast?.message}>{toast?.message}</Typography>
           
+          {toast?.kind === "CHAT_MESSAGE" && <Button color="inherit" size="small" onClick={e => { e.stopPropagation(); beginReply(toast); }}>Responder</Button>}
         </Alert>
       </Snackbar>
     </>
