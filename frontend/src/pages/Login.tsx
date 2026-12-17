@@ -1,3 +1,4 @@
+import { DesktopFullscreenButton } from "../components/DesktopFullscreenButton";
 import {
   Alert,
   Box,
@@ -702,6 +703,7 @@ export function Login() {
         },
       }}
     >
+      <DesktopFullscreenButton login />
       {/* ===================================================
           PAINEL INSTITUCIONAL
       =================================================== */}

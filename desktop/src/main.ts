@@ -37,7 +37,7 @@ import type {
   UpdateInfo,
 } from "electron-updater";
 
-import { enableMaximizeFullscreen } from "./window/maximizeFullscreen.js";
+import { enableWindowFullscreen } from "./window/fullscreen.js";
 
 import {
   compareAppVersions,
@@ -3051,7 +3051,7 @@ function createWindow() {
     });
 
   if (process.platform === "win32") {
-    enableMaximizeFullscreen(mainWindow);
+    enableWindowFullscreen(mainWindow);
   }
 
   mainWindow.on("close", (event) => {

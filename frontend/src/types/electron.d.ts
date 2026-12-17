@@ -43,6 +43,12 @@ declare global {
 
       desktop: boolean;
 
+      fullscreen?: {
+        get: () => Promise<boolean>;
+        toggle: () => Promise<boolean>;
+        onChange: (listener: (active: boolean) => void) => () => void;
+      };
+
       getVersion: () =>
         Promise<string>;
 
