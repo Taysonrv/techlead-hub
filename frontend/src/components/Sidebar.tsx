@@ -618,6 +618,7 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
 
   const managementMenu = useMemo<MenuItemData[]>(
     () => [
+      ...(isAdmin ? [{ label: "Central de Implantação", path: "/implantacao", icon: <GroupsOutlined fontSize="small" /> }] : []),
       ...(canAccess("dashboard") ? [
         { label: "Gestão & Inteligência", path: "/gestao-inteligencia", icon: <PsychologyOutlined fontSize="small" /> },
         { label: "Inteligência Operacional", path: "/gestao-inteligencia/inteligencia", icon: <InsightsOutlined fontSize="small" /> },
@@ -625,7 +626,7 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
       ...(canAccess("coordination") ? [{ label: "Painel da Coordenação", path: "/gestao-inteligencia/coordenacao", icon: <GroupsOutlined fontSize="small" /> }] : []),
       ...(canAccess("technical-leadership") ? [{ label: "Liderança Técnica", path: "/gestao-inteligencia/lideranca", icon: <ManageAccountsOutlined fontSize="small" /> }] : []),
     ],
-    [canAccess],
+    [canAccess, isAdmin],
   );
 
   const knowledgeMenu = useMemo<MenuItemData[]>(

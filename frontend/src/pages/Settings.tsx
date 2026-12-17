@@ -281,6 +281,7 @@ export function Settings() {
     ? ROUTINE_PERMISSIONS.map(([key]) => key).filter(key => !restrictedRoutines.includes(key))
     : defaultAnalystPermissions);
 
+  const implementationProfile = selectedPermissions.find(item => item === "implementation-lead" || item === "implementation-consultant");
   const loadConfiguration = useCallback(async () => {
     try {
       setLoading(true);
@@ -767,7 +768,24 @@ export function Settings() {
               Administradores possuem acesso a todas as rotinas.
             </Typography>}
             {selectedUser && selectedUser.role !== "ADMIN" && <Stack spacing={1.25} sx={{ mt: 1.5 }}>
-              <Typography variant="body2" color="text.secondary">As permissões são salvas ao alterar cada opção. A troca de perfil redefine as permissões individuais.</Typography>
+              <TextField label="Área de trabalho" select size="small" disabled={permissionSaving}
+                value={implementationProfile || "standard"} onChange={event => {
+                  const area = event.target.value;
+                  if (window.confirm("Trocar de área substitui as permissões individuais. Ao retornar ao Suporte, libere as rotinas desejadas. Continuar?")) {
+                    void saveUserPermissions(selectedUser.id, area === "standard" ? [] : [area]);
+                  }
+                }}>
+                <MenuItem value="standard">Suporte · rotinas individuais</MenuItem>
+                <MenuItem value="implementation-lead">Implantação · liderança de toda a carteira SIMER</MenuItem>
+                <MenuItem value="implementation-consultant">Implantação · consultor dos projetos vinculados</MenuItem>
+              </TextField>
+              {implementationProfile ? <Stack>
+                <Typography variant="body2">A Central de Implantação será aberta ao entrar. Vincule os consultores nos projetos da Central. O acesso ao chat é mantido.</Typography>
+                {[[ "implementation-production", "Permitir consulta após a virada nos projetos autorizados" ],
+                  ["knowledge", "Permitir consulta à Base de Conhecimento compartilhada"]].map(([key, label]) =>
+                  <FormControlLabel key={key} label={label} control={<Switch checked={selectedPermissions.includes(key)} disabled={permissionSaving}
+                    onChange={(_, enabled) => void saveUserPermissions(selectedUser.id, enabled ? [...selectedPermissions, key] : selectedPermissions.filter(v => v !== key))} />} />)}
+              </Stack> :
               <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" }, gap: .75 }}>
                 {ROUTINE_PERMISSIONS.map(([key, label]) => <Box key={key} sx={{ p: .5, px: 1, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
                   <FormControlLabel labelPlacement="start" sx={{ m: 0, width: "100%", justifyContent: "space-between", gap: 1 }}
@@ -779,7 +797,7 @@ export function Settings() {
                       onChange={(_, enabled) => void saveUserPermissions(selectedUser.id, enabled
                         ? [...selectedPermissions, key] : selectedPermissions.filter(item => item !== key))} />} />
                 </Box>)}
-              </Box>
+              </Box>}
             </Stack>}
           </ExecutiveSection>
           <ExecutiveSection title="Sessões autenticadas" subtitle="Encerre o acesso de um dispositivo quando necessário." appearance="neutral">

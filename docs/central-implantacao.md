@@ -1,0 +1,33 @@
+# Central de Implantação SIMER
+
+A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. A atualização não concede acesso a nenhuma conta. Não exige migração de banco. Atualize os servidores e instalações que compartilham o banco antes de habilitar os novos perfis. Versões antigas não conhecem as restrições da nova área.
+
+## Ativação
+
+1. Como administrador, abra **Gestão → Central de Implantação**. Confira CAMP, COAGRO e COOAZUL. A COMAG tem histórico de Implantação anterior a 23/10/2026.
+2. Em **Equipes**, informe os nomes exatos das equipes de Implantação no Movidesk, um por linha. Em **Usuários**, confira os vínculos com os responsáveis do Movidesk. A função organizacional é descritiva e não concede acesso.
+3. Em **Editar projeto**, vincule líder e consultores. Defina início e previsão apenas se confirmados. **Novo projeto** adiciona uma organização SIMER pelo nome exato e amplia o escopo da sincronização. Verifique o nome antes de salvar. Para recuperar o histórico dos novos clientes, faça uma sincronização completa. Os cadastros históricos são preservados.
+4. Em **Configurações → Equipe e acessos → Permissões por usuário**, escolha uma conta não administradora e selecione **Área de trabalho**. A liderança vê a carteira inteira. O consultor vê só os projetos em que está vinculado como consultor. Uma conta sem vínculo vê a orientação para solicitar cadastro.
+5. Habilite separadamente, se necessário, a Wiki e a consulta após a virada nos mesmos projetos. Teste o próximo login. Ao voltar ao Suporte, marque novamente as permissões das rotinas desejadas.
+
+## Regras de acesso e de operação
+
+- Apenas administradores definem a carteira, os vínculos, as equipes, o início e a data de entrada efetiva. A liderança pode atualizar etapa, progresso, previsão, impedimento e próximos passos. Consultores têm acesso de leitura. Evite informações sensíveis em campos livres, pois todos os vinculados ao projeto podem lê-los.
+- Os perfis de Implantação utilizam uma área própria, com perfil pessoal e chat do Hub. A API restringe o acesso às rotinas gerais e à resolução de contextos de incidentes. O chat mantém as permissões de participação das conversas. Revise os grupos existentes ao mudar um usuário de área.
+- O servidor guarda a configuração no registro `implementation.simer.v1` de `SystemSetting`. O controle de revisão impede a substituição silenciosa de modificações simultâneas. Após conflito, atualize a Central e reaplique o ajuste. Outros processos consultam as alterações em até um minuto enquanto o banco está acessível.
+- A previsão não muda a carteira. A entrada efetiva separa tickets pela criação no Movidesk e tasks pela criação no Azure a partir da meia-noite de Brasília. Registros anteriores à virada permanecem na Implantação. Ajustes na data efetiva afetam também os filtros de carteira do Suporte, mantendo suas regras de responsabilidade. A virada da COMAG é fixa.
+- **Atualizar** relê o banco local. Os resultados dependem das últimas sincronizações de Movidesk e Azure e do enriquecimento dos históricos. As datas apresentadas na Central seguem Brasília. As regras de importação existentes iniciam em janeiro de 2026.
+
+## Indicadores
+
+- **Carteira** inclui tickets públicos não excluídos de clientes do projeto com SIMER identificado no serviço ou equipe, sem AGB, Clover ou Siagri Web. O início informado restringe os registros do projeto. A Central usa o cadastro de projetos como limite de acesso em todas as visões.
+- **Equipe** conta cada ticket uma vez se houve vínculo da equipe atual ou anterior, ou participação de um integrante pela criação, responsabilidade ou ação. A identificação usa o responsável vinculado no Movidesk ou o nome do usuário se não houver vínculo. Acentos e caixa são ignorados. As participações individuais não devem ser somadas para obter o total.
+- **Compartilhados** exige participação da Implantação e equipe atual de Suporte ou task ativa vinculada. **Minha operação** usa o responsável atual vinculado ao projeto.
+- **Tasks** mostra Correção Clientes, Evolução e APOIO do cliente e da fase selecionada. Os vínculos usam o número da task ou os IDs de ticket, sem expor outros clientes. Fora da visão geral da carteira, entram apenas tasks vinculadas a tickets do recorte.
+- O período filtra aberturas e soluções separadamente. O saldo em aberto é atual, inclusive pendências antigas. O tempo médio considera horas corridas até solução ou fechamento, com duração válida. O SLA usa finalizados com data e resultado reconhecido do Movidesk. Um traço indica ausência de medição. A comparação anual na tabela não altera o período dos demais indicadores.
+- Alertas na Central destacam impedimentos, previsão ultrapassada, chamados críticos ou vencidos e tasks bloqueadas. O vencimento considera o prazo de solução ou o prazo geral na ausência dele, exceto SLA pausado. Nenhum alerta é enviado externamente.
+- O CSV inclui resumo dos projetos, evolução do período, tickets e tasks. A busca local filtra a respectiva lista na aba ativa. O arquivo contém dados dos clientes autorizados e deve ser compartilhado apenas com destinatários autorizados.
+
+## Validação antes da liberação
+
+Compare um cliente no Movidesk com a Central. Confira um chamado transferido de Implantação para Suporte, uma task vinculada, a data de virada e o total mensal. Entre com um consultor sem projeto e depois com apenas um projeto. Verifique que a troca de URL não abre as telas gerais de Suporte. Confirme com a liderança a carteira, os nomes das equipes, os vínculos e as datas pendentes antes de usar os resultados como avaliação individual.

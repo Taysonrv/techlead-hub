@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import type { Response } from "express";
+import { prisma } from "../src/database/prisma";
+import { editPortfolio, initialPortfolio, phaseAt, validProfile, visibleProjects } from "../src/domain/Implementation";
+import { applyProjectScope, azureOperationalScope, implementationLinkQuery, portfolioTicketScope,
+  PRODUCTION_CLIENTS, resolveSimerClient, SIMER_CLIENT_SCOPE_NAMES } from "../src/domain/OperationalScope";
+import { implementationView, linkProjectTasks, projectTickets, savePortfolio } from "../src/services/ImplementationService";
+import { implementationBoundary } from "../src/routes/implementation.routes";
+import type { AuthenticatedRequest } from "../src/middlewares/authMiddleware";
+
+const consultant = { role: "ANALISTA", userId: 7, permissions: ["implementation-consultant"] };
+const lead = { role: "COORDENADOR", userId: 9, permissions: ["implementation-lead"] };
+const now = new Date("2026-12-17T16:20:00Z");
+const users = [{ id: 7, name: "Test", movideskOwnerName: "Ana Lima" }];
+function setup() {
+  const c = initialPortfolio();
+  c.projects[0]!.consultants = [7];
+  c.teams = ["SIMER | IMPLANTAÇÃO"];
+  return c;
+}
+function mock(t: TestContext, model: object, method: string, result: unknown) {
+  const original = Reflect.get(model, method);
+  const methodMock = t.mock.fn(async (_input: unknown) => result);
+  Reflect.set(model, method, methodMock);
+  t.after(() => { Reflect.set(model, method, original); });
+  return methodMock;
+}
+test("escopo não é herdado por coordenação e consultor não visualiza a carteira inteira", async () => {
+  assert.equal(visibleProjects(setup(), consultant).length, 1);
+  assert.equal(visibleProjects(setup(), { ...lead, permissions: null }).length, 0);
+  assert.equal(visibleProjects(setup(), lead).length, 4);
+  assert.equal(validProfile(["implementation-lead", "knowledge", "implementation-production"]), true);
+  for (const permissions of [["implementation-production"], ["implementation-lead", "tickets"], ["implementation-consultant", "implementation-lead"]])
+    assert.equal(validProfile(permissions), false);
+  await assert.rejects(implementationView({ ...lead, permissions: null }), /Perfil/);
+  await assert.rejects(savePortfolio(consultant, setup()), /leitura/);
+});
+test("barreira preserva chat comum e bloqueia pesquisa global, incidentes e relatórios", () => {
+  function check(path: string, user = consultant) {
+    let code = 0;
+    const res = { status(n: number) { code = n; return this; }, json() {} } as unknown as Response;
+    implementationBoundary({ path, auth: user } as unknown as AuthenticatedRequest, res, () => { code = 200; });
+    return code;
+  }
+  for (const path of ["/tickets", "/users", "/global/search", "/chat/context", "/CHAT/channels/19/context", "/reports", "/dashboard/summary", "/knowledge/search"])
+    assert.equal(check(path), 403);
+  assert.equal(check("/knowledge/search", { ...consultant, permissions: [...consultant.permissions, "knowledge"] }), 200);
+  assert.equal(check("/chat/channels/123/messages"), 200);
+  assert.equal(check("/tickets", { ...consultant, permissions: ["tickets"] }), 200);
+});
+test("liderança ajusta progresso, nunca concede acessos nem altera datas de corte", () => {
+  const input = setup();
+  Object.assign(input.projects[0]!, { consultants: [20], lead: 4, start: "2026-03-10", live: "2026-03-21", progress: 63, notes: " Em validação " });
+  input.teams = ["Outro"];
+  const c = editPortfolio(setup(), input, false, [7], now);
+  assert.deepEqual(c.projects[0], { ...setup().projects[0], progress: 63, notes: "Em validação" });
+  assert.deepEqual(c.teams, setup().teams);
+  assert.throws(() => editPortfolio(c, input, true, [7], now), /carteira mudou/);
+  assert.throws(() => editPortfolio(setup(), input, true, [7], now), /usuários/);
+});
+test("projetos recusam duplicatas, datas inválidas e alterações históricas da COMAG", () => {
+  for (const patch of [{ progress: 101 }, { live: "2026-12-18" }, { forecast: "2026-02-30" }, { start: "2026-10-22", live: "2026-01-01" }]) {
+    const input = setup();
+    Object.assign(input.projects[0]!, patch);
+    assert.throws(() => editPortfolio(setup(), input, true, [7], now));
+  }
+  const input = setup();
+  input.projects[3]!.live = "";
+  assert.throws(() => editPortfolio(setup(), input, true, [7], now), /COMAG/);
+  const duplicate = setup();
+  duplicate.projects.push({ ...input.projects[0]!, client: "CAMP" });
+  assert.throws(() => editPortfolio(setup(), duplicate, true, [7], now), /duplicada/);
+});
+test("virada efetiva em Brasília separa tickets e Azure sem mover o histórico", () => {
+  const input = setup();
+  const p = input.projects[0]!;
+  p.forecast = "2026-12-10";
+  assert.equal(phaseAt(p, now), "implementation");
+  p.live = "2026-12-11";
+  assert.equal(phaseAt(p, new Date("2026-12-11T02:59:59.999Z")), "implementation");
+  assert.equal(phaseAt(p, new Date("2026-12-11T03:00:00Z")), "production");
+  input.projects.push({ ...p, client: "TESTE INDUSTRIA", live: "" });
+  try {
+    applyProjectScope(editPortfolio(setup(), input, true, [7], now).projects);
+    assert.ok(SIMER_CLIENT_SCOPE_NAMES.includes("TESTE INDUSTRIA"));
+    assert.equal(resolveSimerClient("teste industria"), "TESTE INDUSTRIA");
+    assert.ok(PRODUCTION_CLIENTS.includes(p.client));
+    assert.equal(implementationLinkQuery("CAMP", now), "");
+    assert.ok(implementationLinkQuery("CAMP", new Date("2026-12-10")));
+    for (const scope of [portfolioTicketScope, azureOperationalScope]) {
+      assert.match(JSON.stringify(scope("production")), /"gte":"2026-12-11T03:00:00/);
+      assert.match(JSON.stringify(scope("implementation")), /"lt":"2026-12-11T03:00:00/);
+    }
+  } finally { applyProjectScope(initialPortfolio().projects); }
+});
+const ticket = { movideskId: 912345, client: "CAMP", createdDate: now, ownerTeam: "SUPORTE SIMER | N2", service: "SIMER",
+  status: "Em andamento", baseStatus: "InAttendance", urgency: "Crítica", owner: "Outro", createdBy: "ANA LIMA", taskNumber: 100,
+  ownerHistories: [{ ownerTeam: "SIMER | Implantação", ownerName: "Ana Lima" }], actions: [{ createdByName: "Ana Lima" }],
+  slaSolutionDueDate: new Date("2026-12-17T03:01:00Z") };
+test("participação em várias fontes não duplica atendimento ou task e exclui produtos alheios", () => {
+  const rows = [ticket, { ...ticket, client: "COAP" }, { ...ticket, service: "CLOVER" }, { ...ticket, client: "COMAG" }];
+  const tickets = projectTickets(rows as Parameters<typeof projectTickets>[0], setup(), users, false, now);
+  assert.equal(tickets.length, 1);
+  assert.deepEqual(tickets[0]!.participants, [7]);
+  assert.deepEqual(tickets[0]!.assigned, []);
+  assert.ok(tickets[0]!.team && tickets[0]!.support && tickets[0]!.critical && tickets[0]!.overdue);
+  assert.equal(projectTickets(rows as Parameters<typeof projectTickets>[0], setup(), users, true, now).length, 2);
+  const task = { id: 100, client: "CAMP", state: "Em andamento", azureCreatedAt: now, movideskTicket: ticket.movideskId,
+    participantMovideskTickets: "912345, 111111" };
+  const tasks = linkProjectTasks([task, { ...task, id: 101, client: "COMAG" }] as Parameters<typeof linkProjectTasks>[0], tickets, setup(), false);
+  assert.deepEqual(tasks.map(t => t.linked), [[912345]]);
+  assert.deepEqual(tickets[0]!.tasks, [100]);
+  assert.equal(tickets[0]!.development, true);
+});
+test("consulta restrita limita a busca e não devolve usuários alheios, ações ou histórico bruto", async t => {
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
+  mock(t, prisma.user, "findMany", [...users, { id: 8, name: "Outro" }]);
+  const query = mock(t, prisma.ticket, "findMany", [ticket, { ...ticket, client: "COAGRO" }]);
+  mock(t, prisma.azureWorkItem, "findMany", []);
+  const result = await implementationView(consultant);
+  assert.equal(result.tickets.length, 1);
+  assert.deepEqual(result.users, users);
+  assert.doesNotMatch(JSON.stringify(query.mock.calls[0]!.arguments[0]), /COAGRO|COMAG/);
+  assert.doesNotMatch(JSON.stringify(result), /ownerHistories|actions|COAGRO/);
+});
+test("salvamento concorrente não sobrescreve outra revisão", async t => {
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
+  mock(t, prisma.user, "findMany", users);
+  mock(t, prisma.systemSetting, "updateMany", { count: 0 });
+  await assert.rejects(savePortfolio(lead, setup()), /simultânea/);
+});
