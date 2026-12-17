@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../services/api";
 import { useAuth } from "../context/AuthContext";
-import { getDesktopAlertsEnabled, getLocalNotificationPreferences, playNotificationSound } from "../utils/notificationSound";
+import { playNotificationSound } from "../utils/notificationSound";
 import { IncidentActionsPanel } from "../components/IncidentActionsPanel";
 import { ChatHistorySearch } from "../components/ChatHistorySearch";
 import { IncidentContextSummary } from "../components/chat/IncidentContextSummary";
@@ -23,7 +23,7 @@ import { normalizeChatChannels, useChannelDirectory } from "../components/chat/h
 import { useMessageView } from "../components/chat/hooks/useMessageView";
 import { useChatRealtime } from "../components/chat/hooks/useChatRealtime";
 import { useChatPresence } from "../components/chat/hooks/useChatPresence";
-import { useChatReadReceipts } from "../components/chat/hooks/useChatReadReceipts";
+import { ChatReadMarker } from "../components/chat/ChatReadMarker";
 import { useChatTyping } from "../components/chat/hooks/useChatTyping";
 import { useChatHistory } from "../components/chat/hooks/useChatHistory";
 import { useChatSend } from "../components/chat/hooks/useChatSend";
@@ -68,7 +68,6 @@ export function Chat() {
   const [stickersOpen, setStickersOpen] = useState(false);
   const [stickerFx, setStickerFx] = useState<string | null>(null);
   const stickerFxTimer = useRef<number | null>(null);
-  const previousUnread = useRef(0);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [conversationSearch, setConversationSearch] = useState("");
   const [messageSearch, setMessageSearch] = useState("");
@@ -101,13 +100,7 @@ export function Chat() {
   const [historySearchOpen, setHistorySearchOpen] = useState(false);
   const [teamPanelOpen, setTeamPanelOpen] = useState(true);
   const [onlineAnchor, setOnlineAnchor] = useState<HTMLElement | null>(null);
-  const [incomingPopup, setIncomingPopup] = useState<{ channelId: number; channelName: string; authorName: string; preview: string } | null>(null);
-  const previousChannelState = useRef<Map<number, { unread: number; lastMessageId: number | null }>>(new Map());
-  const markRead = useChatReadReceipts({ selectedId, onRead: (channelId) => {
-    setChannels((current) => current.map((channel) => channel.id === channelId ? { ...channel, unread: 0 } : channel));
-    window.dispatchEvent(new Event("techlead-hub:chat-read"));
-  } });
-  const { messages, setMessages, loading, hasOlder, loadingOlder, showJumpToLatest, setShowJumpToLatest, loadMessages, loadOlder, handleMessagesScroll: handleHistoryScroll, jumpToLatest } = useChatHistory({ selectedId, messagesRef, markRead, setError });
+  const { messages, setMessages, loading, hasOlder, loadingOlder, showJumpToLatest, setShowJumpToLatest, loadMessages, loadOlder, handleMessagesScroll: handleHistoryScroll, jumpToLatest } = useChatHistory({ selectedId, messagesRef, setError });
   const handleMessagesScroll = useCallback(() => handleHistoryScroll(messageSearch), [handleHistoryScroll, messageSearch]);
   const { sendAttachment, uploadingAttachment } = useChatAttachment({ selectedId, attachmentInputRef, refreshMessages: loadMessages, setError });
   const { send, sendQuick, sending } = useChatSend({ selectedId, content, replyTo, setMessages, clearSentDraft, setReplyTo, setShowJumpToLatest, setError });
@@ -148,52 +141,19 @@ export function Chat() {
     const response = await api.get<{ channels: Channel[] }>("/chat/channels");
     if (revision !== directoryRevision.current) return;
     const rawChannels = Array.isArray(response.data.channels) ? response.data.channels : [];
-    const { channels: nextChannels, directByPeer } = normalizeChatChannels(rawChannels, user?.id, selectedIdRef.current);
     const requestedId = Number(searchParams.get("channel"));
-    const requestedChannel = rawChannels.find((channel) => channel.id === requestedId);
-    let requestedTargetId: number | null = null;
-    if (requestedChannel) {
-      const directVisible = nextChannels.find((channel) => channel.id === requestedChannel.id);
-      if (directVisible) {
-        requestedTargetId = directVisible.id;
-      } else if (requestedChannel.type === "DIRECT") {
-        const requestedPeerId = requestedChannel.members?.map((member) => member.user.id).find((id) => id !== user?.id);
-        requestedTargetId = requestedPeerId ? directByPeer.get(requestedPeerId)?.id ?? null : null;
-      }
-    }
-    const previous = previousChannelState.current;
-    if (previous.size) {
-      const incoming = nextChannels
-        .map((channel) => {
-          const before = previous.get(channel.id);
-          const latest = channel.messages?.[channel.messages.length - 1] ?? null;
-          const isNew = Boolean(before && channel.unread > before.unread && latest && latest.id !== before.lastMessageId && latest.author.id !== user?.id);
-          return isNew ? { channel, latest } : null;
-        })
-        .filter(Boolean) as Array<{ channel: Channel; latest: Message }>;
-      const newest = incoming[incoming.length - 1];
-      if (newest && newest.channel.id !== selectedIdRef.current) {
-        setIncomingPopup({
-          channelId: newest.channel.id,
-          channelName: newest.channel.name,
-          authorName: newest.latest.author.name,
-          preview: newest.latest.content.startsWith("[anexo] ") ? "📎 Enviou um arquivo" : newest.latest.content,
-        });
-      }
-    }
-    previousChannelState.current = new Map(nextChannels.map((channel) => [channel.id, {
-      unread: channel.unread,
-      lastMessageId: channel.messages?.[channel.messages.length - 1]?.id ?? null,
-    }]));
+    const requestedTargetId = rawChannels.find(channel => channel.id === requestedId)?.id ?? null;
+    // Preserve the exact thread from a notification even for legacy duplicate DMs.
+    const { channels: nextChannels } = normalizeChatChannels(rawChannels, user?.id, requestedTargetId ?? selectedIdRef.current);
     setChannels(nextChannels);
 
     setSelectedId((current) =>
       requestedTargetId ??
       nextChannels.find(channel => channel.id === current)?.id ??
-      nextChannels[0]?.id ??
       null,
     );
     if (requestedTargetId && searchParams.has("channel")) {
+      setMobileConversationOpen(true);
       const nextParams = new URLSearchParams(searchParams);
       nextParams.delete("channel");
       setSearchParams(nextParams, { replace: true });
@@ -247,23 +207,12 @@ export function Chat() {
   }, [searchParams, setSearchParams, loadChannels]);
 
   useEffect(() => {
-    const unread = channels.reduce((sum, channel) => sum + channel.unread, 0);
-    if (unread > previousUnread.current) {
-      const notificationPreferences = getLocalNotificationPreferences();
-      if (soundEnabled && notificationPreferences.sound && notificationPreferences.chat) playNotificationSound("chat");
-      if (notificationPreferences.chat && getDesktopAlertsEnabled(user?.id) && document.visibilityState !== "visible") {
-        const fallback=()=>{if("Notification" in window&&Notification.permission==="granted"){
-          const notice=new Notification("TechLead Hub",{body:"Você recebeu uma nova mensagem no chat.",silent:!notificationPreferences.sound});
-          notice.onclick=()=>window.focus();window.setTimeout(()=>notice.close(),8_000);
-        }};
-        if(window.techLeadHub?.notifications){
-          void window.techLeadHub.notifications.show({key:`chat-unread:${user?.id}:${Date.now()}`,title:"TechLead Hub",body:"Você recebeu uma nova mensagem no chat.",silent:!notificationPreferences.sound})
-            .then(shown=>{if(!shown)fallback();}).catch(fallback);
-        }else fallback();
-      }
-    }
-    previousUnread.current = unread;
-  }, [channels, soundEnabled, user?.id]);
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent).detail?.channelId) void loadChannels().catch(() => undefined);
+    };
+    window.addEventListener("techlead-hub:chat-read", refresh);
+    return () => window.removeEventListener("techlead-hub:chat-read", refresh);
+  }, [loadChannels]);
 
   useChatRealtime({
     selectedId,
@@ -382,7 +331,7 @@ export function Chat() {
     });
     if (selectedIdRef.current === channelId) {
       setMessages([]);
-      setSelectedId(channels.find(channel => channel.id !== channelId)?.id ?? null);
+      setSelectedId(null);
       setMobileConversationOpen(false);
     }
     setFavorites(current => {
@@ -390,7 +339,6 @@ export function Chat() {
       try { localStorage.setItem("techlead-chat-favorites", JSON.stringify(next)); } catch { /* Storage is optional. */ }
       return next;
     });
-    previousChannelState.current.delete(channelId);
     setMaintenanceMessage("Conversa arquivada.");
     window.dispatchEvent(new Event("techlead-hub:chat-read"));
     void loadChannels().catch(() => setError("Conversa arquivada. Não foi possível atualizar a lista."));
@@ -618,6 +566,9 @@ export function Chat() {
             </Stack>
           </Stack>}
           {selected && (loading ? <Stack spacing={1.1} sx={{ p: 1 }}><Skeleton variant="rounded" width="36%" height={48} /><Skeleton variant="rounded" width="52%" height={68} sx={{ alignSelf: "flex-end" }} /><Skeleton variant="rounded" width="28%" height={44} /></Stack> : <><Box sx={{ textAlign: "center" }}>{hasOlder && !messageSearch.trim() && <Button size="small" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? "Carregando..." : "Mensagens anteriores"}</Button>}</Box><MessageList visibleMessages={visibleMessages} messages={messages} currentUserId={user?.id} currentUsername={user?.username} pinnedIds={pinState} onTogglePinned={(id) => void togglePinnedMessage(id)} onReply={setReplyTo} onOpenRecord={openSharedRecord} /></>)}
+          {selected && !loading && !messageSearch.trim() && messages.at(-1)?.channelId === selected.id && (
+            <ChatReadMarker channelId={selected.id} messageId={messages.findLast(message => message.author.id !== user?.id)?.id} />
+          )}
           <div ref={bottomRef} />
           {showJumpToLatest && <Button variant="contained" size="small" startIcon={<KeyboardArrowDownRounded />} onClick={jumpToLatest} sx={{ position: "sticky", bottom: 10, left: "50%", transform: "translateX(-50%)", zIndex: 4, borderRadius: 99, px: 1.5, boxShadow: "0 10px 28px rgba(15,23,42,.22)", textTransform: "none" }}>Mensagens recentes</Button>}
         </Box>
@@ -665,20 +616,6 @@ export function Chat() {
       </Box>}
     </Paper>
     <Snackbar open={Boolean(maintenanceMessage)} autoHideDuration={6500} onClose={() => setMaintenanceMessage("")} message={maintenanceMessage} anchorOrigin={{ vertical: "bottom", horizontal: "center" }} />
-    <Snackbar
-      open={Boolean(incomingPopup)}
-      onClose={(_, reason) => { if (reason !== "clickaway") setIncomingPopup(null); }}
-      autoHideDuration={8000}
-      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-      sx={{ "& .MuiSnackbarContent-root": { p: 0, bgcolor: "transparent", boxShadow: "none" } }}
-      message={incomingPopup ? <Paper elevation={10} sx={{ width: 340, maxWidth: "calc(100vw - 24px)", p: 1.35, borderRadius: 2.5, border: "1px solid", borderColor: "rgba(24,199,122,.35)", borderLeft: "4px solid", borderLeftColor: "primary.main", background: (theme) => theme.palette.mode === "dark" ? "linear-gradient(135deg,rgba(16,30,46,.98),rgba(17,48,42,.98))" : "linear-gradient(135deg,#fff,#f2fff9)", boxShadow: "0 18px 48px rgba(15,23,42,.20)" }}>
-        <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
-          <Box sx={{ width: 38, height: 38, borderRadius: "50%", bgcolor: "primary.main", color: "primary.contrastText", display: "grid", placeItems: "center", fontWeight: 950, flexShrink: 0 }}>{incomingPopup.authorName.slice(0,1).toUpperCase()}</Box>
-          <Box sx={{ minWidth: 0, flex: 1 }}><Typography variant="caption" color="primary.main" sx={{ fontWeight: 900 }}>NOVA MENSAGEM</Typography><Typography sx={{ fontWeight: 900, lineHeight: 1.2 }}>{incomingPopup.authorName}</Typography><Typography variant="caption" color="text.secondary">{incomingPopup.channelName}</Typography><Typography variant="body2" sx={{ mt: .55, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{incomingPopup.preview}</Typography><Button size="small" sx={{ mt: .65, px: 0 }} onClick={() => { setSelectedId(incomingPopup.channelId); setMobileConversationOpen(true); setIncomingPopup(null); }}>Abrir conversa</Button></Box>
-          <IconButton size="small" onClick={() => setIncomingPopup(null)}><CloseOutlined fontSize="small" /></IconButton>
-        </Stack>
-      </Paper> : undefined}
-    />
     <Menu anchorEl={quickActionsAnchor} open={Boolean(quickActionsAnchor)} onClose={() => setQuickActionsAnchor(null)} slotProps={{ paper: { sx: { minWidth: 270, borderRadius: 2.5 } } }}>
       <MenuItem onClick={() => { setContent("📌 PRIORIDADE DO TIME\nAssunto: \nResponsável: \nPrazo: \nPróximo passo: "); setQuickActionsAnchor(null); }}><ListItemIcon><BoltOutlined fontSize="small" /></ListItemIcon>Registrar prioridade</MenuItem>
       <MenuItem onClick={() => { setContent("✅ ALINHAMENTO / DECISÃO\nDecisão: \nResponsável: \nPrazo: \nImpacto: "); setQuickActionsAnchor(null); }}><ListItemIcon><AssignmentTurnedInOutlined fontSize="small" /></ListItemIcon>Registrar decisão</MenuItem>

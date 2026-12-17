@@ -37,6 +37,8 @@ import type {
   UpdateInfo,
 } from "electron-updater";
 
+import { enableWindowFullscreen } from "./window/fullscreen.js";
+
 import {
   compareAppVersions,
   findBestUpdateRelease,
@@ -837,6 +839,12 @@ function registerIpcHandlers() {
     return { enabled: app.getLoginItemSettings().openAtLogin };
   });
 
+  ipcMain.on("notifications:chat-unread", (event, count: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return;
+    tray?.setToolTip(count ? `${APP_NAME} — ${count} ${count === 1 ? "mensagem não lida" : "mensagens não lidas"} no chat` : APP_NAME);
+  });
+
   ipcMain.handle("notifications:show", (event, input: unknown) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !Notification.isSupported()) return false;
     if (!input || typeof input !== "object") return false;
@@ -863,8 +871,10 @@ function registerIpcHandlers() {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
-      // Abrir o aviso do Windows não confirma leitura. O item permanece
-      // pendente no sino até o usuário abri-lo no Hub.
+      // Only forward a scoped message key. The renderer verifies the signed-in user.
+      if (/^chat-message:\d+:\d+:\d+$/.test(key) && mainWindow.webContents === event.sender) {
+        mainWindow.webContents.send("notifications:open-chat", key);
+      }
     });
     notification.show();
     return true;
@@ -3048,10 +3058,10 @@ function createWindow() {
       },
     });
 
-  /*
-   * Mantém o layout mais confortável em notebooks menores,
-   * equivalente ao zoom de 90% que já vinha funcionando bem.
-   */
+  if (process.platform === "win32") {
+    enableWindowFullscreen(mainWindow);
+  }
+
   mainWindow.on("close", (event) => {
     if (process.platform === "win32" && tray && !isQuitting) {
       event.preventDefault();
@@ -3059,6 +3069,10 @@ function createWindow() {
     }
   });
 
+  /*
+   * Mantém o layout mais confortável em notebooks menores,
+   * equivalente ao zoom de 90% que já vinha funcionando bem.
+   */
   mainWindow.webContents.setZoomFactor(
     metrics.zoomFactor
   );

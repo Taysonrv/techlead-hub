@@ -99,7 +99,10 @@ chatRoutes.patch("/channels/:channelId/actions/:actionId", async (req: Authentic
   catch (error) { fail(res, error); }
 });
 chatRoutes.post("/channels/:channelId/read", async (req: AuthenticatedRequest, res) => {
-  try { res.json(await chatService.markRead(req.auth!.userId, id(req.params.channelId))); }
+  try {
+    const through = req.body?.throughMessageId;
+    res.json(await chatService.markRead(req.auth!.userId, id(req.params.channelId), through === undefined ? undefined : id(through)));
+  }
   catch (error) { fail(res, error); }
 });
 chatRoutes.post("/channels", async (req: AuthenticatedRequest, res) => { try { res.status(201).json(await chatService.createChannel(req.auth!.userId, req.auth!.role, req.body ?? {})); } catch (error) { fail(res, error); } });

@@ -79,6 +79,16 @@ const techLeadHubApi = {
   desktop:
     true,
 
+  fullscreen: process.platform === "win32" ? {
+    get: (): Promise<boolean> => ipcRenderer.invoke("window:fullscreen", "get"),
+    toggle: (): Promise<boolean> => ipcRenderer.invoke("window:fullscreen", "toggle"),
+    onChange: (listener: (active: boolean) => void) => {
+      const receive = (_event: Electron.IpcRendererEvent, active: boolean) => listener(active);
+      ipcRenderer.on("window:fullscreen-changed", receive);
+      return () => { ipcRenderer.removeListener("window:fullscreen-changed", receive); };
+    },
+  } : undefined,
+
   /* =======================================================
      VERSÃO
   ======================================================= */
@@ -113,6 +123,12 @@ const techLeadHubApi = {
   },
 
   notifications: {
+    setChatUnread: (count: number) => ipcRenderer.send("notifications:chat-unread", count),
+    onChatOpen: (listener: (key: string) => void) => {
+      const receive = (_event: Electron.IpcRendererEvent, key: string) => listener(key);
+      ipcRenderer.on("notifications:open-chat", receive);
+      return () => { ipcRenderer.removeListener("notifications:open-chat", receive); };
+    },
     show: async (notification: { key: string; title: string; body: string; silent: boolean }): Promise<boolean> =>
       ipcRenderer.invoke("notifications:show", notification),
   },

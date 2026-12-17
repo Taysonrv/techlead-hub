@@ -82,6 +82,8 @@ import {
 } from "../utils/serviceLevel";
 import { formatSlaCompliance } from "../utils/coordinationSlaHealth";
 import { calculateTimestampSla } from "../utils/timestampSla";
+import { buildMonthlySla } from "../utils/monthlySla";
+import { SelectableLines } from "../components/ExecutiveChartControls";
 import { auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
 
 const normalizePerson = (value?: string | null) => (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleUpperCase("pt-BR");
@@ -540,6 +542,11 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
       .sort((a, b) => b.score - a.score);
   }, [evaluatedTickets]);
 
+  const monthlySla = useMemo(
+    () => buildMonthlySla(tickets, periodBounds.end),
+    [tickets, periodBounds.end],
+  );
+
   const trends = useMemo(() => {
     const groups = new Map<string, Ticket[]>();
     periodTickets.forEach((ticket) => {
@@ -933,6 +940,53 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
           }}
         />
       </Box>
+
+      <Card elevation={0} sx={performancePanelSx}>
+        <CardContent>
+          <CardSectionHeader
+            title="Evolução mensal do SLA"
+            subtitle={`12 meses até ${periodBounds.end.toLocaleDateString("pt-BR")} · carteira selecionada`}
+            info={{
+              title: "Evolução mensal do SLA",
+              summary: "Compara a primeira resposta e a solução mês a mês, com a mesma metodologia dos indicadores de SLA desta tela.",
+              calculation: "Atendimentos dentro do prazo ÷ atendimentos com medição válida × 100. Os meses sem medição permanecem sem valor.",
+              source: "Movidesk · prazos e timestamps sincronizados",
+              periodRule: "Últimos 12 meses civis, até a data final do filtro. Primeira resposta: mês da abertura. Solução: mês da resolução, inclusive atendimentos abertos em meses anteriores. O mês final pode ser parcial.",
+              notes: "Selecione um ponto para consultar os atendimentos medidos e o total dentro e fora do prazo.",
+            }}
+          />
+          <Box sx={{ mt: 2, minWidth: 0 }}>
+            <SelectableLines
+              embedded
+              title=""
+              description=""
+              percent
+              data={monthlySla.map(({ month, label, response, solution }) => ({
+                month, label, response: response.percentage, solution: solution.percentage,
+              }))}
+              series={[
+                { key: "response", name: "SLA de primeira resposta", color: aliareColors.green },
+                { key: "solution", name: "SLA de solução", color: semanticChartColors.normal },
+              ]}
+              emptyMessage="Sem medições de SLA nos 12 meses da carteira selecionada."
+              onInspect={(month, key) => {
+                const row = monthlySla.find(item => item.month === month);
+                if (!row || (key !== "response" && key !== "solution")) return;
+                const metric = row[key];
+                if (!metric.measured) return;
+                setDrilldown({
+                  title: `SLA de ${key === "response" ? "primeira resposta" : "solução"} · ${row.label}`,
+                  subtitle: `${formatSlaRate(metric.percentage)} · ${metric.within} no prazo · ${metric.outside} fora do prazo · ${metric.measured} medidos`,
+                  tickets: metric.measuredTickets,
+                });
+              }}
+            />
+          </Box>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+            Meses sem medição são exibidos como lacunas. O último mês considera os dados até a data final do filtro.
+          </Typography>
+        </CardContent>
+      </Card>
 
       <Card
         elevation={0}
