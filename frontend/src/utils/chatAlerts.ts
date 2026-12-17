@@ -33,7 +33,7 @@ export function chatInbox(channels: ChatSummary[], userId: number) {
       path: `/chat?channel=${channel.id}`,
     }];
   });
-  return { userId, total, alerts };
+  return { userId, total, alerts, mutedPaths: channels.filter(c => c.mutedAt).map(c => "/chat?channel=" + c.id) };
 }
 
 export type ChatInbox = ReturnType<typeof chatInbox>;
@@ -50,7 +50,7 @@ export function mergeChatInbox<T extends { kind: string; path: string; occurredA
   items: T[], inbox: ChatInbox | null,
 ) {
   const alerts = inbox?.alerts ?? [];
-  const paths = new Set(alerts.map(alert => alert.path));
+  const paths = new Set([...alerts.map(alert => alert.path), ...(inbox?.mutedPaths ?? [])]);
   return [
     ...items.filter(item => item.kind !== "CHAT_MENTION" || !paths.has(item.path)),
     ...alerts,

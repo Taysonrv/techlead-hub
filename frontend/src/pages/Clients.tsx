@@ -8,6 +8,9 @@ import { clientDateBounds } from "../utils/clientPeriods";
 import { formatCoordinationRange } from "../utils/coordinationPeriod";
 import { useClientPeriods } from "../hooks/useClientPeriods";
 import { KpiGrid } from "../components/KpiGrid";
+import { useAuth } from "../context/AuthContext";
+import { useSearchParams } from "react-router-dom";
+import { remember, variation } from "../utils/workspaceTools";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -183,6 +186,8 @@ const PIE_COLORS = [
 ========================================================= */
 
 export function Clients() {
+  const { user } = useAuth();
+  const [queryParams] = useSearchParams();
   const [clientsPage, setClientsPage] = useState(0);
   const navigate = useNavigate();
   const [exportingPresentation, setExportingPresentation] = useState(false);
@@ -196,7 +201,12 @@ export function Clients() {
   const [
     selectedClient,
     setSelectedClient,
-  ] = useState("");
+  ] = useState(queryParams.get("cliente") ?? "");
+  useEffect(() => { setSelectedClient(queryParams.get("cliente") ?? ""); }, [queryParams]);
+  useEffect(() => {
+    if (selectedClient && tickets.some(t => t.client === selectedClient && t.isWithSimer))
+      remember(user?.id, selectedClient, "/clientes?cliente=" + encodeURIComponent(selectedClient));
+  }, [selectedClient, user?.id, tickets]);
 
   const [
     category,
@@ -385,6 +395,17 @@ export function Clients() {
   const openedFor = (key: string) => analysisFor(key).opened.currentTickets;
   const generalAnalysis = byRange(periods.general);
   const scopedTickets = generalAnalysis.opened.currentTickets;
+  const repeated = useMemo(() => {
+    const groups = new Map<string, Ticket[]>();
+    for (const ticket of scopedTickets) {
+      const title = normalize(ticket.subject).replace(/\s+/g, " ").trim();
+      if (!title || !ticket.client) continue;
+      const key = JSON.stringify([ticket.client, title]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(ticket);
+    }
+    return [...groups.values()].filter(g => g.length > 1).sort((a, b) => b.length - a.length);
+  }, [scopedTickets]);
   const generalBounds = clientDateBounds(periods.general);
   const tableTickets = openedFor("client-table");
   const tableRange = periods.rangeFor("client-table");
@@ -976,6 +997,13 @@ export function Clients() {
         </Box>
       </Box>
 
+      <Box sx={{ mb: 1.5, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>Demanda e recorrência · período geral</Typography>
+        <Typography variant="body2">{scopedTickets.length} aberturas · {generalAnalysis.opened.previous} no período anterior equivalente · {variation(scopedTickets.length, generalAnalysis.opened.previous)}</Typography>
+        <Typography variant="caption" color="text.secondary">{repeated.length ? "Assuntos repetidos no mesmo cliente. Selecione para conferir os atendimentos." : "Sem assuntos repetidos no mesmo cliente neste recorte."}</Typography>
+        {repeated.slice(0, 5).map(group => <Box key={group[0].movideskId}><Button size="small" sx={{ textAlign: "left" }}
+          onClick={() => showTickets("Assunto recorrente", group, group[0].client ?? "")}>{group.length}× · {group[0].client} · {group[0].subject}</Button></Box>)}
+      </Box>
       <ClientMeetingInsights analysisFor={analysisFor} periods={periods} selectedClient={selectedClient} inspect={inspectCard} />
 
       <ClientDeliveryInsights tickets={clientOperationalTickets} periods={periods} start={generalBounds.start} end={generalBounds.end}

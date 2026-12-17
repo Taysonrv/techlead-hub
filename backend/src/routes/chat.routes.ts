@@ -98,6 +98,18 @@ chatRoutes.patch("/channels/:channelId/actions/:actionId", async (req: Authentic
   try { res.json(await chatService.updateIncidentAction(req.auth!.userId, id(req.params.channelId), id(req.params.actionId), req.body ?? {})); }
   catch (error) { fail(res, error); }
 });
+chatRoutes.post("/channels/:channelId/inbox", async (req: AuthenticatedRequest, res) => {
+  try { res.json(await chatService.changeInbox(req.auth!.userId, id(req.params.channelId), req.body?.action)); }
+  catch (error) { fail(res, error); }
+});
+chatRoutes.get("/channels/:channelId/pins", async (req: AuthenticatedRequest, res) => {
+  try { res.json({ messages: await chatService.pinnedMessages(req.auth!.userId, id(req.params.channelId)) }); }
+  catch (error) { fail(res, error); }
+});
+chatRoutes.get("/search", async (req: AuthenticatedRequest, res) => {
+  try { res.json({ messages: await chatService.searchMessages(req.auth!.userId, undefined, typeof req.query.q === "string" ? req.query.q : "") }); }
+  catch (error) { fail(res, error); }
+});
 chatRoutes.post("/channels/:channelId/read", async (req: AuthenticatedRequest, res) => {
   try {
     const through = req.body?.throughMessageId;

@@ -119,6 +119,8 @@ export class ChatService {
       LEFT JOIN "ChatMessage" msg
         ON msg."channelId" = m."channelId"
        AND msg."deletedAt" IS NULL
+       AND msg."content" NOT LIKE '[chat-pin]%'
+       AND msg."content" NOT LIKE '[chat-unpin]%'
        AND msg."authorId" <> ${userId}
        AND msg."createdAt" > COALESCE(m."lastReadAt", m."joinedAt")
       WHERE m."userId" = ${userId}
@@ -226,17 +228,66 @@ export class ChatService {
     return messages.reverse();
   }
 
-  async searchMessages(userId: number, channelId: number, query: string) {
+  async changeInbox(userId: number, channelId: number, action: unknown) {
+    const member = await prisma.chatChannelMember.findFirst({
+      where: { channelId, userId, channel: { archivedAt: null } },
+      select: { joinedAt: true },
+    });
+    if (!member) throw Object.assign(new Error("Conversa indisponível."), { statusCode: 404 });
+    const where = { channelId, userId };
+    if (action === "unread") {
+      const latest = await prisma.chatMessage.findFirst({
+        where: { channelId, authorId: { not: userId }, deletedAt: null, createdAt: { gt: member.joinedAt },
+          NOT: [{ content: { startsWith: "[chat-pin]" } }, { content: { startsWith: "[chat-unpin]" } }] },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { createdAt: true },
+      });
+      if (!latest) throw Object.assign(new Error("Sem mensagens recebidas."), { statusCode: 409 });
+      // Never advance an earlier read cursor when several messages are still pending.
+      await prisma.chatChannelMember.updateMany({
+        where: { ...where, lastReadAt: { gte: latest.createdAt } },
+        data: { lastReadAt: new Date(latest.createdAt.getTime() - 1) },
+      });
+    } else if (action === "mute" || action === "unmute") {
+      await prisma.chatChannelMember.updateMany({ where, data: { mutedAt: action === "mute" ? new Date() : null } });
+    } else throw Object.assign(new Error("Ação inválida."), { statusCode: 400 });
+    await this.notifyChannel(channelId);
+    return { ok: true };
+  }
+
+  async pinnedMessages(userId: number, channelId: number) {
     await this.assertMember(userId, channelId);
+    const events = await prisma.chatMessage.findMany({
+      where: { channelId, deletedAt: null, OR: [{ content: { startsWith: "[chat-pin]" } }, { content: { startsWith: "[chat-unpin]" } }] },
+      orderBy: { id: "asc" }, select: { content: true },
+    });
+    const ids = new Set<number>();
+    for (const event of events) {
+      const match = /^\[chat-(pin|unpin)\](\d{1,10})$/.exec(event.content);
+      if (!match || Number(match[2]) > 2147483647) continue;
+      if (match[1] === "pin") ids.add(Number(match[2]));
+      else ids.delete(Number(match[2]));
+    }
+    if (!ids.size) return [];
+    return prisma.chatMessage.findMany({
+      where: { id: { in: Array.from(ids).slice(-100) }, channelId, deletedAt: null },
+      orderBy: { id: "desc" },
+      select: { id: true, content: true, createdAt: true, author: { select: memberUserSelect } },
+    });
+  }
+
+  async searchMessages(userId: number, channelId: number | undefined, query: string) {
+    if (channelId !== undefined) await this.assertMember(userId, channelId);
     const term = query.trim();
     if (term.length < 2 || term.length > 120) {
       throw Object.assign(new Error("A pesquisa deve ter entre 2 e 120 caracteres."), { statusCode: 400 });
     }
     return prisma.chatMessage.findMany({
-      where: { channelId, deletedAt: null, content: { contains: term, mode: "insensitive" } },
+      where: { channelId, deletedAt: null, channel: { archivedAt: null, members: { some: { userId } } },
+        NOT: [{ content: { startsWith: "[chat-pin]" } }, { content: { startsWith: "[chat-unpin]" } }],
+        content: { contains: term, mode: "insensitive" } },
       orderBy: { id: "desc" },
       take: 50,
-      include: { author: { select: memberUserSelect } },
+      select: { id: true, channelId: true, content: true, createdAt: true, channel: { select: { name: true } }, author: { select: memberUserSelect } },
     });
   }
 

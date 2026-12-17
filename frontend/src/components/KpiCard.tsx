@@ -76,6 +76,7 @@ export function KpiCard({
     if (user?.id == null) return;
     toggleFavorite(user.id, { id: favoriteId, label: title, path: location.pathname + "#" + targetId, kind: "card" });
   });
+  const explanation = info || (!metadata ? subtitle : undefined);
   const theme = useTheme();
   const dark = theme.palette.mode === "dark";
   const neutral = appearance === "neutral";
@@ -194,11 +195,11 @@ export function KpiCard({
           <Stack direction="row" sx={{ flexShrink: 0, gap: 0.35 }}>
           {user?.id != null && <Tooltip title={selectedFavorite ? "Remover dos favoritos" : "Favoritar card"}><IconButton size="small" aria-label={selectedFavorite ? "Remover dos favoritos" : "Favoritar card"} onClick={(event) => { event.stopPropagation(); handleFavorite(); }} sx={{ width: 24, height: 24, p: .25, color: selectedFavorite ? "#F5C451" : "text.secondary", "& .MuiSvgIcon-root": { fontSize: 17 } }}>{selectedFavorite ? <StarRounded /> : <StarBorderRounded />}</IconButton></Tooltip>}
           {icon ? <Box sx={{ display: "flex", color: accent, flexShrink: 0, "& .MuiSvgIcon-root": { fontSize: 18 } }}>{icon}</Box> : null}
-          {infoContent ? <Box onClick={(event) => event.stopPropagation()} sx={{ flexShrink: 0, mt: -.25, "& .MuiIconButton-root": { width: 22, height: 22, p: .25 }, "& .MuiSvgIcon-root": { fontSize: 16 } }}>{infoContent}</Box> : info || metadata ? (
+          {infoContent ? <Box onClick={(event) => event.stopPropagation()} sx={{ flexShrink: 0, mt: -.25, "& .MuiIconButton-root": { width: 22, height: 22, p: .25 }, "& .MuiSvgIcon-root": { fontSize: 16 } }}>{infoContent}</Box> : explanation || metadata ? (
             <Tooltip
               title={
                 <Stack spacing={0.45}>
-                  {info ? <Typography variant="caption">{info}</Typography> : null}
+                  {explanation ? <Typography variant="caption">{explanation}</Typography> : null}
                   {metadata?.source ? (
                     <Typography variant="caption">
                       <b>Fonte:</b> {metadata.source}

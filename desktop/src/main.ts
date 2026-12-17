@@ -2721,6 +2721,24 @@ function requestProbe(
   );
 }
 
+async function allowExistingBackend() {
+  if (!app.isPackaged || USE_CENTRAL_SERVER) return true;
+  const probe = await requestProbe(HEALTH_URL + "/live");
+  let version = "";
+  try {
+    const live = JSON.parse(probe.body || "{}");
+    if (typeof live?.version === "string") version = live.version.trim().slice(0, 80);
+  } catch { /* Servidores antigos podem não fornecer a versão. */ }
+  if (version === app.getVersion()) return true;
+  const choice = await dialog.showMessageBox({
+    type: "warning", title: APP_NAME,
+    message: `Outro serviço está usando a porta ${BACKEND_PORT}.`,
+    detail: `Serviço local ${version || "sem versão identificada"} · Aplicativo ${app.getVersion()}\n\nO Hub pode exibir uma versão diferente. Se estiver desenvolvendo pelo VS Code, pare o backend e o frontend nos terminais e abra o Hub novamente.`,
+    buttons: ["Fechar o Hub", "Usar o serviço existente"], defaultId: 0, cancelId: 0,
+  });
+  return choice.response === 1;
+}
+
 async function checkBackendHealth() {
   const probe =
     await requestProbe(
@@ -3265,6 +3283,7 @@ async function bootstrap() {
   if (
     backendAlreadyReady
   ) {
+    if (!await allowExistingBackend()) { app.quit(); return; }
     console.log(
       "[desktop] Backend já estava online e conectado ao banco."
     );
@@ -3288,6 +3307,7 @@ async function bootstrap() {
   const backendAlreadyOnline = await checkBackendHealth();
 
   if (backendAlreadyOnline) {
+    if (!await allowExistingBackend()) { app.quit(); return; }
     console.log(
       "[desktop] Backend já está respondendo; aguardando somente a prontidão do banco."
     );

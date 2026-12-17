@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { api, getApiErrorMessage } from "../services/api";
 import { aliareColors } from "../theme/theme";
 import { useColorMode } from "../context/ColorModeContext";
+import { WorkspaceShortcuts } from "./WorkspaceShortcuts";
 import { DesktopFullscreenButton } from "./DesktopFullscreenButton";
 import { TopBarActionButton } from "./TopBarActionButton";
 
@@ -382,6 +383,7 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
           )}
         </Box>
         <Box role="group" aria-label="Ações do Hub" sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: { xs: .5, sm: .75 }, minWidth: 0 }}>
+          <WorkspaceShortcuts />
           <DesktopFullscreenButton />
           <TopBarActionButton
             title={mode === "dark" ? "Usar modo claro" : "Usar modo escuro"}

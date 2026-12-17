@@ -2,7 +2,7 @@ import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope"
 import {
   prisma,
 } from "../database/prisma";
-import { SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, SUPPORT_TEAMS, supportCreatorNames, azureOperationalScope, ticketOperationalScope, type SupportTeamName } from "../domain/OperationalScope";
+import { SUPPORT_ANALYSTS, SUPPORT_COORDINATOR, SUPPORT_TEAMS, supportCreatorNames, type PortfolioSelection, type SupportTeamName } from "../domain/OperationalScope";
 import { MovideskService } from "./MovideskService";
 import { AnalystProductivityService } from "./AnalystProductivityService";
 import { dataQualityService, type DataQualityParams } from "./DataQualityService";
@@ -25,6 +25,7 @@ function compareVersions(left: string, right: string) {
 
 export class WorkspaceService {
   public async myOperation(userId: number, params: {
+    portfolio?: PortfolioSelection;
     client?: string | null; type?: string | null; search?: string | null;
     analyst?: string | null; team?: string | null;
   } = {}) {
@@ -54,7 +55,6 @@ export class WorkspaceService {
 
     const tickets = await prisma.ticket.findMany({
       where: scopedTicketWhere({ AND: [
-        ticketOperationalScope(),
         { isDeleted: false },
         { owner: { in: operationOwners, mode: "insensitive" } },
         ...(params.client ? [{ client: { equals: params.client, mode: "insensitive" as const } }] : []),
@@ -62,14 +62,14 @@ export class WorkspaceService {
           { subject: { contains: params.search, mode: "insensitive" as const } },
           ...(Number.isSafeInteger(Number(params.search)) ? [{ movideskId: Number(params.search) }] : []),
         ] }] : []),
-      ] }),
+      ] }, false, params.portfolio),
       orderBy: { updatedAt: "desc" },
       take: 500,
       select: {
         id: true,
         movideskId: true,
         subject: true,
-        status: true,
+        status: true, baseStatus: true, urgency: true, dueDate: true, slaSolutionDueDate: true, slaPaused: true,
         client: true,
         taskNumber: true,
         updatedAt: true,
@@ -107,7 +107,7 @@ export class WorkspaceService {
             { title: { contains: params.search, mode: "insensitive" as const } },
             ...(Number.isSafeInteger(Number(params.search)) ? [{ id: Number(params.search) }] : []),
           ] }] : []),
-        ] }),
+        ] }, params.portfolio),
         orderBy: [{ azureChangedAt: "desc" }, { id: "desc" }],
         take: 5000,
         select: {
@@ -144,10 +144,9 @@ export class WorkspaceService {
 
     const versionItems = await prisma.azureWorkItem.findMany({
       where: scopedAzureWhere({ AND: [
-        azureOperationalScope(),
         { deliveredVersion: { not: null },
         workItemType: { in: ["Correção Clientes", "Evolução", "APOIO"], mode: "insensitive" } },
-      ] }),
+      ] }, params.portfolio),
       orderBy: [{ azureChangedAt: "desc" }, { id: "desc" }],
       take: 1000,
       select: { id: true, workItemType: true, title: true, state: true, deliveredVersion: true },
@@ -185,7 +184,7 @@ export class WorkspaceService {
     };
   }
 
-  public async ticketDetail(userId: number, ticketId: number) {
+  public async ticketDetail(userId: number, ticketId: number, portfolio: PortfolioSelection = "production") {
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { name: true },
@@ -201,7 +200,7 @@ export class WorkspaceService {
       where: scopedTicketWhere({
         id: ticketId,
         owner: { equals: operationName, mode: "insensitive" },
-      }),
+      }, false, portfolio),
     });
     if (!ticket) throw new Error("Atendimento não encontrado na operação deste usuário.");
 
@@ -210,7 +209,7 @@ export class WorkspaceService {
         ...(ticket.taskNumber ? [{ id: ticket.taskNumber }] : []),
         { movideskTicket: ticket.movideskId },
         { participantMovideskTickets: { contains: `,${ticket.movideskId},` } },
-      ] }),
+      ] }, portfolio),
       orderBy: [{ azureChangedAt: "desc" }, { id: "desc" }],
       select: {
         id: true, workItemType: true, title: true, state: true,
@@ -229,8 +228,9 @@ export class WorkspaceService {
     ticketId: number,
     status: string,
     justification?: string | null,
+    portfolio: PortfolioSelection = "production",
   ) {
-    const detail = await this.ticketDetail(userId, ticketId);
+    const detail = await this.ticketDetail(userId, ticketId, portfolio);
     await new MovideskService().updateTicketStatus(
       detail.ticket.movideskId,
       status,

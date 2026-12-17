@@ -28,6 +28,7 @@ import { GlobalTopBar } from "./components/GlobalTopBar";
 import { HubUsageTracker } from "./components/HubUsageTracker";
 import { ReleaseHighlights } from "./components/ReleaseHighlights";
 import { isBackendUnavailable } from "./services/api";
+import { SyncStatus } from "./components/WorkspaceShortcuts";
 import { canAccessRoutine } from "./utils/routineAccess";
 
 import {
@@ -209,6 +210,7 @@ function AuthenticatedLayout({
           >
             <Box sx={{ px: workspacePadding, pt: isChat ? { xs: 1.5, sm: 2 } : 0, mb: { xs: 1.5, md: 2 }, minWidth: 0, flexShrink: 0 }}>
               <GlobalTopBar controlsRef={setControlsContainer} />
+              {!fixedWorkspace && <SyncStatus />}
             </Box>
             {backendUnavailable && (
               <Alert severity="error" variant="outlined"

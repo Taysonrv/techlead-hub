@@ -27,12 +27,12 @@ export function PageHeader({
       sx={{
         justifyContent: "space-between",
         alignItems: { xs: "stretch", lg: "center" },
-        gap: { xs: 1.2, sm: 1.4, lg: 2 },
+        gap: 1.25, flexWrap: "wrap",
         minWidth: 0,
-        mb: neutral ? 0 : { xs: 1.75, md: 2.25 },
+        mb: neutral ? 0 : 1.5,
         position: "relative",
         overflow: "hidden",
-        p: { xs: 1.75, sm: 2.25, md: 2.5 },
+        p: { xs: 1.5, md: 1.75 },
         width: "100%",
         maxWidth: "100%",
         boxSizing: "border-box",
@@ -52,7 +52,7 @@ export function PageHeader({
 
       }}
     >
-      <Box sx={{ position: "relative", zIndex: 1, minWidth: 0, flex: 1 }}>
+      <Box sx={{ position: "relative", zIndex: 1, minWidth: 0, flex: { xs: "auto", lg: "1 1 330px" } }}>
         {eyebrow && (
           <Typography
             variant="caption"
@@ -76,9 +76,8 @@ export function PageHeader({
             letterSpacing: "-.028em",
             fontSize: {
               xs: "clamp(1.4rem, 5.5vw, 1.75rem)",
-              sm: "2rem",
-              md: "2.2rem",
-              xl: "2.35rem",
+              sm: "1.75rem",
+              md: "1.9rem",
             },
             lineHeight: 1.12,
             overflowWrap: "anywhere",
@@ -122,7 +121,7 @@ export function PageHeader({
             flexShrink: 0,
             alignSelf: { xs: "stretch", lg: "center" },
             minWidth: 0,
-            maxWidth: { xs: "100%", lg: "48%" },
+            maxWidth: "100%",
             p: 0,
             borderRadius: 0,
             border: 0,
@@ -131,7 +130,8 @@ export function PageHeader({
             boxShadow: "none",
             backdropFilter: "none",
             "& > *": { maxWidth: "100%", minWidth: 0 },
-            "& .MuiButton-root": { width: { xs: "100%", sm: "auto" } },
+            "& > .MuiStack-root": { flexWrap: "wrap", rowGap: 1, alignItems: { sm: "center" } },
+            "& .MuiButton-root": { minHeight: 38, whiteSpace: { sm: "nowrap" }, width: { xs: "100%", sm: "auto" } },
           }}
         >
           {action}

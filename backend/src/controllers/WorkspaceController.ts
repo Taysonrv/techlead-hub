@@ -1,3 +1,4 @@
+import { parsePortfolio } from "../domain/OperationalScope";
 import type { Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { WorkspaceService } from "../services/WorkspaceService";
@@ -10,7 +11,10 @@ export class WorkspaceController {
   public myOperation = async (request: AuthenticatedRequest, response: Response) => {
     const userId = request.auth?.userId;
     if (!userId) return response.status(401).json({ message: "Autenticação necessária." });
+    const portfolio = parsePortfolio(request.query.portfolio);
+    if (!portfolio) return response.status(400).json({ message: "Carteira inválida." });
     return response.json(await this.service.myOperation(userId, {
+      portfolio,
       client: typeof request.query.client === "string" ? request.query.client.trim() : null,
       type: typeof request.query.type === "string" ? request.query.type.trim() : null,
       search: typeof request.query.search === "string" ? request.query.search.trim() : null,
@@ -96,13 +100,15 @@ export class WorkspaceController {
 
   public ticketDetail = async (request: AuthenticatedRequest, response: Response) => {
     const userId = request.auth?.userId;
+    const portfolio = parsePortfolio(request.query.portfolio);
+    if (!portfolio) return response.status(400).json({ message: "Carteira inválida." });
     const ticketId = Number(request.params.id);
     if (!userId) return response.status(401).json({ message: "Autenticação necessária." });
     if (!Number.isSafeInteger(ticketId) || ticketId <= 0) {
       return response.status(400).json({ message: "Atendimento inválido." });
     }
     try {
-      return response.json(await this.service.ticketDetail(userId, ticketId));
+      return response.json(await this.service.ticketDetail(userId, ticketId, portfolio));
     } catch (error) {
       return response.status(404).json({ message: error instanceof Error ? error.message : "Atendimento não encontrado." });
     }
@@ -110,6 +116,8 @@ export class WorkspaceController {
 
   public updateTicketStatus = async (request: AuthenticatedRequest, response: Response) => {
     const userId = request.auth?.userId;
+    const portfolio = parsePortfolio(request.query.portfolio);
+    if (!portfolio) return response.status(400).json({ message: "Carteira inválida." });
     const ticketId = Number(request.params.id);
     const status = typeof request.body?.status === "string" ? request.body.status.trim() : "";
     const justification = typeof request.body?.justification === "string"
@@ -120,7 +128,7 @@ export class WorkspaceController {
       return response.status(400).json({ message: "Atendimento e status são obrigatórios." });
     }
     try {
-      return response.json(await this.service.updateTicketStatus(userId, ticketId, status, justification));
+      return response.json(await this.service.updateTicketStatus(userId, ticketId, status, justification, portfolio));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Não foi possível atualizar o atendimento.";
       return response.status(message.includes("configurada") ? 503 : 400).json({ message });

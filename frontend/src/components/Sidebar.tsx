@@ -108,6 +108,7 @@ import {
   NotificationCenter,
 } from "./NotificationCenter";
 import { TopBarActionButton } from "./TopBarActionButton";
+import { portfolioFromUrl, portfolioPath } from "../utils/portfolio";
 import { readFavorites, toggleFavorite, type Favorite } from "../utils/favorites";
 
 /* =========================================================
@@ -1560,6 +1561,9 @@ function MenuItem({
   badge?: number;
 }) {
   const { user } = useAuth();
+  const current = useLocation();
+  const destination = ["/operacao/minha-operacao", "/operacao/tickets"].includes(path)
+    ? portfolioPath(path, portfolioFromUrl(new URLSearchParams(current.search).get("carteira"))) : path;
   const [starred, setStarred] = useState(false);
   useEffect(() => {
     const refresh = () => setStarred(user?.id != null && readFavorites(user.id).some((favorite) => favorite.id === "routine:" + path));
@@ -1578,7 +1582,7 @@ function MenuItem({
       component={
         NavLink
       }
-      to={path}
+      to={destination}
       title={label}
       end
       sx={{

@@ -1,3 +1,8 @@
+import { TicketColumns } from "../components/TicketColumns";
+import { deadlineLabel, solutionDeadline, inQueue, queueNames, readLocal, remember, variation, writeLocal, type Queue } from "../utils/workspaceTools";
+import { useLocation } from "react-router-dom";
+import { useLayoutEffect } from "react";
+import type { PeriodOption } from "../context/FiltersContext";
 import { SUPPORT_ANALYSTS } from "../config/supportAnalysts";
 import { portfolioLabels, portfolioFromUrl, portfolioUrlValue, portfolioPath, type Portfolio } from "../utils/portfolio";
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -124,6 +129,8 @@ type Ticket = {
 
   createdDate: string;
   dueDate: string | null;
+  slaSolutionDueDate?: string | null;
+  slaPaused?: boolean | null;
 
   firstResponseDueDate: string | null;
   firstResponseDate: string | null;
@@ -240,10 +247,17 @@ type KpiCardProps = {
    COMPONENTE
 ========================================================= */
 
+type TicketView = {
+  status: string[]; urgency: string[]; category: string[]; team: string[]; service: string[]; businessArea: string[]; serviceLevel1: string[]; serviceLevel3: string[]; origin: string[]; owner: string[]; client: string[];
+  search: string; sortMode: SortMode; quickFilter: QuickFilter; showMoreFilters: boolean;
+  favoritesOnly: boolean; period: PeriodOption; startDate: string; endDate: string;
+};
+type TicketSession = TicketView & { page: number; rowsPerPage: number; top: number; left: number; tableTop: number };
+
 export function Tickets() {
   const [params] = useSearchParams();
   const portfolio = portfolioFromUrl(params.get("carteira"));
-  return <PortfolioTickets key={portfolio} portfolio={portfolio} />;
+  return <PortfolioTickets key={portfolio + params.get("fila")} portfolio={portfolio} />;
 }
 
 function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
@@ -251,6 +265,22 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
   const { user } = useAuth();
   const defaultAnalystApplied = useRef(false);
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const rawQueue = searchParams.get("fila");
+  const queue = rawQueue && Object.hasOwn(queueNames, rawQueue) ? rawQueue as Queue : null;
+  const [reference] = useState<number>(() => location.state?.reference ?? Date.now());
+  const scope = `hub:tickets:${user?.id}:${portfolio}`;
+  const [initial] = useState(() => queue ? null : readLocal<TicketSession | null>(scope, null, true));
+  const [favorites, setFavorites] = useState(() => readLocal<number[]>(scope + ":stars", []));
+  const [favoritesOnly, setFavoritesOnly] = useState(initial?.favoritesOnly ?? false);
+  const [savedViews, setSavedViews] = useState(() => readLocal<{name: string; values: TicketView}[]>(scope + ":views", []));
+  const [viewName, setViewName] = useState("");
+  const [clock, setClock] = useState(Date.now);
+  const table = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
   const [ticketActionsAnchor, setTicketActionsAnchor] = useState<HTMLElement | null>(null);
 
   const [
@@ -300,38 +330,38 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
     search,
     setSearch,
   ] =
-    useState("");
+    useState(initial?.search ?? "");
 
-  const [status, setStatus] = useState<string[]>([]);
+  const [status, setStatus] = useState<string[]>(initial?.status ?? []);
 
-  const [urgency, setUrgency] = useState<string[]>([]);
+  const [urgency, setUrgency] = useState<string[]>(initial?.urgency ?? []);
 
-  const [category, setCategory] = useState<string[]>([]);
-
-
+  const [category, setCategory] = useState<string[]>(initial?.category ?? []);
 
 
-  const [team, setTeam] = useState<string[]>([]);
 
-  const [service, setService] = useState<string[]>([]);
 
-  const [businessArea, setBusinessArea] = useState<string[]>([]);
-  const [serviceLevel1, setServiceLevel1] = useState<string[]>([]);
-  const [serviceLevel3, setServiceLevel3] = useState<string[]>([]);
-  const [origin, setOrigin] = useState<string[]>([]);
+  const [team, setTeam] = useState<string[]>(initial?.team ?? []);
+
+  const [service, setService] = useState<string[]>(initial?.service ?? []);
+
+  const [businessArea, setBusinessArea] = useState<string[]>(initial?.businessArea ?? []);
+  const [serviceLevel1, setServiceLevel1] = useState<string[]>(initial?.serviceLevel1 ?? []);
+  const [serviceLevel3, setServiceLevel3] = useState<string[]>(initial?.serviceLevel3 ?? []);
+  const [origin, setOrigin] = useState<string[]>(initial?.origin ?? []);
 
   const [
     showMoreFilters,
     setShowMoreFilters,
   ] =
-    useState(false);
+    useState(initial?.showMoreFilters ?? false);
 
   const [
     sortMode,
     setSortMode,
   ] =
     useState<SortMode>(
-      "priority"
+      initial?.sortMode ?? "priority"
     );
 
   const [
@@ -339,7 +369,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
     setQuickFilter,
   ] =
     useState<QuickFilter>(
-      null
+      initial?.quickFilter ?? null
     );
 
   const [
@@ -348,19 +378,65 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
   ] =
     useState("");
 
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(25);
+  const [page, setPage] = useState(initial?.page ?? 0);
+  const [rowsPerPage, setRowsPerPage] = useState(initial?.rowsPerPage ?? 25);
 
   const {
     effectiveStartDate,
     effectiveEndDate,
-    clients: client,
-    setClients: setClient,
+    clients: globalClients, setClients: setGlobalClients,
+    period, setPeriod, startDate, endDate, setStartDate, setEndDate,
     analysts: sharedAnalysts,
     setAnalysts: setSharedAnalysts,
   } = useFilters();
-  const owner = sharedAnalysts;
-  const setOwner = setSharedAnalysts;
+  const [queueOwners, setQueueOwners] = useState<string[]>([]);
+  const [queueClients, setQueueClients] = useState<string[]>([]);
+  const owner = queue ? queueOwners : sharedAnalysts;
+  const setOwner = queue ? setQueueOwners : setSharedAnalysts;
+  const client = queue ? queueClients : globalClients;
+  const setClient = queue ? setQueueClients : setGlobalClients;
+  const view = { status, urgency, category, team, service, businessArea, serviceLevel1, serviceLevel3, origin, search, sortMode, quickFilter, showMoreFilters, favoritesOnly, owner, client, period, startDate, endDate };
+  function applyView(v: TicketView) {
+    setStatus(v.status);
+    setUrgency(v.urgency);
+    setCategory(v.category);
+    setTeam(v.team);
+    setService(v.service);
+    setBusinessArea(v.businessArea);
+    setServiceLevel1(v.serviceLevel1);
+    setServiceLevel3(v.serviceLevel3);
+    setOrigin(v.origin);
+    setSearch(v.search);
+    setSortMode(v.sortMode);
+    setQuickFilter(v.quickFilter);
+    setShowMoreFilters(v.showMoreFilters);
+    setFavoritesOnly(v.favoritesOnly);
+    setOwner(v.owner);
+    setClient(v.client);
+    setPeriod(v.period);
+    setStartDate(v.startDate);
+    setEndDate(v.endDate);
+    setPage(0);
+  }
+  function updateViews(next: typeof savedViews) {
+    if (writeLocal(scope + ":views", next)) { setSavedViews(next); setViewName(""); }
+    else setCopyMessage("Não foi possível salvar esta visão neste dispositivo.");
+  }
+  function ticketPath(id: number) { return portfolioPath("/operacao/tickets?movidesk=" + id, portfolio); }
+  const selectedId = selectedTicket?.movideskId;
+  useEffect(() => {
+    if (selectedId) remember(user?.id, "Ticket #" + selectedId, portfolioPath("/operacao/tickets?movidesk=" + selectedId, portfolio));
+  }, [selectedId, portfolio, user?.id]);
+  async function copyText(text: string) {
+    try { await navigator.clipboard.writeText(text); setCopyMessage("Copiado."); }
+    catch { setCopyMessage("Não foi possível copiar."); }
+  }
+  const previousCount = useMemo(() => {
+    const start = startOfDay(effectiveStartDate);
+    const previous = new Date(start);
+    previous.setDate(start.getDate() - Math.round((+endOfDay(effectiveEndDate) + 1 - +start) / 86400000));
+    return tickets.filter(t => t.isWithSimer && new Date(t.createdDate) >= previous && new Date(t.createdDate) < start).length;
+  }, [tickets, effectiveStartDate, effectiveEndDate]);
 
 
   /* =======================================================
@@ -484,6 +560,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
 
   const periodTickets =
     useMemo(() => {
+      if (queue) return tickets.filter(t => inQueue(t, queue, reference));
       const start =
         startOfDay(
           effectiveStartDate
@@ -511,7 +588,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         }
       );
     }, [
-      tickets,
+      tickets, queue, reference,
       effectiveStartDate,
       effectiveEndDate,
     ]);
@@ -572,7 +649,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
 
 
   useEffect(() => {
-    if (defaultAnalystApplied.current || !user?.name || sharedAnalysts.length > 0 || tickets.length === 0) return;
+    if (queue || initial || defaultAnalystApplied.current || !user?.name || sharedAnalysts.length > 0 || tickets.length === 0) return;
     if (searchParams.get("movidesk") || searchParams.get("task")) { defaultAnalystApplied.current = true; return; }
     const normalizedUser = normalize(user.name);
     const userParts = normalizedUser.split(/\s+/).filter((part) => part.length > 2 && !["de","da","do","dos","das"].includes(part));
@@ -582,7 +659,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
     });
     defaultAnalystApplied.current = true;
     if (match) setSharedAnalysts([match]);
-  }, [user?.name, sharedAnalysts.length, tickets.length, owners, searchParams, setSharedAnalysts]);
+  }, [queue, initial, user?.name, sharedAnalysts.length, tickets.length, owners, searchParams, setSharedAnalysts]);
 
   const clients =
     useMemo(
@@ -641,6 +718,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
 
       return periodTickets.filter(
         (ticket) => {
+          if (favoritesOnly && !favorites.includes(ticket.movideskId)) return false;
           const matchesSearch =
             normalizedSearch ===
               "" ||
@@ -847,7 +925,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         }
       );
     }, [
-      periodTickets,
+      periodTickets, favoritesOnly, favorites,
       search,
       status,
       urgency,
@@ -898,25 +976,63 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
   );
 
   useEffect(() => {
+    if (loading) return;
     const lastPage = Math.max(0, Math.ceil(sortedTickets.length / rowsPerPage) - 1);
     if (page > lastPage) setPage(lastPage);
-  }, [sortedTickets.length, rowsPerPage, page]);
-
+  }, [loading, sortedTickets.length, rowsPerPage, page]);
+  const fingerprint = JSON.stringify(view);
+  const previousFilter = useRef(initial ? JSON.stringify({ ...view, owner: initial.owner, client: initial.client,
+    period: initial.period, startDate: initial.startDate, endDate: initial.endDate }) : fingerprint);
+  const restored = useRef(!initial);
+  useLayoutEffect(() => {
+    if (!initial || restored.current) return;
+    restored.current = true;
+    setSharedAnalysts(initial.owner);
+    setGlobalClients(initial.client);
+    setPeriod(initial.period);
+    setStartDate(initial.startDate);
+    setEndDate(initial.endDate);
+  }, [initial, setSharedAnalysts, setGlobalClients, setPeriod, setStartDate, setEndDate]);
   useEffect(() => {
-    setPage(0);
-  }, [search, status, urgency, category, owner, client, team, service, businessArea, serviceLevel1, serviceLevel3, origin, quickFilter, sortMode, effectiveStartDate, effectiveEndDate]);
+    if (!loading && previousFilter.current !== fingerprint) {
+      setPage(0);
+      if (table.current) table.current.scrollTop = 0;
+      previousFilter.current = fingerprint;
+    }
+  }, [fingerprint, loading]);
+
+  useLayoutEffect(() => {
+    if (queue || loading) return;
+    const element = table.current;
+    const main = document.querySelector("main");
+    if (initial) {
+      if (element) element.scrollTo(initial.left, initial.tableTop);
+      if (main && getComputedStyle(main).overflowY === "scroll" && main.scrollHeight > main.clientHeight) main.scrollTop = initial.top;
+      else window.scrollTo(0, initial.top);
+    }
+  }, [initial, queue, loading]);
+  useLayoutEffect(() => {
+    if (queue || loading) return;
+    const element = table.current;
+    const main = document.querySelector("main");
+    const save = () => writeLocal(scope, { ...JSON.parse(fingerprint), page, rowsPerPage,
+      top: main?.scrollTop || window.scrollY, left: element?.scrollLeft ?? 0, tableTop: element?.scrollTop ?? 0 }, true);
+    save();
+    return () => { save(); };
+  }, [scope, fingerprint, queue, loading, page, rowsPerPage]);
 
   /* =======================================================
      FILTROS ATIVOS
   ======================================================= */
 
   const activeFilterCount =
-    (search.trim() ? 1 : 0) +
+    (favoritesOnly ? 1 : 0) + (search.trim() ? 1 : 0) +
     [status, urgency, category, owner, client, team, service, businessArea, serviceLevel1, serviceLevel3, origin]
       .filter((values) => values.length > 0).length +
     (quickFilter ? 1 : 0);
 
   function clearFilters() {
+    setFavoritesOnly(false);
     setSearch("");
     setStatus([]);
     setUrgency([]);
@@ -1175,7 +1291,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         eyebrow="Operação"
         title="Tickets"
         description="Consulte, priorize e investigue os chamados sob responsabilidade da operação SIMER"
-        meta={<>{periodTickets.length} entrada(s) SIMER no período • {filteredTickets.length} após filtros</>}
+        meta={<>{periodTickets.length} {queue ? queueNames[queue] : "entrada(s) SIMER no período"} • {filteredTickets.length} após filtros</>}
         action={<Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
           <TextField select label="Carteira" size="small" value={portfolio} onChange={event => {
             const next = new URLSearchParams(searchParams);
@@ -1189,41 +1305,30 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
             <MenuItem value="implementation">Implantação</MenuItem>
             <MenuItem value="all">{portfolioLabels.all}</MenuItem>
           </TextField>
-          <PeriodFilter />
+          {queue ? <Button onClick={() => navigate(portfolioPath("/operacao/tickets", portfolio))}>Sair da fila</Button> : <PeriodFilter />}
         </Stack>}
       />
 
-      <Alert
-        severity="info"
-        variant="outlined"
-        sx={{
-          mb:
-            1.5,
-
-          borderRadius:
-            2,
-        }}
-      >
-        <strong>Escopo SIMER:</strong>{" "}{`Atendimentos públicos · ${portfolioLabels[portfolio]}.`} Tickets dos mesmos clientes que estejam com outras equipes não entram nos indicadores. O card “No período” é fluxo de entradas pela data de abertura; “Abertos”, “Parados” e “Sem responsável” são a situação atual desse mesmo recorte.{" "}<strong>Prazo operacional:</strong>{" "}
-        esta fila usa a regra local de horas úteis, urgência, categoria e tempo parado
-        para apoiar a priorização dos atendimentos ativos. Os indicadores históricos
-        oficiais de SLA do Movidesk devem ser tratados separadamente. Até a identificação
-        de clientes VIP ser incorporada ao banco, o perfil local utilizado é Padrão.
-      </Alert>
-
-      {/* ===================================================
-          KPIs OPERACIONAIS
-      =================================================== */}
+      <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1, mb: 1.5, alignItems: "center" }}>
+        {queue ? <Chip label={queueNames[queue] + " · sem limite de abertura"} /> : <>
+          <TextField label="Nome da visão" size="small" value={viewName} onChange={e => setViewName(e.target.value.slice(0, 48))} />
+          <Button disabled={!viewName.trim()} onClick={() => updateViews([{name: viewName.trim(), values: view}, ...savedViews.filter(x => x.name !== viewName.trim())])}>
+            {savedViews.some(x => x.name === viewName.trim()) ? "Substituir visão" : "Salvar visão"}
+          </Button>
+          {savedViews.map(v => <Chip key={v.name} label={v.name} onClick={() => applyView(v.values)} onDelete={() => updateViews(savedViews.filter(x => x.name !== v.name))} />)}
+        </>}
+        <Button variant={favoritesOnly ? "contained" : "outlined"} onClick={() => setFavoritesOnly(!favoritesOnly)}>★ Favoritos ({favorites.length})</Button>
+      </Stack>
 
       <KpiGrid sx={{mb: 1.5}}>
         <KpiCard
-          title="Entradas no período"
+          title={queue ? queueNames[queue] : "Entradas no período"}
           value={
             executiveGroups
               .all.length
           }
-          description="Abertos no período pela operação SIMER"
-          info="Fluxo de entrada: tickets criados no período e atualmente sob responsabilidade da operação SIMER. É o mesmo recorte operacional utilizado pelo Dashboard."
+          description={queue ? "Ativos na carteira" : `${variation(periodTickets.length, previousCount)} · anterior ${previousCount}`}
+          info={queue ? "Fila do Início, independentemente da data de abertura." : "Comparação com os mesmos dias imediatamente anteriores. Fluxo de entrada: tickets criados no período e atualmente sob responsabilidade da operação SIMER. É o mesmo recorte operacional utilizado pelo Dashboard."}
           active={
             quickFilter ===
             "all"
@@ -1824,26 +1929,6 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
       </Card>
 
       {/* ===================================================
-          SEM TICKETS
-      =================================================== */}
-
-      {periodTickets.length ===
-        0 && (
-        <Alert
-          severity="info"
-          sx={{
-            mb:
-              2,
-
-            borderRadius:
-              2,
-          }}
-        >
-          Nenhum ticket foi encontrado no período selecionado.
-        </Alert>
-      )}
-
-      {/* ===================================================
           TABELA OPERACIONAL
       =================================================== */}
 
@@ -1942,8 +2027,8 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
           </Stack>
         </Box>
 
-        <TableContainer>
-          <Table
+        <TableContainer ref={table} sx={{ maxHeight: "68vh" }}>
+          <Table stickyHeader
             size="small"
             sx={{
               tableLayout: "fixed",
@@ -1975,66 +2060,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
               }}
             >
               <TableRow>
-                <TableCell sx={{ width: 156 }}>Ticket</TableCell>
-
-                <TableCell>
-                  Assunto / Cliente
-                </TableCell>
-
-                <TableCell
-                  sx={{
-                    width:
-                      190,
-                  }}
-                >
-                  Responsável / Squad
-                </TableCell>
-
-                <TableCell
-                  sx={{
-                    width:
-                      130,
-                  }}
-                >
-                  Status
-                </TableCell>
-
-                <TableCell
-                  sx={{
-                    width:
-                      105,
-                  }}
-                >
-                  Urgência
-                </TableCell>
-
-                <TableCell
-                  sx={{
-                    width:
-                      190,
-                  }}
-                >
-                  Desenvolvimento
-                </TableCell>
-
-                <TableCell
-                  sx={{
-                    width:
-                      125,
-                  }}
-                >
-                  Prazo
-                </TableCell>
-
-                <TableCell
-                  align="right"
-                  sx={{
-                    width:
-                      90,
-                  }}
-                >
-                  Idade
-                </TableCell>
+                <TicketColumns storageKey={scope + ":widths"} />
               </TableRow>
             </TableHead>
 
@@ -2260,6 +2286,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
                             ticket
                           }
                         />
+                        {inQueue(ticket, "abertos", clock) && <SolutionCountdown ticket={ticket} now={clock} />}
                       </TableCell>
 
                       <TableCell
@@ -2304,32 +2331,9 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
                     }
                     align="center"
                   >
-                    <Box
-                      sx={{
-                        py:
-                          5,
-                      }}
-                    >
-                      <Typography
-                        sx={{
-                          fontWeight:
-                            700,
-                        }}
-                      >
-                        Nenhum ticket encontrado
-                      </Typography>
-
-                      <Typography
-                        variant="body2"
-                        color="text.secondary"
-                        sx={{
-                          mt:
-                            0.5,
-                        }}
-                      >
-                        Altere o período ou remova algum filtro.
-                      </Typography>
-                    </Box>
+                    <ContentState kind="empty" title="Nenhum ticket encontrado"
+                      description={queue ? "Revise os filtros ou saia da fila do Início." : "Altere a carteira, o período ou os filtros."}
+                      onEmptyAction={activeFilterCount ? clearFilters : undefined} />
                   </TableCell>
                 </TableRow>
               )}
@@ -2444,6 +2448,19 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
               <Box sx={{ mt: 2 }}>
                 <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 900 }}>Ações rápidas</Typography>
                 <Box sx={{ mt: .45, display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" }, gap: .8 }}>
+                  <Button size="small" onClick={() => {
+                    const id = selectedTicket.movideskId;
+                    const next = favorites.includes(id) ? favorites.filter(x => x !== id) : [...favorites, id];
+                    if (writeLocal(scope + ":stars", next)) setFavorites(next);
+                    else setCopyMessage("Não foi possível salvar os favoritos.");
+                  }}>{favorites.includes(selectedTicket.movideskId) ? "★ Desfavoritar" : "☆ Favoritar"}</Button>
+                  <Button size="small" onClick={() => void copyText(window.location.origin + ticketPath(selectedTicket.movideskId))}>Copiar link</Button>
+                  <Button size="small" onClick={() => void copyText([
+                    `#${selectedTicket.movideskId} · ${selectedTicket.subject}`,
+                    [selectedTicket.client, selectedTicket.owner, selectedTicket.status, selectedTicket.urgency].filter(Boolean).join(" · "),
+                    selectedTicket.slaPaused ? "SLA pausado" : solutionDeadline(selectedTicket) && "Prazo " + formatDate(solutionDeadline(selectedTicket)),
+                    window.location.origin + ticketPath(selectedTicket.movideskId),
+                  ].filter(Boolean).join("\n"))}>Resumo para Teams</Button>
                   <Button size="small" variant="contained" startIcon={<ShareOutlined />} onClick={() => window.dispatchEvent(new CustomEvent("techlead-hub:share-chat", { detail: { label: "Ticket", recordId: selectedTicket.movideskId, title: selectedTicket.subject, client: selectedTicket.client, status: selectedTicket.status, path: portfolioPath(`/operacao/tickets?movidesk=${selectedTicket.movideskId}`, portfolio) } }))}>Compartilhar</Button>
                   <Button size="small" variant="outlined" startIcon={<ShareOutlined />} onClick={() => navigate(`/chat?contextTicket=${encodeURIComponent(String(selectedTicket.movideskId))}&contextTitle=${encodeURIComponent(selectedTicket.subject)}&contextClient=${encodeURIComponent(selectedTicket.client ?? "")}`)}>Abrir sala</Button>
                   <Button size="small" variant="outlined" endIcon={<OpenInNewOutlined />} onClick={() => openMovideskTicket(selectedTicket)}>Abrir origem</Button>
@@ -3168,186 +3185,30 @@ function DevelopmentSummary({
    STATUS
 ========================================================= */
 
-function StatusChip({
-  status,
-  baseStatus,
-}: {
-  status:
-    string;
-
-  baseStatus:
-    string | null;
-}) {
-  if (
-    baseStatus ===
-    "Stopped"
-  ) {
-    return (
-      <Chip
-        size="small"
-        label={
-          status
-        }
-        variant="outlined"
-        sx={{
-          color:
-            "#B26A00",
-
-          borderColor:
-            "rgba(245,158,11,0.45)",
-
-          backgroundColor:
-            "rgba(245,158,11,0.06)",
-        }}
-      />
-    );
-  }
-
-  if (
-    baseStatus ===
-      "Resolved" ||
-    baseStatus ===
-      "Closed"
-  ) {
-    return (
-      <Chip
-        size="small"
-        label={
-          status
-        }
-        variant="outlined"
-        sx={{
-          color:
-            aliareColors.greenDark,
-
-          borderColor:
-            "rgba(24,199,122,0.34)",
-
-          backgroundColor:
-            "rgba(24,199,122,0.05)",
-        }}
-      />
-    );
-  }
-
-  if (
-    baseStatus ===
-    "Canceled"
-  ) {
-    return (
-      <Chip
-        size="small"
-        label={
-          status
-        }
-        variant="outlined"
-        color="error"
-      />
-    );
-  }
-
-  return (
-    <Chip
-      size="small"
-      label={
-        status
-      }
-      variant="outlined"
-      sx={{
-        color:
-          aliareColors.greenDark,
-
-        borderColor:
-          "rgba(24,199,122,0.34)",
-
-        backgroundColor:
-          "rgba(24,199,122,0.05)",
-      }}
-    />
-  );
+function SolutionCountdown({ ticket, now }: { ticket: Ticket; now: number }) {
+  if (ticket.slaPaused) return <Typography component="div" variant="caption">SLA pausado</Typography>;
+  const due = solutionDeadline(ticket);
+  if (!due) return null;
+  return <Typography component="div" variant="caption"
+    title={(ticket.slaSolutionDueDate ? "SLA de solução" : "Vencimento do ticket") + " · tempo corrido · " + formatDate(due)}
+    color={Date.parse(due) < now ? "error.main" : "text.secondary"}>
+    {deadlineLabel(due, now)}
+  </Typography>;
 }
 
-/* =========================================================
-   URGÊNCIA
-========================================================= */
-
-function UrgencyChip({
-  urgency,
-}: {
-  urgency:
-    string | null;
-}) {
-  if (
-    !urgency
-  ) {
-    return (
-      <Typography
-        variant="caption"
-        color="text.secondary"
-      >
-        —
-      </Typography>
-    );
-  }
-
-  const normalized =
-    normalize(
-      urgency
-    );
-
-  if (
-    normalized ===
-    "critica"
-  ) {
-    return (
-      <Chip
-        size="small"
-        label={
-          urgency
-        }
-        color="error"
-      />
-    );
-  }
-
-  if (
-    normalized ===
-    "alta"
-  ) {
-    return (
-      <Chip
-        size="small"
-        label={
-          urgency
-        }
-        sx={{
-          backgroundColor:
-            "#F59E0B",
-
-          color:
-            "#171717",
-
-          fontWeight:
-            750,
-        }}
-      />
-    );
-  }
-
-  return (
-    <Chip
-      size="small"
-      label={
-        urgency
-      }
-      variant="outlined"
-    />
-  );
+function StatusChip({ status, baseStatus }: { status: string; baseStatus: string | null }) {
+  const state = normalize(baseStatus);
+  const color = state === "stopped" ? "warning" : ["resolved", "closed"].includes(state)
+    ? "success" : ["canceled", "cancelled"].includes(state) ? "default" : "info";
+  return <Chip size="small" label={status} variant="outlined" color={color} />;
 }
 
-/* =========================================================
-   ATENÇÃO OPERACIONAL
-========================================================= */
+function UrgencyChip({ urgency }: { urgency: string | null }) {
+  if (!urgency) return <Typography variant="caption" color="text.secondary">—</Typography>;
+  const level = normalize(urgency);
+  const color = level === "critica" ? "error" : level === "alta" ? "warning" : "default";
+  return <Chip size="small" label={urgency} color={color} variant={color === "default" ? "outlined" : "filled"} />;
+}
 
 function AttentionChip({
   ticket,

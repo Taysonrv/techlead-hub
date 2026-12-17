@@ -118,7 +118,24 @@ export function Chat() {
   const selectedPeer = useMemo(() => selected?.type === "DIRECT" ? selected.members?.map((member) => member.user).find((person) => person.id !== user?.id) : null, [selected, user?.id]);
   const selectedPresence = selectedPeer ? presence.find((item) => item.userId === selectedPeer.id) : null;
   const typingNames = remoteTyping.filter((item) => item.channelId === selectedId).map((item) => item.name);
-  const { pinState, visibleMessages, pinnedMessages, coordinationHighlights, channelPendencies } = useMessageView(messages, messageSearch);
+  const [globalSearch, setGlobalSearch] = useState(false);
+  const { pinState: localPins, visibleMessages, pinnedMessages: recentPins, coordinationHighlights, channelPendencies } = useMessageView(messages, messageSearch);
+  const [storedPins, setStoredPins] = useState<{ channel: number; messages: Message[] } | null>(null);
+  const pinEvent = messages.findLast(m => /^\[chat-(un)?pin\]/.test(m.content))?.id;
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    void api.get<{ messages: Message[] }>(`/chat/channels/${selectedId}/pins`, { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setStoredPins({ channel: selectedId, messages: data.messages }); })
+      .catch(() => { if (!controller.signal.aborted) setStoredPins(null); });
+    return () => controller.abort();
+  }, [selectedId, pinEvent]);
+  const pinnedMessages = storedPins?.channel === selectedId ? storedPins.messages : recentPins;
+  const pinState = useMemo(() => storedPins?.channel === selectedId
+    ? new Set(storedPins.messages.map(m => m.id)) : localPins, [localPins, selectedId, storedPins]);
+  const sent = visibleMessages.findLast(m => m.channelId === selectedId && m.author.id === user?.id);
+  const readers = selected?.members?.filter(m => m.user.id !== user?.id && sent && m.lastReadAt &&
+    Date.parse(m.lastReadAt) >= Date.parse(sent.createdAt)).map(m => m.user.name) ?? [];
   const selectedOnlineCount = useMemo(() => selected?.members?.filter((member) => presence.find((item) => item.userId === member.user.id)?.effectiveStatus === "ONLINE").length ?? 0, [selected, presence]);
   const participantPresence = useMemo(() => participants
     .filter((person) => person.id !== user?.id)
@@ -214,13 +231,26 @@ export function Chat() {
     return () => window.removeEventListener("techlead-hub:chat-read", refresh);
   }, [loadChannels]);
 
-  useChatRealtime({
+  const connection = useChatRealtime({
     selectedId,
     onChannelsChanged: loadChannels,
     onMessagesChanged: (channelId) => loadMessages(channelId, true),
     setPresence,
     setRemoteTyping,
   });
+
+  async function changeInbox(action: "mute" | "unmute" | "unread") {
+    setConversationMenuAnchor(null);
+    if (!selectedId) return;
+    try {
+      await api.post(`/chat/channels/${selectedId}/inbox`, { action });
+      if (action === "unread" && selectedIdRef.current === selectedId) {
+        setSelectedId(null); setMobileConversationOpen(false);
+      }
+      window.dispatchEvent(new CustomEvent("techlead-hub:chat-read"));
+      await loadChannels();
+    } catch { setError(action === "unread" ? "Não foi possível marcar a última mensagem recebida." : "Não foi possível alterar os alertas."); }
+  }
 
   async function openDirect(person: Person) {
     if (openingDirectId) return;
@@ -479,6 +509,9 @@ export function Chat() {
       </Box>
     </Popover>
     {selected?.type === "CONTEXT" && selectedId && <IncidentActionsPanel channelId={selectedId} open={incidentActionsOpen} onClose={() => setIncidentActionsOpen(false)} />}
+    {globalSearch && <ChatHistorySearch open onClose={() => setGlobalSearch(false)} onSelect={id => {
+      setMessageSearch(""); setConversationSearch(""); selectConversation(id);
+    }} />}
     {selectedId && <ChatHistorySearch channelId={selectedId} open={historySearchOpen} onClose={() => setHistorySearchOpen(false)} />}
     {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
     <DetailDrawer
@@ -527,7 +560,13 @@ export function Chat() {
     }}>
       <Box sx={{ position: "relative", minHeight: 0, overflow: "hidden", display: { xs: mobileConversationOpen ? "none" : "grid", md: "grid" }, gridTemplateRows: "auto auto 1px minmax(0, 1fr)", alignContent: "stretch", borderRadius: 0, bgcolor: "background.paper", borderRight: { md: "1px solid" }, borderColor: "divider" }}>
         <ConversationListHeader channelCount={channels.length} unreadCount={totalUnread} availability={availability} onChangeAvailability={cycleAvailability} canMaintain={["ADMIN", "COORDENADOR"].includes(user?.role ?? "")} maintenanceRunning={maintenanceRunning} onConsolidate={() => void consolidateDirectDuplicates()} onOpenDirect={() => setDirectOpen(true)} onCreateChannel={() => setCreateOpen(true)} />
-        <ConversationListSearch value={conversationSearch} onChange={setConversationSearch} />
+        <Box>
+          <ConversationListSearch value={conversationSearch} onChange={setConversationSearch} />
+          <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", px: 1, pb: .4 }}>
+            <Button size="small" startIcon={<SearchOutlined />} onClick={() => setGlobalSearch(true)}>Buscar mensagens</Button>
+            <Typography role="status" variant="caption" color={connection === "Conectado" ? "success.main" : "warning.main"}>{connection}</Typography>
+          </Stack>
+        </Box>
         <Box sx={{ mx: 1.2, height: 6 }} />
         <Box sx={{ minHeight: 0, height: "100%", overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
           <ChannelList drafts={drafts} channels={sidebarChannels} selectedId={selectedId} favorites={favorites} presence={presence} remoteTyping={remoteTyping} currentUserId={user?.id} onSelect={selectConversation} onToggleFavorite={toggleFavorite} />
@@ -569,6 +608,9 @@ export function Chat() {
           {selected && !loading && !messageSearch.trim() && messages.at(-1)?.channelId === selected.id && (
             <ChatReadMarker channelId={selected.id} messageId={messages.findLast(message => message.author.id !== user?.id)?.id} />
           )}
+          {sent && !loading && !messageSearch && <Typography align="right" component="div" variant="caption" color="text.secondary">
+            {readers.length ? "Último envio visto por " + readers.join(", ") : "Último envio sem confirmação de leitura"}
+          </Typography>}
           <div ref={bottomRef} />
           {showJumpToLatest && <Button variant="contained" size="small" startIcon={<KeyboardArrowDownRounded />} onClick={jumpToLatest} sx={{ position: "sticky", bottom: 10, left: "50%", transform: "translateX(-50%)", zIndex: 4, borderRadius: 99, px: 1.5, boxShadow: "0 10px 28px rgba(15,23,42,.22)", textTransform: "none" }}>Mensagens recentes</Button>}
         </Box>
@@ -623,6 +665,8 @@ export function Chat() {
       <MenuItem onClick={() => { setContent("🧭 PASSAGEM DE TURNO\nEm andamento: \nBloqueios: \nPendências: \nPróxima ação: "); setQuickActionsAnchor(null); }}><ListItemIcon><ReplyOutlined fontSize="small" /></ListItemIcon>Passagem de turno</MenuItem>
     </Menu>
     <Menu anchorEl={conversationMenuAnchor} open={Boolean(conversationMenuAnchor)} onClose={() => setConversationMenuAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }} slotProps={{ paper: { sx: { mt: .5, minWidth: 220, borderRadius: 2.5, border: "1px solid", borderColor: "divider", boxShadow: "0 12px 30px rgba(15,23,42,.14)" } } }}>
+      <MenuItem onClick={() => void changeInbox("unread")}>Marcar como não lida</MenuItem>
+      <MenuItem onClick={() => void changeInbox(selected?.mutedAt ? "unmute" : "mute")}>{selected?.mutedAt ? "Reativar alertas da conversa" : "Silenciar conversa"}</MenuItem>
       <MenuItem onClick={() => { if (selectedId) toggleFavorite(selectedId); setConversationMenuAnchor(null); }}><ListItemIcon><StarOutlineRounded fontSize="small" /></ListItemIcon>{selectedId && favorites.includes(selectedId) ? "Remover dos favoritos" : "Favoritar conversa"}</MenuItem>
       <MenuItem onClick={() => { setSoundEnabled(!soundEnabled); localStorage.setItem("techlead-chat-sound", soundEnabled ? "off" : "on"); setConversationMenuAnchor(null); }}><ListItemIcon><VolumeOffOutlined fontSize="small" /></ListItemIcon>{soundEnabled ? "Silenciar notificações" : "Ativar som das notificações"}</MenuItem>
       <Divider />

@@ -1,6 +1,7 @@
 import { chatAlertPath, mergeChatInbox, type ChatInbox } from "../utils/chatAlerts";
 import { selectPopupCandidates } from "../utils/notificationPopup";
 import {
+  Dialog, DialogTitle, DialogContent, DialogActions, TextField,
   Badge,
   Box,
   Button,
@@ -122,6 +123,27 @@ export function NotificationCenter({ inbox }: { inbox: ChatInbox | null }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const userId = user?.id ?? null;
+  const [reply, setReply] = useState<{ title: string; channel: number; parentId: number; text: string; id: string; failed?: boolean } | null>(null);
+  const [replySending, setReplySending] = useState(false);
+  function beginReply(item: HubNotification) {
+    const path = chatAlertPath(item.key, userId);
+    if (!path) return;
+    setAnchor(null);
+    setToastQueue(current => current.filter(x => x.key !== item.key));
+    setReply({ title: item.title, channel: Number(path.split("=")[1]), parentId: Number(item.key.split(":").at(-1)),
+      text: "", id: "reply_" + Date.now() + "_" + Math.random().toString(36).slice(2) });
+  }
+  async function sendReply() {
+    if (!reply?.text.trim() || replySending) return;
+    setReplySending(true);
+    try {
+      await api.post(`/chat/channels/${reply.channel}/messages`, {
+        content: reply.text.trim(), parentId: reply.parentId, clientMessageId: reply.id,
+      });
+      if (identityRef.current === userId) setReply(null);
+    } catch { if (identityRef.current === userId) setReply({ ...reply, failed: true }); }
+    finally { setReplySending(false); }
+  }
   const [toastQueue, setToastQueue] = useState<HubNotification[]>([]);
   const toast = toastQueue[0] ?? null;
   const [foreground, setForeground] = useState(inForeground);
@@ -336,7 +358,7 @@ export function NotificationCenter({ inbox }: { inbox: ChatInbox | null }) {
     return localPreferences.azureUpdated&&preferences.azureUpdated;
   },[localPreferences,preferences]);
   const isUnreadItem = useCallback((item: HubNotification) =>
-    item.kind !== "CHAT_MENTION" && !readKeys.includes(item.key), [readKeys]);
+    item.kind === "CHAT_MESSAGE" || (item.kind !== "CHAT_MENTION" && !readKeys.includes(item.key)), [readKeys]);
   const unread = useMemo(
     () => items.filter((item) => enabledForKind(item.kind) && isUnreadItem(item)),
     [items, isUnreadItem, enabledForKind],
@@ -422,7 +444,7 @@ export function NotificationCenter({ inbox }: { inbox: ChatInbox | null }) {
     alertedKeys.current.clear();
     nativePendingKeys.current.clear();
     notificationHydratedRef.current = false;
-    setToastQueue([]);setItems([]);setAnchor(null);setLoadError("");
+    setReply(null);setToastQueue([]);setItems([]);setAnchor(null);setLoadError("");
   }, [userId]);
 
   function openMenu(event: MouseEvent<HTMLElement>) {
@@ -431,9 +453,9 @@ export function NotificationCenter({ inbox }: { inbox: ChatInbox | null }) {
   }
 
   async function markAllRead() {
-    if(saving) return;
+    const keys = unread.filter(item => item.kind !== "CHAT_MESSAGE").map(item => item.key);
+    if (saving || !keys.length) return;
     setSaving(true);
-    const keys=unread.map(item=>item.key);
     try {
       await api.post("/notifications/read", { keys });
       if(identityRef.current===userId) { persistReadKeys([...new Set([...readKeys,...keys])]);setLoadError(""); }
@@ -515,7 +537,7 @@ export function NotificationCenter({ inbox }: { inbox: ChatInbox | null }) {
               {unread.length} não lida(s)
             </Typography>
           </Box>
-          <Button size="small" onClick={markAllRead} disabled={saving || unread.length === 0}>
+          <Button size="small" onClick={markAllRead} disabled={saving || !unread.some(item => item.kind !== "CHAT_MESSAGE")}>
             Marcar lidas
           </Button>
         </Stack>
@@ -600,6 +622,7 @@ export function NotificationCenter({ inbox }: { inbox: ChatInbox | null }) {
                 <Typography variant="caption" color="text.disabled">
                   {new Date(item.occurredAt).toLocaleString("pt-BR")}
                 </Typography>
+                {item.kind === "CHAT_MESSAGE" && <Button size="small" onClick={e => { e.stopPropagation(); beginReply(item); }}>Responder</Button>}
               </Box>
               {isUnread && <Box sx={{ mt: 0.7, width: 7, height: 7, borderRadius: "50%", bgcolor: aliareColors.green }} />}
             </MenuItem>
@@ -644,6 +667,18 @@ export function NotificationCenter({ inbox }: { inbox: ChatInbox | null }) {
           </Stack>
         )}
       </Menu>
+      <Dialog fullWidth maxWidth="xs" open={!!reply} onClose={() => { if (!replySending) setReply(null); }}>
+        <DialogTitle>Responder · {reply?.title}</DialogTitle>
+        <DialogContent>
+          <TextField autoFocus fullWidth multiline minRows={3} label="Mensagem" sx={{ mt: 1 }} disabled={replySending}
+            value={reply?.text ?? ""} onChange={e => reply && setReply({ ...reply, text: e.target.value })} />
+          {reply?.failed && <Alert severity="error">Não foi possível confirmar o envio. Tente novamente.</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={replySending} onClick={() => setReply(null)}>Cancelar</Button>
+          <Button disabled={replySending || !reply?.text.trim()} variant="contained" onClick={() => void sendReply()}>Enviar</Button>
+        </DialogActions>
+      </Dialog>
       <Snackbar
         key={toast?.key ?? "notification-toast"}
         open={Boolean(toast)}
@@ -661,11 +696,12 @@ export function NotificationCenter({ inbox }: { inbox: ChatInbox | null }) {
             setToastQueue((current) => current.slice(1));
             openNotification(item);
           }}
-          sx={{ cursor:"pointer",width:{xs:"calc(100vw - 32px)",sm:360},maxWidth:360,minHeight:100,maxHeight:100,boxSizing:"border-box",alignItems:"flex-start",boxShadow:"0 10px 28px rgba(0,0,0,.20)","& .MuiAlert-icon":{mt:.5},"& .MuiAlert-message":{minWidth:0,overflow:"hidden",flex:1,py:.2},"& .MuiAlert-action":{pt:0} }}
+          sx={{ cursor:"pointer",width:{xs:"calc(100vw - 32px)",sm:360},maxWidth:360,minHeight:100,maxHeight:toast?.kind === "CHAT_MESSAGE" ? 150 : 100,boxSizing:"border-box",alignItems:"flex-start",boxShadow:"0 10px 28px rgba(0,0,0,.20)","& .MuiAlert-icon":{mt:.5},"& .MuiAlert-message":{minWidth:0,overflow:"hidden",flex:1,py:.2},"& .MuiAlert-action":{pt:0} }}
         >
           <Typography sx={{fontWeight:850,fontSize:".82rem",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={toast?.title}>{toast?.title}</Typography>
           <Typography sx={{fontSize:".76rem",opacity:.92,display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden",overflowWrap:"anywhere"}} title={toast?.message}>{toast?.message}</Typography>
           
+          {toast?.kind === "CHAT_MESSAGE" && <Button color="inherit" size="small" onClick={e => { e.stopPropagation(); beginReply(toast); }}>Responder</Button>}
         </Alert>
       </Snackbar>
     </>

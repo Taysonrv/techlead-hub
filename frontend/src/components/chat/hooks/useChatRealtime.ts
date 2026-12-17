@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getAccessToken, getApiBaseUrl } from "../../../services/api";
 import type { Presence, RealtimeSnapshot } from "../chatTypes";
 import { consumeSseFrames } from "../sseFrames";
@@ -16,6 +16,7 @@ const MAX_RETRY_MS = 30_000;
 /** One reconnecting SSE subscription. The latest callbacks are read from refs to avoid
  * reconnecting the stream whenever the selected channel changes. */
 export function useChatRealtime({ selectedId, onChannelsChanged, onMessagesChanged, setPresence, setRemoteTyping }: Options) {
+  const [status, setStatus] = useState("Conectando");
   const current = useRef({ selectedId, onChannelsChanged, onMessagesChanged, setPresence, setRemoteTyping });
   current.current = { selectedId, onChannelsChanged, onMessagesChanged, setPresence, setRemoteTyping };
   const lastMessageId = useRef<number | null>(null);
@@ -80,11 +81,13 @@ export function useChatRealtime({ selectedId, onChannelsChanged, onMessagesChang
             signal: controller.signal,
           });
           if (response.status === 429) {
+            setStatus("Reconectando");
             const seconds = Number(response.headers.get("Retry-After") ?? 5);
             await wait(Math.min(60_000, Math.max(5, Number.isFinite(seconds) ? seconds : 5) * 1000));
             continue;
           }
           if (!response.ok || !response.body) throw new Error("Stream indisponível");
+          setStatus("Conectado");
           retryMs = 1800;
           // A reconexão recupera alterações ocorridas durante a desconexão.
           if (connectedOnce) void refresh();
@@ -107,6 +110,7 @@ export function useChatRealtime({ selectedId, onChannelsChanged, onMessagesChang
           // Reconnect with bounded exponential backoff.
         }
         if (!stopped) {
+          setStatus("Reconectando");
           await wait(retryMs + Math.floor(Math.random() * Math.min(500, retryMs / 4)));
           retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
         }
@@ -115,4 +119,5 @@ export function useChatRealtime({ selectedId, onChannelsChanged, onMessagesChang
     void connect();
     return () => { stopped = true; controller.abort(); retryWake?.(); window.clearInterval(fallback); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("online", onOnline); };
   }, []);
+  return status;
 }

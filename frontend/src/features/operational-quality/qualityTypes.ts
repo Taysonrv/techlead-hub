@@ -37,6 +37,7 @@ export type QualityRecord = {
 export type QualityTrendPoint = { date: string; total: number; critical: number };
 
 export type QualityData = {
+  completion?: { name: string; tickets: number; filled: number; total: number }[];
   summary: Record<string, number>;
   samples: QualityRecord[];
   samplesTotal: number;
