@@ -7,6 +7,7 @@
 - Plano de ação com histórico, entregas por projeto e registro manual de homologação e validação do cliente.
 - Avisos exclusivos de abertura, solução, bloqueios, versões, prazos e resumos no Hub. As tarefas compartilhadas aparecem nos projetos autorizados pelo vínculo com o atendimento.
 - Comparativo semanal e exportação para reunião em Excel XML, impressão em PDF e CSV para Monday.
+- Corrigida a leitura e a retomada dos eventos de chat para atualizar os avisos de novas mensagens.
 - Ajustes do pacote de Suporte em SLA mensal, chat, navegação, tickets, clientes e tabelas.
 
 Atualize os servidores e instalações que usam o mesmo banco antes de habilitar os perfis de Implantação. Confira o guia em docs/central-implantacao.md.
