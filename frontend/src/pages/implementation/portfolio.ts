@@ -1,8 +1,9 @@
+import type { Allocation } from "./goLive";
 export type Project = {
   client: string; lead: number | null; consultants: number[]; start: string; forecast: string;
   live: string; stage: string; progress: number | null; blocker: string; notes: string;
 };
-export type Config = { revision: string; teams: string[]; projects: Project[] };
+export type Config = { revision: string; teams: string[]; projects: Project[]; schedule?: Allocation[] };
 export type Member = { id: number; name: string; movideskOwnerName: string | null };
 type RecordBase = { id: number; client: string; owner: string | null; created: string; phase: string };
 export type Ticket = RecordBase & {

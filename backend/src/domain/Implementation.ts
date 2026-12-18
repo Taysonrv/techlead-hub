@@ -18,7 +18,11 @@ export type Project = {
   client: string; lead: number | null; consultants: number[]; start: string; forecast: string;
   live: string; stage: string; progress: number | null; blocker: string; notes: string;
 };
-export type Portfolio = { revision: string; teams: string[]; projects: Project[] };
+export type GoLive = {
+  projeto: string; produto: string; previsao: string; chegada: string; modalidade: string;
+  consultores: string; apoio: string; importacao: string; vinculo: string;
+};
+export type Portfolio = { revision: string; teams: string[]; projects: Project[]; schedule?: GoLive[] };
 export const comagClient = resolveSimerClient("COMAG")!;
 export function initialPortfolio(): Portfolio {
   return { revision: "0", teams: [], projects: [...IMPLEMENTATION_CLIENTS, comagClient].map(client => ({
@@ -38,6 +42,48 @@ function clean(v: unknown, size: number) {
   if (typeof v !== "string" || v.length > size || v.includes("\0")) reject("Texto inválido ou muito longo.");
   return v.trim();
 }
+// A partial date is a label only. Never use the current year to infer a cutover.
+function scheduleDate(value: unknown) {
+  const label = clean(value, 10);
+  if (!label) return "";
+  const match = /^(\d{2})\/(\d{2})(?:\/(\d{4}))?$/.exec(label);
+  if (!match || !coordinationDateBoundary(`${match[3] || "2000"}-${match[2]}-${match[1]}`))
+    reject("Use uma data válida em DD/MM ou DD/MM/AAAA.");
+  return label;
+}
+function cleanSchedule(rows: GoLive[], projects: Project[]) {
+  if (!Array.isArray(rows) || rows.length > 100) reject("A escala aceita até 100 alocações.");
+  const identities = new Set<string>();
+  const linked = new Set<string>();
+  return rows.map(row => {
+    const projeto = clean(row?.projeto, 160);
+    const produto = clean(row.produto, 30);
+    const modalidade = clean(row.modalidade, 30);
+    const vinculo = clean(row.vinculo, 200);
+    if (!projeto || !["SIMER", "AGROSYS", "A confirmar"].includes(produto)
+      || !["Presencial", "Remoto", "Híbrido", "A confirmar"].includes(modalidade))
+      reject("Confira o projeto, o produto e a modalidade da escala.");
+    const key = JSON.stringify([projeto.toLocaleUpperCase("pt-BR"), produto]);
+    if (identities.has(key) || (vinculo && linked.has(vinculo))) reject("Projeto ou vínculo duplicado na escala.");
+    identities.add(key);
+    if (vinculo) {
+      if (produto !== "SIMER" || !projects.some(p => p.client === vinculo)) reject("Vincule apenas projetos SIMER da carteira.");
+      linked.add(vinculo);
+    }
+    return { projeto, produto, modalidade, vinculo,
+      previsao: scheduleDate(row.previsao), chegada: scheduleDate(row.chegada),
+      consultores: clean(row.consultores, 400), apoio: clean(row.apoio, 400), importacao: clean(row.importacao, 400) };
+  });
+}
+
+export function visiblePortfolio(config: Portfolio, user: Access): Portfolio {
+  const projects = visibleProjects(config, user);
+  const full = user.role === "ADMIN" || user.permissions?.includes("implementation-lead");
+  const schedule = (config.schedule ?? []).filter(row => full ||
+    (row.produto === "SIMER" && projects.some(p => p.client === row.vinculo)));
+  return { ...config, projects, schedule };
+}
+
 export function editPortfolio(previous: Portfolio, input: Portfolio, admin: boolean, users: number[], now = new Date()): Portfolio {
   if (input?.revision !== previous.revision) reject("A carteira mudou. Atualize a página antes de salvar.", 409);
   if (!Array.isArray(input.projects) || input.projects.length > 100 || !Array.isArray(input.teams) || input.teams.length > 80)
@@ -66,7 +112,9 @@ export function editPortfolio(previous: Portfolio, input: Portfolio, admin: bool
   });
   if (previous.projects.some(p => !projects.some(item => item.client === p.client))) reject("Projetos históricos devem ser preservados.");
   const teams = admin ? [...new Set(input.teams.map(v => clean(v, 160)).filter(Boolean))] : previous.teams;
-  return { revision: randomUUID(), teams, projects };
+  // Older project editors omit schedule. Keep it even on unrelated saves.
+  const schedule = input.schedule === undefined ? previous.schedule ?? [] : cleanSchedule(input.schedule, projects);
+  return { revision: randomUUID(), teams, projects, schedule };
 }
 export function phaseAt(project: Project, date: Date) {
   if (project.start && date < coordinationDateBoundary(project.start)!) return null;

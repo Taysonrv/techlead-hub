@@ -3,6 +3,7 @@ import { Alert, Box, Button, CardActionArea, Chip, CircularProgress, LinearProgr
 import { DownloadOutlined, RefreshOutlined } from "@mui/icons-material";
 import { api, getApiErrorMessage } from "../../services/api";
 import { useAuth } from "../../context/AuthContext";
+import { GoLiveDialog } from "./GoLiveDialog";
 import { ProjectEditor } from "./ProjectEditor";
 import { GridTable, RecordDrawer, TitleCell } from "./Records";
 import { csv, formatDate, groups, months, norm, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
@@ -50,6 +51,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const [group, setGroup] = useState("Todos");
   const [query, setQuery] = useState("");
   const [taskType, setTaskType] = useState("");
+  const [showSchedule, setShowSchedule] = useState(false);
   const [editor, setEditor] = useState<Project | "new" | "teams" | null>(null);
   const [record, setRecord] = useState<Ticket | Task | null>(null);
   const [showAllMonths, setShowAllMonths] = useState(false);
@@ -136,6 +138,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
           <Typography variant="h5" component="h1" sx={{ fontWeight: 850 }}>Central de Implantação</Typography>
           <Typography variant="caption" color="text.secondary">Dados locais consultados em {new Date(data.asOf).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · Brasília</Typography>
         </Box>
+        <Button variant="outlined" disabled={busy} onClick={() => setShowSchedule(true)}>Escala de go-live</Button>
         {admin && <><Button disabled={busy} onClick={() => setEditor("teams")}>Equipes</Button>
           <Button disabled={busy} variant="outlined" onClick={() => setEditor("new")}>Novo projeto</Button></>}
         <Button startIcon={<RefreshOutlined />} onClick={refresh} disabled={busy}>Atualizar</Button>
@@ -249,6 +252,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         }))} />
       </Paper>}
     </>}
+    {showSchedule && <GoLiveDialog config={config} canEdit={canEdit} close={() => setShowSchedule(false)} saved={() => { setShowSchedule(false); refresh(); }} />}
     {editor && <ProjectEditor config={config} users={users} selected={editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
     {record && <RecordDrawer record={record} select={setRecord} users={users} tasks={data.tasks} tickets={data.tickets} />}
   </Stack>;

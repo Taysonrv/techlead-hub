@@ -31,3 +31,12 @@ A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. A a
 ## Validação antes da liberação
 
 Compare um cliente no Movidesk com a Central. Confira um chamado transferido de Implantação para Suporte, uma task vinculada, a data de virada e o total mensal. Entre com um consultor sem projeto e depois com apenas um projeto. Verifique que a troca de URL não abre as telas gerais de Suporte. Confirme com a liderança a carteira, os nomes das equipes, os vínculos e as datas pendentes antes de usar os resultados como avaliação individual.
+
+## Escala de go-live
+
+Em **Central de Implantação → Escala de go-live**, a liderança e os administradores podem registrar alocações ou importar um arquivo JSON do Hub. Revise a prévia e escolha **Salvar escala**. É possível exportar as linhas salvas em JSON para reutilização. Mantenha esse arquivo em local reservado à equipe.
+
+- Cada combinação de projeto e produto tem uma linha. A reimportação substitui os dados dessa combinação e conserva as outras linhas. O cadastro distingue modalidade, consultoria, apoio, importação de dados, previsão da virada e chegada ao cliente.
+- Datas aceitam DD/MM quando o ano ainda está por confirmar ou DD/MM/AAAA. A opção de preencher previsões vazias se aplica apenas às datas completas de projetos SIMER vinculados e ainda sem entrada efetiva. Uma previsão existente permanece inalterada. A data de chegada é independente.
+- Alocações sem vínculo com o cadastro de clientes ficam em planejamento e não alteram as integrações. Apenas a frente SIMER pode ser vinculada. Consultores veem as linhas vinculadas aos seus projetos. A escala é independente dos filtros de período e de atendimento.
+- Nomes descritivos não são identidades do Hub ou do Movidesk. Concessão de acesso, participação em indicadores e confirmação de virada seguem as regras dos cadastros correspondentes.

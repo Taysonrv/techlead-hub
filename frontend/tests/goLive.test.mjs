@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseSchedule, withForecasts, emptyAllocation } from "../src/pages/implementation/goLive.ts";
+
+const config = { projects: [{ client: "Projeto A", forecast: "", live: "" }] };
+const row = { ...emptyAllocation, projeto: "Exemplo", produto: "SIMER", previsao: "01/03/2027", vinculo: "Projeto A" };
+const json = (...alocacoes) => JSON.stringify({ formato: "hub-go-live-v1", alocacoes });
+
+test("reimportação atualiza a frente correta e mantém outras alocações", () => {
+  const schedule = parseSchedule(json(row, { ...row, produto: "AGROSYS" }), config);
+  const result = parseSchedule(json({ ...row, apoio: "Pessoa A" }), { ...config, schedule });
+  assert.equal(result.length, 2);
+  assert.equal(result[0].apoio, "Pessoa A");
+  assert.equal(result[1].vinculo, "");
+  assert.equal(result[1].apoio, "");
+  assert.equal(parseSchedule(json({ ...row, vinculo: "Ausente" }), config)[0].vinculo, "");
+});
+test("uma previsão só preenche uma data em branco com mês, dia e ano do SIMER", () => {
+  assert.deepEqual(withForecasts(config, [row]), [{ ...config.projects[0], forecast: "2027-03-01" }]);
+  for (const patch of [{ previsao: "01/03" }, { produto: "AGROSYS" }, { vinculo: "" }])
+    assert.deepEqual(withForecasts(config, [{ ...row, ...patch }]), config.projects);
+  for (const patch of [{ live: "2026-03-01" }, { forecast: "2027-01-15" }]) {
+    const projects = [{ ...config.projects[0], ...patch }];
+    assert.deepEqual(withForecasts({ projects }, [row]), projects);
+  }
+});
+test("recusa arquivos incompatíveis e frentes duplicadas", () => {
+  for (const file of [json(row, row), "[]", json({}), json({ ...row, apoio: 1 }), json({ ...row, modalidade: "inexistente" })])
+    assert.throws(() => parseSchedule(file, config));
+});

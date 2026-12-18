@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { Response } from "express";
 import { prisma } from "../src/database/prisma";
-import { editPortfolio, initialPortfolio, phaseAt, validProfile, visibleProjects } from "../src/domain/Implementation";
+import { editPortfolio, initialPortfolio, phaseAt, validProfile, visiblePortfolio, visibleProjects } from "../src/domain/Implementation";
 import { applyProjectScope, azureOperationalScope, implementationLinkQuery, portfolioTicketScope,
   PRODUCTION_CLIENTS, resolveSimerClient, SIMER_CLIENT_SCOPE_NAMES } from "../src/domain/OperationalScope";
 import { implementationView, linkProjectTasks, projectTickets, savePortfolio } from "../src/services/ImplementationService";
@@ -129,4 +129,38 @@ test("salvamento concorrente não sobrescreve outra revisão", async t => {
   mock(t, prisma.user, "findMany", users);
   mock(t, prisma.systemSetting, "updateMany", { count: 0 });
   await assert.rejects(savePortfolio(lead, setup()), /simultânea/);
+});
+
+const allocation = {
+  projeto: "Projeto exemplo", produto: "SIMER", modalidade: "Presencial", previsao: "01/02/2027",
+  chegada: "02/02/2027", consultores: "Pessoa A", apoio: "Pessoa B", importacao: "Pessoa C", vinculo: setup().projects[0]!.client,
+};
+
+test("escala respeita vínculos e mantém frentes distintas sem conceder acesso por nome", () => {
+  const input = { ...setup(), schedule: [allocation,
+    { ...allocation, produto: "AGROSYS", vinculo: "" },
+    { ...allocation, projeto: "Pendente", produto: "A confirmar", vinculo: "", previsao: "20/12" },
+  ] };
+  const updated = editPortfolio(setup(), input, false, [7], now);
+  assert.deepEqual(updated.projects, setup().projects);
+  assert.deepEqual(visiblePortfolio(updated, consultant).schedule, [allocation]);
+  assert.deepEqual(visiblePortfolio(updated, { ...consultant, userId: 20 }).schedule, []);
+  assert.deepEqual(visiblePortfolio(updated, lead).schedule, input.schedule);
+  const otherEdit = { ...setup(), revision: updated.revision };
+  assert.deepEqual(editPortfolio(updated, otherEdit, true, [7], now).schedule, input.schedule);
+});
+test("escala rejeita datas impossíveis, vínculos inválidos e duplicidades", () => {
+  for (const patch of [{ chegada: "31/04" }, { previsao: "29/02/2027" }, { produto: "AGROSYS" }, { vinculo: "Cliente ausente" }]) {
+    assert.throws(() => editPortfolio(setup(), { ...setup(), schedule: [{ ...allocation, ...patch }] }, true, [7], now));
+  }
+  assert.throws(() => editPortfolio(setup(), { ...setup(), schedule: [allocation, allocation] }, true, [7], now), /duplicado/);
+});
+test("a API retém alocações não vinculadas mesmo quando existem outros projetos na carteira", async t => {
+  const schedule = [allocation, { ...allocation, projeto: "Reservado", vinculo: "" }];
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify({ ...setup(), schedule }) });
+  mock(t, prisma.user, "findMany", users);
+  mock(t, prisma.ticket, "findMany", []);
+  mock(t, prisma.azureWorkItem, "findMany", []);
+  assert.deepEqual((await implementationView(consultant)).config.schedule, [allocation]);
+  await assert.rejects(savePortfolio(consultant, { ...setup(), schedule: [] }), /leitura/);
 });

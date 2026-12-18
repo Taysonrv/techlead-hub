@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
-import { editPortfolio, initialPortfolio, phaseAt, reject, scoped, visibleProjects, type Access, type Portfolio } from "../domain/Implementation";
+import { editPortfolio, initialPortfolio, phaseAt, reject, scoped, visiblePortfolio, type Access, type Portfolio } from "../domain/Implementation";
 import { applyProjectScope, isSimerOperationalTeam, OPERATIONAL_SCOPE_START, portfolioNames, resolveSimerClient, SIMER_EXCLUDED_PRODUCTS } from "../domain/OperationalScope";
 import { AZURE_PRODUCTIVITY_TYPES } from "../domain/AzureProductivityRules";
 import { normalizeOperationalText as norm } from "../domain/OperationalLifecycleRules";
@@ -132,8 +132,8 @@ export async function implementationView(user: Access) {
   const admin = user.role === "ADMIN";
   if (!admin && !scoped(user)) reject("Perfil de Implantação necessário.", 403);
   const { config } = await readPortfolio();
-  const projects = visibleProjects(config, user);
-  const allowed = { ...config, projects };
+  const allowed = visiblePortfolio(config, user);
+  const { projects } = allowed;
   const production = admin || user.permissions!.includes("implementation-production");
   const scopes = projects.map(p => {
     const start = coordinationDateBoundary(p.start);
