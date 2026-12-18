@@ -35,6 +35,7 @@ import type { Person, Message, Channel, Presence, RealtimeSnapshot } from "../co
 
 export function Chat() {
   const { user } = useAuth();
+  const canResolveIncidents = !user?.permissions?.some(p => p === "implementation-lead" || p === "implementation-consultant");
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -203,7 +204,7 @@ export function Chat() {
   useEffect(() => {
     const ticket = searchParams.get("contextTicket");
     const task = searchParams.get("contextTask");
-    if ((!ticket && !task) || contextRequestStarted.current) return;
+    if (!canResolveIncidents || (!ticket && !task) || contextRequestStarted.current) return;
     contextRequestStarted.current = true;
     const contextType = ticket ? "TICKET" : "TASK";
     const contextId = ticket || task;
@@ -221,7 +222,7 @@ export function Chat() {
         ["contextTicket", "contextTask", "contextTitle", "contextClient"].forEach((key) => next.delete(key));
         setSearchParams(next, { replace: true });
       });
-  }, [searchParams, setSearchParams, loadChannels]);
+  }, [searchParams, setSearchParams, loadChannels, canResolveIncidents]);
 
   useEffect(() => {
     const refresh = (event: Event) => {
@@ -508,7 +509,7 @@ export function Chat() {
         </>}
       </Box>
     </Popover>
-    {selected?.type === "CONTEXT" && selectedId && <IncidentActionsPanel channelId={selectedId} open={incidentActionsOpen} onClose={() => setIncidentActionsOpen(false)} />}
+    {canResolveIncidents && selected?.type === "CONTEXT" && selectedId && <IncidentActionsPanel channelId={selectedId} open={incidentActionsOpen} onClose={() => setIncidentActionsOpen(false)} />}
     {globalSearch && <ChatHistorySearch open onClose={() => setGlobalSearch(false)} onSelect={id => {
       setMessageSearch(""); setConversationSearch(""); selectConversation(id);
     }} />}
@@ -525,7 +526,7 @@ export function Chat() {
           <Typography sx={{ fontWeight: 800 }}>{selected.name}</Typography>
           <Chip size="small" label={selected.type === "CONTEXT" ? "Sala de incidente" : selected.type === "DIRECT" ? "Conversa direta" : "Canal da equipe"} sx={{ alignSelf: "flex-start" }} />
           {selected.description && <Typography variant="body2" color="text.secondary">{selected.description}</Typography>}
-          {selected.type === "CONTEXT" && <IncidentContextSummary channel={selected} onOpenActions={() => { setConversationInfoOpen(false); setIncidentActionsOpen(true); }} onSearchHistory={() => { setConversationInfoOpen(false); setHistorySearchOpen(true); }} />}
+          {canResolveIncidents && selected.type === "CONTEXT" && <IncidentContextSummary channel={selected} onOpenActions={() => { setConversationInfoOpen(false); setIncidentActionsOpen(true); }} onSearchHistory={() => { setConversationInfoOpen(false); setHistorySearchOpen(true); }} />}
           <SharedFilesPanel channelId={selected.id} messages={messages} />
           <Typography variant="subtitle2">Participantes ({selected.members?.length ?? 0})</Typography>
           <Stack spacing={1}>{selected.members?.map((member) => <Typography variant="body2" key={member.user.id}>{member.user.name} · @{member.user.username}</Typography>)}</Stack>
@@ -625,7 +626,7 @@ export function Chat() {
             <Typography variant="subtitle2" sx={{ fontWeight: 850 }}>Informações e arquivos</Typography>
             <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", mt: .4 }}>{selected.name}</Typography>
           </Box>
-          {selected.type === "CONTEXT" && (
+          {canResolveIncidents && selected.type === "CONTEXT" && (
             <>
               <IncidentContextSummary channel={selected} onOpenActions={() => setIncidentActionsOpen(true)} onSearchHistory={() => setHistorySearchOpen(true)} />
               <IncidentWorkSummary channelId={selected.id} onManage={() => setIncidentActionsOpen(true)} />

@@ -95,6 +95,8 @@ type ManagedUser = {
 const JOB_FUNCTIONS = [
   ["COORDENADOR", "Coordenador"],
   ["LIDER", "Líder"],
+  ["LIDER_IMPLANTACAO", "Líder de projetos · Implantação"],
+  ["CONSULTOR_IMPLANTACAO", "Consultor · Implantação"],
   ["SUPORTE_SIMER_N1", "Suporte SIMER · Nível 1"],
   ["SUPORTE_SIMER_N2", "Suporte SIMER · Nível 2"],
   ["SUPORTE_SIMER_N3", "Suporte SIMER · Nível 3"],

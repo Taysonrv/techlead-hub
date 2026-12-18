@@ -5,6 +5,10 @@ import { chatEventBus } from "./ChatEventBus";
 
 const memberUserSelect = { id: true, name: true, username: true, role: true, avatarUpdatedAt: true } as const;
 
+export function validDeliveryCursor(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9]{1,20}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+}
+
 export class ChatService {
   async updatePresence(userId: number, input: Record<string, unknown>) {
     const requested = String(input.status ?? "ONLINE").toUpperCase();
@@ -703,7 +707,7 @@ export class ChatService {
   }
 
   async deliveryChangesSince(userId: number, cursor: string) {
-    if (!/^\\d{1,20}$/.test(cursor)) {
+    if (!validDeliveryCursor(cursor)) {
       throw Object.assign(new Error("Cursor de eventos inválido."), { statusCode: 400 });
     }
     const since = BigInt(cursor);

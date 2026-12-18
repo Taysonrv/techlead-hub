@@ -10,7 +10,9 @@ import { AZURE_PRODUCTIVITY_TYPES } from "./AzureProductivityRules";
  * integrações atuais do Movidesk e do Azure DevOps. A comparação
  * é case-insensitive para tolerar diferenças apenas de capitalização.
  */
-export const SIMER_CLIENTS = [
+export const DEX_SEEDS = "DEX SEEDS";
+export const COOPERMUTUM = "COOPERMUTUM";
+const originalClients = [
   "BOM JESUS COOPERATIVA AGROINDUSTRIAL - LAPA-PR",
   "CAMP - PRUDENTOPOLIS-PR",
   "COAGRO - CAPANEMA-PR",
@@ -18,8 +20,11 @@ export const SIMER_CLIENTS = [
   "COOAZUL - COOPERATIVA AGROINDUSTRIAL VALE DO AZUL - SANTA CARMEM-MT",
   "COOPERATIVA AGROPECUARIA COMAG - CURITIBA-PR",
   "COPERAMA - ITURAMA-MG",
+  COOPERMUTUM,
+  DEX_SEEDS,
 ] as const;
 
+export const SIMER_CLIENTS: string[] = [...originalClients];
 const SIMER_CLIENT_ALIASES: ReadonlyArray<{
   canonical: (typeof SIMER_CLIENTS)[number];
   aliases: readonly string[];
@@ -52,6 +57,8 @@ const SIMER_CLIENT_ALIASES: ReadonlyArray<{
     canonical: "COPERAMA - ITURAMA-MG",
     aliases: ["COPERAMA"],
   },
+  { canonical: DEX_SEEDS, aliases: ["DEX"] },
+  { canonical: COOPERMUTUM, aliases: ["COPERMUTUM"] },
 ] as const;
 
 function normalizeClientScopeValue(value: string) {
@@ -86,7 +93,9 @@ export function resolveSimerClient(
   return aliasMatch?.canonical ?? null;
 }
 
-export const SIMER_CLIENT_SCOPE_NAMES = [...new Set([...SIMER_CLIENTS, ...SIMER_CLIENT_ALIASES.flatMap(({ aliases }) => aliases)])];
+const originalNames = [...new Set([...SIMER_CLIENTS, ...SIMER_CLIENT_ALIASES.flatMap(({ aliases }) => aliases)])];
+
+export const SIMER_CLIENT_SCOPE_NAMES = [...originalNames];
 
 // Carteira do report de novembro da coordenação. O cadastro completo continua
 // disponível para importação, apontamentos, consulta da implantação e avisos.
@@ -94,13 +103,16 @@ export const IMPLEMENTATION_CLIENTS = [
   "CAMP - PRUDENTOPOLIS-PR",
   "COAGRO - CAPANEMA-PR",
   "COOAZUL - COOPERATIVA AGROINDUSTRIAL VALE DO AZUL - SANTA CARMEM-MT",
+  COOPERMUTUM,
+  DEX_SEEDS,
 ] as const satisfies readonly (typeof SIMER_CLIENTS)[number][];
-export const PRODUCTION_CLIENTS = [
+const originalProduction = [
   "BOM JESUS COOPERATIVA AGROINDUSTRIAL - LAPA-PR",
   "COAP - SORRISO-MT",
   "COOPERATIVA AGROPECUARIA COMAG - CURITIBA-PR",
   "COPERAMA - ITURAMA-MG",
 ] as const satisfies readonly (typeof SIMER_CLIENTS)[number][];
+export const PRODUCTION_CLIENTS: string[] = [...originalProduction];
 const productionClients = new Set<string>(PRODUCTION_CLIENTS);
 const comag = "COOPERATIVA AGROPECUARIA COMAG - CURITIBA-PR";
 export const COMAG_PRODUCTION_START = new Date("2026-10-23T03:00:00.000Z");
@@ -111,14 +123,14 @@ export function resolveProductionClient(value: string | null | undefined) {
 }
 
 export function productionStartForClient(client: string) {
-  return resolveSimerClient(client) === comag ? COMAG_PRODUCTION_START : null;
+  return starts.get(resolveSimerClient(client) ?? "") ?? null;
 }
 
 export function implementationLinkQuery(client: string | null, created: Date | null) {
   const canonical = resolveSimerClient(client);
   if (!canonical) return "";
-  const inImplementation = IMPLEMENTATION_CLIENTS.some(name => name === canonical)
-    || (canonical === comag && created && created < COMAG_PRODUCTION_START);
+  const cut = starts.get(canonical);
+  const inImplementation = !productionClients.has(canonical) || (cut && created && created < cut);
   return inImplementation ? "&carteira=implantacao" : "";
 }
 
@@ -128,6 +140,28 @@ export function portfolioNames(client: string) {
 
 export const PRODUCTION_CLIENT_NAMES = PRODUCTION_CLIENTS.flatMap(portfolioNames);
 const implementationNames = IMPLEMENTATION_CLIENTS.flatMap(portfolioNames);
+const starts = new Map([[comag, COMAG_PRODUCTION_START]]);
+
+// Keep the existing array references used by the sync and reporting services.
+export function applyProjectScope(projects: {client: string; live: string}[]) {
+  const extra = projects.map(p => p.client).filter(c => !originalClients.some(name => name === c));
+  SIMER_CLIENTS.splice(0, Infinity, ...originalClients, ...extra);
+  SIMER_CLIENT_SCOPE_NAMES.splice(0, Infinity, ...originalNames, ...extra);
+  productionClients.clear();
+  originalProduction.forEach(c => productionClients.add(c));
+  starts.clear();
+  starts.set(comag, COMAG_PRODUCTION_START);
+  for (const p of projects) if (p.live && p.client !== comag) {
+    productionClients.add(p.client);
+    starts.set(p.client, new Date(p.live + "T03:00:00.000Z"));
+  }
+  PRODUCTION_CLIENTS.splice(0, Infinity, ...productionClients);
+  PRODUCTION_CLIENT_NAMES.splice(0, Infinity, ...[...productionClients].flatMap(portfolioNames));
+  implementationNames.splice(0, Infinity, ...SIMER_CLIENTS.filter(c => !productionClients.has(c)).flatMap(portfolioNames));
+}
+function permanentProductionNames() {
+  return PRODUCTION_CLIENT_NAMES.filter(name => !starts.has(resolveSimerClient(name)!));
+}
 
 export const OPERATIONAL_SCOPE_START = new Date("2026-01-01T00:00:00.000Z");
 export const SUPPORT_COORDINATOR = "WELLINGTON ALVES GOLD" as const;
@@ -184,7 +218,33 @@ export function simerClientTicketScope(): Prisma.TicketWhereInput {
 
 export const CONDITIONAL_SUPPORT_CLIENTS = ["SIAGRI SISTEMAS"] as const;
 
-/** SIAGRI Sistemas is included only when assigned to a named SIMER support analyst. */
+export const SIAGRI_ORGANIZATIONS = ["SIAGRI SISTEMAS - RIO VERDE-GO (MATRIZ)", "SIAGRI SISTEMAS"];
+export const COOPERMUTUM_SUBJECT_NAMES = [COOPERMUTUM, "COPERMUTUM"];
+
+// A matriz registra demandas de vários projetos. A palavra inteira no assunto
+// vale somente para essas organizações e nunca substitui o cliente de origem.
+export function isCoopermutumSubject(client?: string | null, subject?: string | null) {
+  return !!client && SIAGRI_ORGANIZATIONS.includes(client.trim().toUpperCase())
+    && /(?:^|[^\p{L}\p{N}])coo?permutum(?:$|[^\p{L}\p{N}])/iu.test(subject ?? "");
+}
+
+// Pré-seleção SQL. A Central valida os limites da palavra antes de exibir a linha.
+export function coopermutumSubjectScope(): Prisma.TicketWhereInput {
+  return {
+    ticketType: 2,
+    client: { in: SIAGRI_ORGANIZATIONS, mode: "insensitive" },
+    OR: COOPERMUTUM_SUBJECT_NAMES.map(name => ({ subject: { contains: name, mode: "insensitive" } })),
+  };
+}
+
+export function syncClientScope(): Prisma.TicketWhereInput {
+  return { OR: [
+    { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
+    coopermutumSubjectScope(),
+  ] };
+}
+
+/** A regra geral de Suporte continua exigindo analista reconhecido. */
 export function isConditionalSupportTicket(client: string | null | undefined, owner: string | null | undefined): boolean {
   return Boolean(client && CONDITIONAL_SUPPORT_CLIENTS.some(name => normalizeClientScopeValue(client).startsWith(normalizeClientScopeValue(name))) && isSupportAnalyst(owner));
 }
@@ -240,12 +300,14 @@ export function parsePortfolio(value: unknown): PortfolioSelection | null {
 export function portfolioTicketScope(phase: PortfolioSelection): Prisma.TicketWhereInput {
   if (phase === "all") return { OR: [portfolioTicketScope("production"), portfolioTicketScope("implementation")] };
   const implementation = phase === "implementation";
-  const names = implementation ? implementationNames : PRODUCTION_CLIENT_NAMES.filter(name => resolveSimerClient(name) !== comag);
+  const names = implementation ? implementationNames : permanentProductionNames();
   return {
     OR: [
       { client: { in: names, mode: "insensitive" } },
-      { client: { in: portfolioNames(comag), mode: "insensitive" },
-        createdDate: implementation ? { lt: COMAG_PRODUCTION_START } : { gte: COMAG_PRODUCTION_START } },
+      ...Array.from(starts, ([client, date]): Prisma.TicketWhereInput => ({
+        client: { in: portfolioNames(client), mode: "insensitive" },
+        createdDate: implementation ? { lt: date } : { gte: date },
+      })),
     ],
   };
 }
@@ -274,7 +336,7 @@ export function scopedSyncTicketWhere(where: Prisma.TicketWhereInput = {}, inclu
         createdDate: { gte: OPERATIONAL_SCOPE_START },
         ...(includeDeleted ? {} : { isDeleted: false }),
         OR: [
-          { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
+          syncClientScope(),
           { client: { startsWith: "SIAGRI SISTEMAS", mode: "insensitive" }, owner: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" } },
         ],
       },
@@ -376,13 +438,15 @@ function azurePortfolioScope(creatorNames: readonly string[], clients: string[])
 
 export function azureOperationalScope(phase: PortfolioSelection = "production"): Prisma.AzureWorkItemWhereInput {
   if (phase === "all") return { OR: [azureOperationalScope("production"), azureOperationalScope("implementation")] };
-  const clients = phase === "production" ? PRODUCTION_CLIENT_NAMES : [...implementationNames, ...portfolioNames(comag)];
+  const clients = phase === "production" ? PRODUCTION_CLIENT_NAMES : [...implementationNames, ...[...starts.keys()].flatMap(portfolioNames)];
   return { AND: [
     azurePortfolioScope(AZURE_SUPPORT_CREATORS, clients),
     { OR: [
-      { client: { in: clients.filter(name => resolveSimerClient(name) !== comag), mode: "insensitive" } },
-      { client: { in: portfolioNames(comag), mode: "insensitive" }, azureCreatedAt:
-          phase === "production" ? { gte: COMAG_PRODUCTION_START } : { lt: COMAG_PRODUCTION_START } },
+      { client: { in: phase === "production" ? permanentProductionNames() : implementationNames, mode: "insensitive" } },
+      ...Array.from(starts, ([client, date]): Prisma.AzureWorkItemWhereInput => ({
+        client: { in: portfolioNames(client), mode: "insensitive" },
+        azureCreatedAt: phase === "production" ? { gte: date } : { lt: date },
+      })),
     ] },
   ] };
 }

@@ -1,6 +1,6 @@
 import { Router, type Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { chatService } from "../services/ChatService";
+import { chatService, validDeliveryCursor } from "../services/ChatService";
 import { chatEventBus } from "../services/ChatEventBus";
 
 const chatRoutes = Router();
@@ -21,7 +21,7 @@ chatRoutes.get("/events", async (req: AuthenticatedRequest, res) => {
   let fallback: ReturnType<typeof setInterval> | null = null;
   let unsubscribe: (() => void) | null = null;
   let sequence = 0;
-  let cursor = typeof req.headers["last-event-id"] === "string" && /^\\d{1,20}$/.test(req.headers["last-event-id"]) ? req.headers["last-event-id"] : "0";
+  let cursor = validDeliveryCursor(req.headers["last-event-id"]) ? req.headers["last-event-id"] : "0";
   const stop = () => {
     if (closed) return;
     closed = true;

@@ -3,7 +3,17 @@ const defaultRoutinePermissions = [
   "simer-map", "performance", "reports", "corrections", "evolutions", "support", "versions", "knowledge",
 ];
 
-export function canAccessRoutine(user: { role: string; permissions?: string[] | null }, permission: string) {
+type RoutineUser = { role: string; permissions?: string[] | null };
+
+export function isImplementationWorkspace(user?: RoutineUser | null) {
+  return !!user && user.role !== "ADMIN" &&
+    !!user.permissions?.some(p => p === "implementation-lead" || p === "implementation-consultant");
+}
+
+export function canAccessRoutine(user: RoutineUser, permission: string) {
+  if (permission === "implementation") {
+    return user.role === "ADMIN" || user.role === "COORDENADOR" || isImplementationWorkspace(user);
+  }
   if (user.role === "ADMIN") return true;
   if (Array.isArray(user.permissions)) return user.permissions.includes(permission);
   return (user.role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission))

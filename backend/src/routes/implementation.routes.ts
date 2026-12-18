@@ -1,0 +1,50 @@
+import { Router, type Response } from "express";
+import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
+import { implementationView, savePortfolio } from "../services/ImplementationService";
+import { implementationAlerts } from "../services/ImplementationAlertService";
+import { NotificationController } from "../controllers/NotificationController";
+import { monitoring, savePlan } from "../services/ImplementationPlan";
+import { scoped } from "../domain/Implementation";
+
+export const implementationRoutes = Router();
+function failure(res: Response, error: unknown) {
+  const e = error as {statusCode?: number; message?: string};
+  return res.status(e.statusCode ?? 500).json({ message: e.statusCode ? e.message : "Não foi possível consultar ou salvar a carteira." });
+}
+implementationRoutes.get("/monitoring", async (req: AuthenticatedRequest, res) => {
+  try { res.set("Cache-Control", "no-store").json(await monitoring(req.auth!)); }
+  catch (e) { failure(res, e); }
+});
+implementationRoutes.put("/monitoring", async (req: AuthenticatedRequest, res) => {
+  try { await savePlan(req.auth!, req.body); res.sendStatus(204); }
+  catch (e) { failure(res, e); }
+});
+const notifications = new NotificationController();
+implementationRoutes.use("/notifications", (req: AuthenticatedRequest, res, next) => {
+  if (!req.auth?.permissions?.includes("implementation-lead") || !scoped(req.auth))
+    return res.status(403).json({ message: "Acesso exclusivo da liderança de Implantação." });
+  next();
+});
+implementationRoutes.get("/notifications", async (req: AuthenticatedRequest, res) => {
+  try { res.set("Cache-Control", "no-store").json(await implementationAlerts(req.auth!)); }
+  catch (e) { failure(res, e); }
+});
+implementationRoutes.post("/notifications/read", notifications.markRead);
+implementationRoutes.put("/notifications/preferences", notifications.savePreferences);
+implementationRoutes.get("/", async (req: AuthenticatedRequest, res) => {
+  try { res.set("Cache-Control", "no-store").json(await implementationView(req.auth!)); }
+  catch (e) { failure(res, e); }
+});
+implementationRoutes.put("/", async (req: AuthenticatedRequest, res) => {
+  try { await savePortfolio(req.auth!, req.body); res.sendStatus(204); }
+  catch (e) { failure(res, e); }
+});
+
+// The auth router already guards self-service. Do not fall through to general
+// reporting, production search, sync or contextual chat resolvers.
+export function implementationBoundary(req: AuthenticatedRequest, res: Response, next: () => void) {
+  if (!req.auth || !scoped(req.auth)) return next();
+  const chat = /^\/chat\/(?:presence|events(?:\/changes)?|participants|search|direct\/\d+|messages\/\d+|channels(?:\/\d+(?:\/(?:typing|inbox|pins|read|search|messages|attachments(?:\/\d+)?))?)?)\/?$/i;
+  if (chat.test(req.path) || (req.auth.permissions?.includes("knowledge") && /^\/knowledge\/(search|status)\/?$/i.test(req.path))) return next();
+  res.status(403).json({ message: "Rotina indisponível para este perfil de Implantação." });
+}

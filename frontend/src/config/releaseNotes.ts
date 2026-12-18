@@ -9,9 +9,17 @@ export type ReleaseNote = {
   items: readonly ReleaseNoteItem[];
 };
 
-export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.16" : "development");
+export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.17" : "development");
 
 export const releaseNotes: Record<string, ReleaseNote> = {
+  "2.1.0-rc.17": {
+    version: "2.1.0-rc.17", title: "Central de Implantação SIMER",
+    items: [
+      { title: "Projetos e viradas", description: "Consulte saúde, impedimentos, cronograma de go-live e estabilização da carteira autorizada." },
+      { title: "Plano de ação e entregas", description: "A liderança pode acompanhar responsáveis e prazos, registrar homologações e manter o histórico dos compromissos." },
+      { title: "Reuniões e alertas", description: "Compare resultados semanais, gere relatórios e acompanhe avisos exclusivos da conta escolhida para Implantação." },
+    ],
+  },
   "2.1.0-rc.16": {
     version: "2.1.0-rc.16",
     title: "Carteiras, prazos e avisos da equipe",

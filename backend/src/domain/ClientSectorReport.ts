@@ -4,7 +4,7 @@ import { qualityTaskActive, qualityTaskCompleted, qualityTicketOpen } from "./Op
 import { resolveSimerClient } from "./OperationalScope";
 import { mapPriority, normalizeDomainText } from "./TicketClassificationRules";
 import { inferFinancialRoutine } from "./ClientSectorFinancialRoutine";
-import { reportAdjustmentType } from "./ReportAdjustment";
+import { reportAdjustmentType, adjustmentTitleType } from "./ReportAdjustment";
 
 export const releaseReviewDays = 14;
 const dayMs = 86_400_000;
@@ -243,21 +243,9 @@ function movideskTaskLabel(value: string | null | undefined) {
   return (value ?? "").trim().replace(/^\d+\s*[-–.:]\s*/, "");
 }
 
-function natureFromWord(value: string | undefined): EvolutionNature | null {
-  if (value === "adequacao") return "adaptation";
-  if (value === "melhoria") return "improvement";
-  return null;
-}
-
 function natureFromLabel(value: string | null | undefined) {
   const type = reportAdjustmentType(value);
   return type === "evolution" ? null : type;
-}
-
-function natureFromTitle(value: string) {
-  const title = clean(movideskTaskLabel(value)).replace(/^(?:\[(?:simer|siagri simer|financeiro|produto)\]\s*)+/, "");
-  const match = /^(?:(?:solicitacao|sugestao|pedido) de )?(?:\[(adequacao|melhoria)\]|(adequacao|melhoria)\b)/.exec(title);
-  return natureFromWord(match?.[1] ?? match?.[2]);
 }
 
 function consistentNature(signals: NatureEvidence[]) {
@@ -270,7 +258,7 @@ function evolutionNature(task: SectorTaskInput, originTickets: SectorTicketInput
     const kind = natureFromLabel(tag);
     return kind ? [{ kind, source: "azure" as const, evidence: `Etiqueta “${tag}” na Evolução #${task.id} no Azure.` }] : [];
   });
-  const titleKind = natureFromTitle(task.title);
+  const titleKind = adjustmentTitleType(task.title);
   if (titleKind) signals.push({ kind: titleKind, source: "azure", evidence: `Natureza explícita no título da Evolução #${task.id} no Azure.` });
   if (signals.length) return consistentNature(signals);
 

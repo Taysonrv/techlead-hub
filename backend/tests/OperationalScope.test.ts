@@ -344,6 +344,8 @@ test("carteiras disjuntas e virada de produção da COMAG no horário de Brasíl
     ["CAMP", COMAG_PRODUCTION_START, false],
     ["COAGRO", COMAG_PRODUCTION_START, false],
     ["COOAZUL", COMAG_PRODUCTION_START, false],
+    ["COOPERMUTUM", COMAG_PRODUCTION_START, false],
+    ["COPERMUTUM", COMAG_PRODUCTION_START, false],
     ["COAP", COMAG_PRODUCTION_START, true],
     ["BOM JESUS", COMAG_PRODUCTION_START, true],
     ["COPERAMA", COMAG_PRODUCTION_START, true],
