@@ -1,3 +1,4 @@
+import { identifyTicketSector } from "../domain/ClientSectorReport";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { productionPortfolio, canBrowseImplementation, editPortfolio, initialPortfolio, restorePortfolio, phaseAt, reject, scoped, visiblePortfolio, type Access, type Portfolio } from "../domain/Implementation";
@@ -53,7 +54,7 @@ export async function savePortfolio(user: Access, input: Portfolio) {
 }
 
 const ticketSelect = {
-  createdAt: true, movideskId: true, ticketType: true, client: true, subject: true, owner: true, ownerTeam: true, createdBy: true,
+  businessArea: true, department: true, reopenedDate: true, lastUpdate: true, lastActionDate: true, createdAt: true, movideskId: true, ticketType: true, client: true, subject: true, owner: true, ownerTeam: true, createdBy: true,
   category: true, cause: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
   status: true, baseStatus: true, urgency: true, createdDate: true, resolvedDate: true, closedDate: true,
   dueDate: true, slaSolutionDueDate: true, slaPaused: true, solutionSlaIndicator: true, taskNumber: true,
@@ -116,6 +117,9 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
       id: t.movideskId, client: project.client, sourceClient: byTitle ? t.client : null, subject: t.subject, owner: t.owner, squad: t.ownerTeam,
       phase, team, currentTeam, support, participants: people.map(m => m.id),
       assigned: people.filter(m => m.key === nameKey(t.owner)).map(m => m.id),
+      department: identifyTicketSector({ ...t, actions: [] }).area?.label ?? null,
+      lastMovement: new Date(Math.max(+t.createdDate, +(t.lastActionDate ?? 0), +(t.lastUpdate ?? 0), +(t.reopenedDate ?? 0))),
+      reopened: t.reopenedDate ? coordinationDayKey(t.reopenedDate) : null,
       status: t.status, urgency: t.urgency, category: t.category, open, solved, missing,
       critical: open && /^(critic[ao]|critical)$/.test(norm(t.urgency)),
       created: coordinationDayKey(t.createdDate), completed: completed && coordinationDayKey(completed),

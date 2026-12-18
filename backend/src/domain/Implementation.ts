@@ -23,7 +23,7 @@ export function validProfile(p: string[]) {
 }
 export const stages = ["Não informada", "Planejamento", "Parametrização", "Treinamento", "Homologação", "Virada", "Acompanhamento"];
 export type Project = {
-  pending?: boolean; productionOnly?: boolean;
+  forecastChange?: { at: string; previous: string }; pending?: boolean; productionOnly?: boolean;
   client: string; lead: number | null; consultants: number[]; start: string; forecast: string;
   live: string; stage: string; progress: number | null; blocker: string; notes: string;
 };
@@ -179,7 +179,8 @@ export function editPortfolio(previous: Portfolio, input: Portfolio, admin: bool
     if (!stages.includes(stage) || (progress !== null && (!Number.isInteger(progress) || progress < 0 || progress > 100)))
       reject("Confira a etapa e o percentual de conclusão.");
     const pending = admin && typeof raw.pending === "boolean" ? raw.pending : prior?.pending;
-    return { ...(pending === undefined ? {} : { pending: !live && pending }), client, lead, consultants: [...new Set(consultants)], start, forecast, live, stage, progress,
+    const forecastChange = prior && prior.forecast !== forecast ? { at: now.toISOString(), previous: prior.forecast } : prior?.forecastChange;
+    return { ...(forecastChange ? { forecastChange } : {}), ...(pending === undefined ? {} : { pending: !live && pending }), client, lead, consultants: [...new Set(consultants)], start, forecast, live, stage, progress,
       blocker: clean(raw.blocker, 500), notes: clean(raw.notes, 1500) };
   });
   if (previous.projects.some(p => !projects.some(item => item.client === p.client))) reject("Projetos históricos devem ser preservados.");

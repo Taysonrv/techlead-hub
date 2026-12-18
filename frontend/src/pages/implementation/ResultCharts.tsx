@@ -7,7 +7,7 @@ type Props = {
   view: ReturnType<typeof selectPortfolio>; from: string; to: string;
   onClient: (client: string) => void;
 };
-type Metric = "opened" | "solved" | "corrections" | "completed" | "adaptations" | "improvements" | "sla";
+type Metric = "opened" | "solved" | "corrections" | "completed" | "adaptations" | "improvements" | "unclassified" | "sla";
 type Series = [Metric, string, string];
 
 export function ResultCharts({ view, from, to, onClient }: Props) {
@@ -67,7 +67,7 @@ export function ResultCharts({ view, from, to, onClient }: Props) {
       {panel("Correções no Azure", "Tarefas únicas pela criação e pela conclusão registrada." + (undated ? ` Sem data de conclusão no recorte · ${undated}.` : ""),
         [["corrections","Criadas",violet],["completed","Concluídas",green]], true)}
       {panel("Adequações e melhorias", "Novas solicitações por natureza, inclusive as que ainda não têm tarefa.",
-        [["adaptations","Adequações",amber],["improvements","Melhorias",blue]], true)}
+        [["adaptations","Adequações",amber],["improvements","Melhorias",blue],["unclassified","A classificar",violet]], true)}
       {panel("SLA de solução", "Percentual no prazo entre os resolvidos com medição. Lacunas indicam ausência de dados.",
         [["sla","No prazo",green]])}
     </Box>

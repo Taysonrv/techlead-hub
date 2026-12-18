@@ -480,7 +480,7 @@ test("alertas isolam a liderança, ignoram histórico anterior e agrupam mudanç
   assert.equal(other.notifications.length,0);
   assert.equal(query.mock.callCount(),0);
   const { notifications } = await implementationAlerts(lead);
-  assert.equal(notifications.filter(n=>n.kind==="OPERATION_ALERT").length,2);
+  assert.equal(notifications.filter(n=>n.kind==="OPERATION_ALERT" && n.key.endsWith(":open")).length,2);
   assert.equal(notifications.filter(n=>n.kind==="SIMER_VERSION").length,1);
   assert.ok(notifications.some(n=>n.title.includes("1.2.4-rc")));
   assert.equal(notifications.filter(n=>n.title.includes("bloqueada")).length,1);
@@ -490,4 +490,62 @@ test("alertas isolam a liderança, ignoram histórico anterior e agrupam mudanç
   assert.doesNotMatch(JSON.stringify(notifications),/Reservado|COOAZUL|COAGRO|COAP|1\.2\.3/);
   assert.deepEqual((await implementationAlerts(lead)).notifications,notifications);
   assert.ok(sql.mock.callCount()>0);
+});
+
+test("plano mantém autoria, vínculos e histórico da entrega sem aceitar outra carteira ou revisão", async () => {
+  const { changePlan, defaults } = await import("../src/services/ImplementationPlan");
+  const config = setup();
+  const client = config.projects[0]!.client;
+  const view = { config, tickets: [{ client, phase:"implementation", id:30, taskLinks:[{id:78,version:"7.9.1"}] }], tasks:[] } as unknown as Awaited<ReturnType<typeof implementationView>>;
+  const start = {revision:"0",rules:defaults,entries:[]};
+  const input = { kind:"action",client,ticket:30,task:78,title:"Validar entrega",status:"Pendente",owner:"Equipe",due:"2026-12-27",
+    revision:"0",portfolioRevision:config.revision,changes:[{by:44}],by:123 };
+  assert.throws(()=>changePlan(start,consultant,input,view),/liderança/);
+  assert.throws(()=>changePlan(start,lead,{...input,client:"Outro"},view),/Projeto/);
+  assert.throws(()=>changePlan(start,lead,{...input,task:8},view),/Tarefa/);
+  assert.throws(()=>changePlan(start,lead,{...input,ticket:78},view),/Atendimento/);
+  assert.throws(()=>changePlan(start,lead,{...input,due:"2026-02-30"},view),/Data/);
+  const result = changePlan(start,lead,input,view,now);
+  assert.equal(result.entries[0]!.changes[0]!.by,lead.userId);
+  assert.throws(()=>changePlan(result,lead,input,view),/mudou/);
+  const next = changePlan(result,lead,{...input,id:result.entries[0]!.id,revision:result.revision,status:"Concluída"},view);
+  assert.deepEqual(next.entries[0]!.changes.map(c=>c.status),["Pendente","Concluída"]);
+  const delivery = {...input,kind:"delivery",version:"7.9.1",status:"Em homologação"};
+  assert.throws(()=>changePlan(start,lead,{...delivery,version:"9.9"},view),/versão/);
+  const first = changePlan(start,lead,delivery,view);
+  const second = changePlan(first,lead,{...delivery,revision:first.revision,status:"Validada pelo cliente"},view);
+  assert.equal(second.entries.length,1);
+  assert.equal(second.entries[0]!.changes.length,2);
+  assert.throws(()=>changePlan(start,lead,{...input,kind:"rules",rules:{...defaults,criticalDays:30}},view),/janela/);
+});
+
+test("alerta por cliente compartilhado, resumos e prazos respeitam ativação e não mostram título externo", async () => {
+  const { implementationEvents } = await import("../src/services/ImplementationAlertService");
+  const config=setup();
+  const since = new Date("2026-12-01T00:00Z");
+  const when = new Date("2026-12-14T17:00Z");
+  const created = new Date("2026-12-08T17:00Z");
+  const client = config.projects[0]!.client;
+  config.projects[0]!.forecast="2026-12-17";
+  const rows=[{...ticket,createdDate:created,createdAt:created,slaSolutionDueDate:new Date("2026-12-14T18:00Z")},
+    {...ticket,createdDate:created,createdAt:created,client:"COOPERMUTUM",movideskId:912346}];
+  const items=[{...evolution,client,title:"Confidencial",participantClients:"Coopermutum",azureCreatedAt:created,createdAt:created,azureChangedAt:when}];
+  const tickets=projectTickets(rows as unknown as Parameters<typeof projectTickets>[0],config,[],false,when);
+  const tasks=linkProjectTasks(items as unknown as Parameters<typeof linkProjectTasks>[0],tickets,config,false);
+  const data={rows,items,view:{config,tickets,tasks}} as unknown as Parameters<typeof implementationEvents>[0];
+  const events=implementationEvents(data,[],lead.userId,since,when);
+  const versions=events.filter(e=>e.kind==="SIMER_VERSION");
+  assert.equal(versions.length,2);
+  assert.deepEqual(new Set(versions.map(e=>e.path)),new Set(["/implantacao?task=100","/implantacao?ticket=912346"]));
+  assert.doesNotMatch(JSON.stringify(events),/Confidencial/);
+  for(const part of ["Resumo diário","Resumo semanal","Prazo de solução próximo","Sem movimentação","Virada com impedimentos"])
+    assert.ok(events.some(e=>e.title.includes(part)),part);
+  assert.equal(implementationEvents(data,[],lead.userId,new Date(+when+1),when).length,0);
+});
+
+test("mudança na previsão conserva o horário até a próxima mudança",()=>{
+  const config=setup();
+  const next=editPortfolio(config,{...config,projects:config.projects.map((p,i)=>i?p:{...p,forecast:"2027-01-01"})},false,[7],now);
+  assert.equal(next.projects[0]!.forecastChange?.at,now.toISOString());
+  assert.deepEqual(editPortfolio(next,next,false,[7]).projects[0]!.forecastChange,next.projects[0]!.forecastChange);
 });

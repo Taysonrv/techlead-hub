@@ -8,7 +8,7 @@ export function selectPopupCandidates<T extends PopupCandidate>(items:T[],shown:
 }
 
 export function implementationNotificationPath(key: string, userId: number | null) {
-  const match = /^impl:(\d+):(ticket|task):(\d+):[\w.:-]+$/.exec(key);
+  const match = /^impl:(\d+):(ticket|task|resumo):(\d+):[\w.:-]+$/.exec(key);
   if (!match || !userId || Number(match[1]) !== userId || !Number.isSafeInteger(+match[3]) || +match[3] <= 0) return null;
   return `/implantacao?${match[2]}=${match[3]}`;
 }

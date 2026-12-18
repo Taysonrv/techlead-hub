@@ -1,3 +1,4 @@
+import type { Monitoring } from "./monitoring";
 import type { Allocation } from "./goLive";
 export type Project = {
   pending?: boolean; productionOnly?: boolean;
@@ -14,6 +15,7 @@ export type TaskLink = {
   version: string | null; owner: string | null; changed: string | null; blocked: boolean; active: boolean; done: boolean;
 };
 export type Ticket = RecordBase & {
+  lastMovement?: string; department?: string | null; reopened?: string | null;
   adjustment: "Adequação" | "Melhoria" | "A classificar" | null; taskLinks: TaskLink[]; taskType: string | null;
   sourceClient?: string | null; subject: string; squad: string | null; status: string; category: string | null; urgency: string | null;
   team: boolean; currentTeam: boolean; support: boolean; development: boolean; critical: boolean;
@@ -23,9 +25,9 @@ export type Ticket = RecordBase & {
 };
 export type Task = RecordBase & {
   completed: string | null;
-  title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
+  viaTicket?: number; title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
 };
-export type Data = { recipients: {id:number; name:string}[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
+export type Data = { monitoring?: Monitoring; recipients: {id:number; name:string}[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
 export const formatDate = (day?: string | null) => day ? day.split("-").reverse().join("/") : "—";
 export const short = (client: string) => client.includes("COOPERATIVA AGROPECUARIA COMAG") ? "COMAG" : client.split(" - ")[0];
 export const norm = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
@@ -60,8 +62,28 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
   const backlog = tickets.filter(t => t.open);
   const ids = new Set(tickets.map(t => t.id));
   const adjustments = matching.filter(t => t.adjustment && (ids.has(t.id) || t.development));
-  const tasks = data.tasks.filter(t => visible(t) && (t.linked.some(id => ids.has(id))
-    || (f.scope === "Carteira" && !f.person && (t.active || inside(t.created) || inside(t.completed)))));
+  // Uma linha por projeto e ID. Vínculos compartilhados mostram só o andamento autorizado.
+  const authorized = new Map<string,Task>();
+  const taskKey = (client: string,id: number) => JSON.stringify([client,id]);
+  for (const task of data.tasks) {
+    if (visible(task) && (task.linked.some(id => ids.has(id)) ||
+      (f.scope === "Carteira" && !f.person && (task.active || inside(task.created) || inside(task.completed)))))
+      authorized.set(taskKey(task.client,task.id), task);
+  }
+  for (const t of matching) for (const link of t.taskLinks ?? []) {
+    if (link.source !== "Azure DevOps" || (!ids.has(t.id) && !link.active && !inside(link.created ?? null) && !inside(link.completed ?? null))) continue;
+    const key = taskKey(t.client,link.id);
+    const prior = authorized.get(key);
+    if (prior) {
+      if (prior.viaTicket && !prior.linked.includes(t.id)) prior.linked.push(t.id);
+      continue;
+    }
+    authorized.set(key, { id: link.id, client: t.client, phase: t.phase, viaTicket: t.id, linked: [t.id],
+      title: "Andamento pelo ticket #" + t.id, owner: link.owner, state: link.state || "Sem status",
+      active: link.active, blocked: link.blocked, version: link.version, type: link.type || "Sem tipo",
+      created: link.created || "", completed: link.completed ?? null });
+  }
+  const tasks = [...authorized.values()];
   const summaries = projects.map(p => {
     const rows = backlog.filter(t => t.client === p.client);
     const pending = tasks.filter(t => t.client === p.client && t.active);
@@ -76,7 +98,7 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
     (inside(link.created) || inside(link.completed ?? null)) ? [{
       id: link.id, created: link.created, completed: link.completed, state: link.state || "",
     }] : []));
-  return { summaries, tickets, opened, solved, backlog, tasks, adjustments, linkedCorrections };
+  return { summaries, tickets, opened, solved, backlog, tasks, adjustments, linkedCorrections, matching };
 }
 export function results(rows: Ticket[]) {
   const measured = rows.filter(t => t.sla === "within" || t.sla === "outside");
@@ -187,7 +209,7 @@ export function readRoster(source: string, projects: Project[]): RosterEntry[] {
 
 type ChartPoint = {
   key: string; label: string; opened: number; solved: number; corrections: number; completed: number;
-  adaptations: number; improvements: number; measured: number; within: number; sla: number | null;
+  adaptations: number; improvements: number; unclassified: number; measured: number; within: number; sla: number | null;
 };
 export function implementationSeries(from: string, to: string, view: ReturnType<typeof selectPortfolio>) {
   const start = new Date(from + "T00:00:00Z");
@@ -201,7 +223,7 @@ export function implementationSeries(from: string, to: string, view: ReturnType<
     const label = daily ? key.slice(5).split("-").reverse().join("/")
       : start.toLocaleString("pt-BR", { month: "short", timeZone: "UTC" }).replace(".", "") + "/" + key.slice(2,4);
     buckets.set(key, { key, label, opened: 0, solved: 0, corrections: 0, completed: 0,
-      adaptations: 0, improvements: 0, measured: 0, within: 0, sla: null });
+      adaptations: 0, improvements: 0, unclassified: 0, measured: 0, within: 0, sla: null });
     if (daily) start.setUTCDate(start.getUTCDate() + 1);
     else start.setUTCMonth(start.getUTCMonth() + 1);
   }
@@ -212,6 +234,7 @@ export function implementationSeries(from: string, to: string, view: ReturnType<
     point.opened++;
     if (t.adjustment === "Adequação") point.adaptations++;
     if (t.adjustment === "Melhoria") point.improvements++;
+    if (t.adjustment === "A classificar") point.unclassified++;
   }
   for (const t of view.solved) {
     const point = find(t.completed);

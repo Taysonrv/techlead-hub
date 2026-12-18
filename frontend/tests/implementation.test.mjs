@@ -137,3 +137,40 @@ test("a notificação abre apenas o ticket ou a tarefa do usuário correto",asyn
   assert.equal(path("impl:7:ticket:88:open",8),null);
   assert.equal(path("impl:7:task:91:/admin",7),null);
 });
+
+test("bloqueio compartilhado entra no projeto e na lista uma vez, com abertura pelo ticket", async()=>{
+  const link = {id:400,source:"Azure DevOps",active:true,blocked:true,state:"Em análise",type:"Evolução",created:"2026-11-22"};
+  const tickets = [1,2].map(id=>({...base,id,open:true,taskLinks:[link]}));
+  const v = selectPortfolio({...data,tickets,tasks:[]},filters,1);
+  assert.equal(v.tasks.length,1);
+  assert.equal(v.tasks[0].viaTicket,1);
+  assert.deepEqual(v.tasks[0].linked,[1,2]);
+  assert.equal(v.summaries[0].pending.length,1);
+  assert.ok(v.summaries[0].atRisk);
+  const {implementationSeries}=await import("../src/pages/implementation/portfolio.ts");
+  const adjusted={...tickets[0],created:"2026-12-02",adjustment:"A classificar"};
+  const chart=implementationSeries(filters.from,filters.to,{...v,opened:[adjusted]});
+  assert.equal(chart.points[1].unclassified,1);
+});
+
+test("saúde, janelas consecutivas e estabilização usam datas de Brasília e permissão de produção",async()=>{
+  const {health,defaultRules,weekly,stabilization,taskStage}=await import("../src/pages/implementation/monitoring.ts");
+  const project={...data.config.projects[0],forecast:"2026-12-20"};
+  assert.equal(health(project,[{open:true}],[],data.today,[],defaultRules).level,"Crítico");
+  assert.equal(health(project,[],[],data.today,[],defaultRules).level,"Normal");
+  assert.equal(health(project,[{open:true}],[],data.today,[],{...defaultRules,criticalDays:2}).level,"Atenção");
+  const delivery={kind:"delivery",client:"CAMP",task:2,version:"1",changes:[{status:"Homologada"}]};
+  assert.equal(taskStage({client:"CAMP",id:2,version:"2",state:"Concluído"},[delivery]),"Versão informada");
+  assert.equal(taskStage({client:"CAMP",id:2,version:"1",state:"Concluído"},[delivery]),"Homologada");
+  assert.deepEqual(weekly([{created:"2026-12-10",completed:"2026-12-17"},{created:"2026-12-11"}],data.today).map(w=>w.balance),[0,1]);
+  const incoming={...data,config:{projects:[{...project,live:"2026-12-01"}]},tickets:[0,6,7].map((i)=>({...base,id:i,phase:"production",created:"2026-12-0"+(i+1)}))};
+  assert.equal(stabilization(incoming,filters,1,7,selectPortfolio).length,0);
+  assert.equal(stabilization({...incoming,production:true},filters,1,7,selectPortfolio)[0].count,2);
+});
+
+test("exportação da reunião mantém texto literal e não gera fórmulas",async()=>{
+  const {workbook}=await import("../src/pages/implementation/meeting.ts");
+  const text=workbook([{name:"Teste",headers:["Cliente","Tickets"],rows:[["=A1&B1<item>",3]]}]);
+  assert.match(text,/ss:Type="String">=A1&amp;B1&lt;item&gt;/);
+  assert.doesNotMatch(text,/ss:Formula/);
+});

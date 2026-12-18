@@ -10,6 +10,8 @@ import { aliareColors as colors } from "../../theme/theme";
 import { ImplementationHeader } from "./ImplementationHeader";
 import { api, getApiErrorMessage } from "../../services/api";
 import { useAuth } from "../../context/AuthContext";
+import { ProjectMonitor, SourceHealth } from "./ProjectMonitor";
+import { monitor, type Monitoring } from "./monitoring";
 import { ResultCharts } from "./ResultCharts";
 import { GoLiveDialog } from "./GoLiveDialog";
 import { ProjectEditor } from "./ProjectEditor";
@@ -17,8 +19,8 @@ import { GridTable, RecordDrawer, TaskProgress, TitleCell } from "./Records";
 import { categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
 
 const adjustmentTab = 6;
-const tabs = [[0, "Visão geral"], [1, "Atendimentos"], [adjustmentTab, "Adequações e melhorias"],
-  [2, "Consultores"], [3, "Tasks"], [4, "Riscos e qualidade"], [5, "Resultados"]] as const;
+const tabs = [[0, "Visão geral"], [7, "Plano de ação"], [8, "Entregas"], [1, "Atendimentos"], [adjustmentTab, "Adequações e melhorias"],
+  [2, "Consultores"], [3, "Tasks"], [4, "Riscos e qualidade"], [5, "Resultados"], [9, "Estabilização"]] as const;
 const metrics = { gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,200px),1fr))",
   "@container (min-width: 480px)": { gridTemplateColumns: "repeat(2,minmax(0,1fr))" },
   "@container (min-width: 930px)": { gridTemplateColumns: "repeat(4,minmax(0,1fr))" } };
@@ -35,8 +37,11 @@ export default function Implementation() {
     setLoading(true);
     setError("");
     try {
-      const res = await api.get<Data>("/implementation", { signal });
-      if (!signal?.aborted) { setData(res.data); setLoadedKey(location.key); }
+      const [res, monitoring] = await Promise.all([
+        api.get<Data>("/implementation", { signal }),
+        api.get<Monitoring>("/implementation/monitoring",{ signal }).catch(()=>null),
+      ]);
+      if (!signal?.aborted) { setData({...res.data, monitoring: monitoring?.data}); setLoadedKey(location.key); }
     } catch (e) {
       if (!signal?.aborted) {
         setData(undefined);
@@ -69,6 +74,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const [category, setCategory] = useState("");
   const [ticketStatus, setTicketStatus] = useState("");
   const [linkFilter, setLinkFilter] = useState("Todas");
+  const [activeOnly, setActiveOnly] = useState(false);
   const [taskType, setTaskType] = useState("");
   const [showSchedule, setShowSchedule] = useState(false);
   const [editor, setEditor] = useState<Project | "new" | "teams" | null>(null);
@@ -79,6 +85,10 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   useEffect(() => {
     if (busy || openedAlert === location.key) return;
     const query = new URLSearchParams(location.search);
+    if (query.has("resumo")) {
+      setTab(0); setRecord(null); setOpenedAlert(location.key);
+      return;
+    }
     const type = query.has("ticket") ? "ticket" : "task";
     const id = Number(query.get(type));
     if (!Number.isSafeInteger(id) || id <= 0) return;
@@ -101,15 +111,26 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
     setLinkFilter("Todas");
     setQuery("");
     setGroup("Todos");
+    setActiveOnly(false);
     setTaskType("");
   };
   const update = (patch: Partial<Filter>) => {
+    if (patch.phase && patch.phase !== filters.phase && (tab === 7 || tab === 9)) setTab(0);
     setFilters({ ...filters, ...patch });
     setShowAllMonths(false);
     clearSearch();
   };
   const view = selectPortfolio(data, filters, user);
-  const { tickets, tasks, backlog, solved, summaries, opened } = view;
+  const { tickets, tasks, backlog, solved, opened } = view;
+  const report = monitor(data,view,filters);
+  const summaries = report.projects.map(s=>({...s,atRisk:s.level==="Crítico" || s.level==="Atenção"}));
+  const openRecord = (r: Task | Ticket) => {
+    if ("viaTicket" in r && r.viaTicket) setRecord(data.tickets.find(t=>t.id===r.viaTicket && t.client===r.client) ?? null);
+    else setRecord(r);
+  };
+  const panel = <ProjectMonitor key={JSON.stringify([tab,filters.phase,filters.client,filters.person,filters.scope,filters.from,filters.to])}
+    {...{report,data,view,user,canEdit,refresh,tab,filters}} open={openRecord}
+    navigate={(value,client)=>{update({client:client || ""});setTab(value);}} />;
   const score = results(solved);
   const active = summaries.filter(s => !s.p.pending && !s.p.live && (!s.p.start || s.p.start <= today));
   const flagged = summaries.filter(s => s.atRisk);
@@ -125,7 +146,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const candidates = source.filter(t => (nature === "Todas" || t.adjustment === nature)
     && (!category || categoryOf(t) === category) && (!activeStatus || statusOf(t) === activeStatus) && matchesRecord(t, query));
   const rows = candidates.filter(t => groups[group](t) && taskFilters[linkFilter](t));
-  const work = tasks.filter(t => (!taskType || t.type === taskType) && matchesRecord(t, query));
+  const work = tasks.filter(t => (!activeOnly || t.active) && (!taskType || t.type === taskType) && matchesRecord(t, query));
   const inspect = (name: string, patch?: Partial<Filter>) => {
     update(patch || {});
     setGroup(name);
@@ -176,7 +197,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         <LinearProgress sx={{ width: 64 }} variant="determinate" value={p.progress} /> <span>{p.progress}%</span>
       </Stack>,
       <Button key="open" size="small" onClick={() => inspect("Em aberto", { client: p.client })}>{pending.length}</Button>,
-      <Button key="tasks" size="small" onClick={() => { update({ client: p.client }); setTab(3); }}>{items.length}</Button>,
+      <Button key="tasks" size="small" onClick={() => { update({ client: p.client }); setActiveOnly(true); setTab(3); }}>{items.length}</Button>,
       <Chip key="risk" sx={{ maxWidth: 215, height: "auto", "& .MuiChip-label": { py: .5, whiteSpace: "normal" } }} size="small" variant="outlined" color={atRisk ? "warning" : "default"} label={p.productionOnly ? "Produção" : p.pending ? "A confirmar" : p.live ? (filters.phase === "production" ? "Produção" : "Histórico") : reasons.join(" · ") || (p.forecast ? "Sem alerta" : "Sem previsão")} />,
       <Stack key="team" sx={{ maxWidth: 320, whiteSpace: "normal", minWidth: 160 }}>
         {canEdit && !p.productionOnly && <Button size="small" disabled={busy} sx={{ alignSelf: "start" }} onClick={() => setEditor(p)}>Editar projeto</Button>}
@@ -204,6 +225,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   return <Stack sx={{ minWidth: 0, width: "100%", gap: 1.75, containerType: "inline-size", "& > :first-of-type": { mb: 0 } }}>
     <ImplementationHeader {...{ filters, options, people, data, admin, canEdit, busy, valid, update, refresh, download }}
       reset={() => update(initial)} schedule={() => setShowSchedule(true)} edit={setEditor} />
+    <SourceHealth data={data} />
     {busy && <LinearProgress />}
     {unavailable && <Alert severity="info" onClose={() => setUnavailable(false)}>O registro deste aviso não está mais disponível na sua carteira.</Alert>}
     {!config.projects.length ? <Alert severity="info">Nenhum projeto vinculado ao seu usuário. A administração pode adicionar seu nome em Editar projeto.</Alert>
@@ -211,8 +233,12 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       <Box sx={{ borderBottom: 1, borderColor: "divider", minWidth: 0 }}>
         <Tabs aria-label="Seções da Central de Implantação" value={tab} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
           sx={{ "& .MuiTab-root": { px: 1.6, minWidth: 0, textTransform: "none", whiteSpace: "nowrap", maxWidth: "none" } }}
-          onChange={(_, value) => { setTab(value); clearSearch(); }}>
-          {tabs.map(([index, label]) => <Tab key={index} value={index} label={<Box component="span" sx={{ ...row, flexWrap: "nowrap" }}>
+          onChange={(_, value) => {
+            if (value === 9 && filters.phase !== "production") update({phase:"production",client:"",person:0});
+            if (value === 7 && filters.phase !== "implementation") update({phase:"implementation",client:"",person:0});
+            setTab(value); clearSearch();
+          }}>
+          {tabs.filter(([id])=>(id!==7 || !!data.monitoring?.plan || tab===7) && (id!==9 || data.production)).map(([index, label]) => <Tab key={index} value={index} label={<Box component="span" sx={{ ...row, flexWrap: "nowrap" }}>
             {label}
             {index === adjustmentTab && <Chip component="span" label={view.adjustments.length} size="small" sx={{ height: 20 }} />}
             {index === 2 && partial && <Tooltip title={mapping}><WarningAmberRounded aria-label="Mapeamento parcial" color="warning" sx={{ fontSize: 17 }} /></Tooltip>}
@@ -222,10 +248,12 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
           </Box>} />)}
         </Tabs>
       </Box>
+      {[7,8,9].includes(tab) && panel}
       {tab === 0 && <>
         <KpiGrid sx={metrics}>
           {cards.map(card => <KpiCard key={card.title} density="compact" {...card} />)}
         </KpiGrid>
+        {panel}
         <ExecutiveSection compact title="Atendimentos por categoria e status" icon={<BarChartRounded />} accent={colors.green}
           subtitle={`${matrix.total} ${matrix.total === 1 ? "ticket único" : "tickets únicos"} · Selecione uma quantidade para abrir a lista.`}
           action={<SectionInfo title="Inclui aberturas e soluções do período e pendências anteriores. Cada ticket conta uma vez." />}>
@@ -261,6 +289,8 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         </TextField> : <TextField select size="small" label="Tipo de task" value={taskType || "*"} sx={{ minWidth: 180 }} onChange={e => setTaskType(e.target.value === "*" ? "" : e.target.value)}>
           <MenuItem value="*">Todos</MenuItem>{["Correção Clientes", "Evolução", "APOIO"].map(k => <MenuItem key={k} value={k}>{k}</MenuItem>)}
         </TextField>}
+        {tab === 3 && <TextField select size="small" label="Atividade" value={activeOnly ? "active" : "all"}
+          onChange={e=>setActiveOnly(e.target.value==="active")}><MenuItem value="all">Todas</MenuItem><MenuItem value="active">Somente ativas</MenuItem></TextField>}
         {tab === 1 && <TextField select size="small" label="Categoria" value={category || "*"} sx={{ minWidth: 150 }}
           onChange={e => setCategory(e.target.value === "*" ? "" : e.target.value)}>
           <MenuItem value="*">Todas</MenuItem>{matrix.rows.map(r => <MenuItem key={r.category} value={r.category}>{r.category}</MenuItem>)}
@@ -299,7 +329,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
           })} />
       </ExecutiveSection>}
       {tab === 3 && <GridTable labels={["Task e título", "Tipo", "Status", "Responsável", "Abertura", "Versão", "Tickets"]}
-        rows={work.map(t => ({ id: t.id, cells: [<TitleCell key="task" record={t} select={setRecord} />, t.type,
+        rows={work.map(t => ({ id: t.client+":"+t.id, cells: [<TitleCell key="task" record={t} select={openRecord} />, t.type,
           <Chip key="state" size="small" variant="outlined" color={t.blocked ? "error" : t.active ? "info" : t.completed ? "success" : "default"} label={t.state || "Sem status"} />,
           <Typography key="owner" variant="body2" sx={{ minWidth: 130, maxWidth: 220, whiteSpace: "normal" }}>{t.owner || "—"}</Typography>,
           formatDate(t.created), t.version, t.linked.length] }))} />}
@@ -310,7 +340,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
           {projectTable(true)}
         <Box sx={row}>{["Críticos", "Vencidos", "Dados incompletos"].map(k => <Button variant="outlined" key={k} onClick={() => inspect(k)}>{k} · {tickets.filter(groups[k]).length}</Button>)}</Box>
         <Typography variant="body2">Verificamos responsável e categoria. Nos finalizados, verificamos também causa e data de solução.</Typography>
-        {tasks.filter(t => t.blocked).map(t => <Alert severity="warning" key={t.id} action={<Button onClick={() => setRecord(t)}>Abrir</Button>}>Task bloqueada · #{t.id} · {t.title}</Alert>)}
+        {tasks.filter(t => t.blocked).map(t => <Alert severity="warning" key={t.client+":"+t.id} action={<Button onClick={() => openRecord(t)}>Abrir</Button>}>Task bloqueada · #{t.id} · {t.title}</Alert>)}
         </Stack>
       </ExecutiveSection>}
       {tab === 5 && <Stack spacing={1.75}>
@@ -330,6 +360,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
           <KpiCard density="compact" title="Tempo médio" value={score.average} subtitle={`${score.timed} medições`} accent={colors.cyan} info="Tempo corrido entre a abertura e a solução ou o fechamento." />
           <KpiCard density="compact" {...slaCard} info="Selecione para investigar soluções fora do prazo. O SLA considera apenas tickets com medição." onClick={() => inspect("SLA fora do prazo")} />
         </KpiGrid>
+        {panel}
         <ResultCharts view={view} from={filters.from} to={filters.to} onClient={client => inspect("Em aberto", {client})} />
       </Stack>}
       {(tab === 0 || tab === 5) && <ExecutiveSection compact title="Evolução mensal" icon={<QueryStatsRounded />}

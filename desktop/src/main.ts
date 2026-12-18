@@ -872,7 +872,7 @@ function registerIpcHandlers() {
       mainWindow.show();
       mainWindow.focus();
       // Forward only scoped keys. The renderer checks the signed-in user and resolves the target.
-      if ((/^chat-message:\d+:\d+:\d+$/.test(key) || /^impl:\d+:(ticket|task):\d+:[\w.:-]+$/.test(key)) && mainWindow.webContents === event.sender) {
+      if ((/^chat-message:\d+:\d+:\d+$/.test(key) || /^impl:\d+:(ticket|task|resumo):\d+:[\w.:-]+$/.test(key)) && mainWindow.webContents === event.sender) {
         mainWindow.webContents.send("notifications:open-chat", key);
       }
     });

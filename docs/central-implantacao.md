@@ -85,3 +85,14 @@ Em **Central de Implantação → Escala de go-live**, a liderança e os adminis
 - Nomes descritivos não são identidades do Hub ou do Movidesk. Concessão de acesso, participação em indicadores e confirmação de virada seguem as regras dos cadastros correspondentes.
 
 A carteira reconhece COOPERMUTUM e a grafia COPERMUTUM como um único cliente. Ao atualizar uma carteira anterior sem o cliente, a Central inclui o projeto e aproveita a previsão completa da escala SIMER, se disponível. A frente AGROSYS continua somente no planejamento. A inclusão não concede acesso a consultores nem confirma a entrada em produção.
+
+## Piloto 2.1.0-rc.17
+
+- Na visão geral, confira as últimas sincronizações concluídas do Movidesk e do Azure. O botão Atualizar relê o banco. Uma fonte atrasada exige conferir a sincronização antes da reunião. Os limites iniciais são 120 minutos de defasagem, 48 horas sem movimento, 4 horas para o SLA e janelas de atenção e crítica de 15 e 3 dias até a virada. A liderança e o administrador podem ajustá-los.
+- Em **Plano de ação**, registre responsável, prazo e vínculo opcional com ticket ou tarefa. A alteração alimenta o histórico. Se outra pessoa já tiver salvo, atualize a Central e confira os dados antes de repetir a edição.
+- Em **Entregas**, a versão encontrada indica uma entrega técnica. Registre o resultado da homologação e a validação do cliente separadamente para cada projeto. Uma tarefa compartilhada pode ter decisões diferentes em cada cliente. Os registros ficam no Hub e não alteram Movidesk nem Azure.
+- Em **Resultados**, compare as duas semanas que terminam na data final selecionada. Confira pendências por idade e setor, reaberturas e adequações ainda sem classificação. Para a reunião, exporte Excel XML ou use a impressão para salvar em PDF. O CSV para o Monday é uma importação manual.
+- **Estabilização** usa a entrada efetiva em produção e requer acesso à produção. Escolha 7, 15, 30, 60 ou 90 dias. A janela termina, no máximo, hoje.
+- Configure o destinatário exclusivo em **Mais ações → Equipes**. Confira no sino os avisos de abertura, impedimento, mudança de prazo, versão e go-live. Os resumos diário e semanal (segunda-feira) têm referência às 8h de Brasília e dependem da atualização dos avisos no Hub. Para receber avisos na área de trabalho, mantenha o aplicativo em execução, inclusive na bandeja.
+
+Antes da distribuição, valide em Windows com uma base de homologação. Compare os totais com as origens, confira uma tarefa bloqueada da COOPERMUTUM aberta em nome da SIAGRI e uma entrega compartilhada entre dois projetos. Teste a validação em apenas um deles. Confira a ausência de alertas exclusivos na conta de outro usuário e o acesso restrito de um consultor. Mantenha o piloto separado do canal geral até o aceite.

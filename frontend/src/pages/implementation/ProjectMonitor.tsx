@@ -1,0 +1,160 @@
+import { useState } from "react";
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, GlobalStyles, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { AssignmentOutlined, FlagOutlined, InsightsOutlined } from "@mui/icons-material";
+import { ExecutiveSection } from "../../components/ExecutiveSection";
+import { SectionInfo } from "../../components/SectionInfo";
+import { GridTable } from "./Records";
+import { formatDate, selectPortfolio, short, type Data, type Filter, type Task, type Ticket } from "./portfolio";
+import { getEntry, latest, pending, stabilization, taskStage, type Report, type View } from "./monitoring";
+import { meetingSheets, workbook } from "./meeting";
+import { PlanDialog, type Edit } from "./PlanDialog";
+
+type Props = {
+  report: Report; data: Data; filters: Filter; view: View; user: number; canEdit: boolean;
+  refresh: () => void; open: (t: Ticket | Task) => void; tab: number;
+  navigate: (tab: number, project?: string) => void;
+};
+const flex = {display:"flex",alignItems:"center",gap:1,flexWrap:"wrap"} as const;
+const wrap = {minWidth:155,maxWidth:275,whiteSpace:"normal",overflowWrap:"anywhere"} as const;
+const severity = (s:string) => s==="Crítico" ? "error" : s==="Atenção" ? "warning" : s==="Normal" ? "success" : "default";
+
+export function SourceHealth({ data }: {data: Data}) {
+  const m = data.monitoring;
+  if (!m) return <Alert severity="warning">Não foi possível verificar as fontes e o plano de ação. Atualize a Central.</Alert>;
+  const stale = (date:string|null) => !date || Date.parse(data.asOf)-Date.parse(date) > (m.plan?.rules.staleMinutes ?? 120)*60000;
+  const old = stale(m.movidesk)||stale(m.azure);
+  const format = (date:string|null) => date ? new Date(date).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"}) : "sem registro";
+  return <Box sx={{...flex, color: old?"warning.main":"text.secondary"}}>
+    <Typography variant="caption" sx={{fontWeight:700}}>{old?"Confira a sincronização":"Última sincronização concluída"}</Typography>
+    <Typography variant="caption">Movidesk · {format(m.movidesk)}　 Azure · {format(m.azure)}</Typography>
+    <SectionInfo title="Horários de Brasília. Atualizar consulta o banco do Hub. Uma fonte sem registro ou acima do limite pode estar desatualizada." />
+  </Box>;
+}
+
+export function ProjectMonitor({report, data, filters, view, user, canEdit, refresh, open, tab, navigate}:Props) {
+  const [edit,setEdit] = useState<Edit|null>(null);
+  const [meeting,setMeeting] = useState(false);
+  const [days,setDays] = useState(30);
+  const [stage,setStage] = useState("");
+  const [showClosed,setShowClosed] = useState(false);
+  const [list,setList] = useState<{title:string;rows:Ticket[]}|null>(null);
+  const plan = data.monitoring?.plan;
+  const implementation = filters.phase==="implementation";
+  const write = canEdit && !!plan && implementation;
+  const projects = report.projects.filter(r=>!implementation || !r.p.live);
+  const tasks = view.tasks.filter(t=>!stage || taskStage(t,report.selected)===stage);
+  const entries = report.selected.filter(e=>showClosed || pending(e)).sort((a,b)=>latest(a).due.localeCompare(latest(b).due));
+  const sheets = meeting ? meetingSheets(data,filters,view,report) : [];
+  function exportSheet() {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([workbook(sheets)],{type:"application/vnd.ms-excel;charset=utf-8"}));
+    a.download = "reuniao-simer-"+data.today+".xml";
+    a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+  }
+  const selectList = (title:string,rows:Ticket[]) => <Button key={title} size="small" variant="outlined" disabled={!rows.length}
+    onClick={()=>setList({title,rows})}>{title} · {rows.length}</Button>;
+  const [week,prior] = report.weekly;
+  return <>
+    {tab===0 && <ExecutiveSection compact title={implementation?"Saúde dos projetos":"Acompanhamento da produção"} icon={<FlagOutlined />}
+      subtitle={implementation?"Situação atual dos projetos selecionados. Selecione o nome para ver as entregas.":"Atendimentos após a entrada em produção."}
+      action={<Box sx={flex}>
+        {write && <Button size="small" onClick={()=>setEdit({kind:"rules"})}>Critérios</Button>}
+        <Button size="small" variant="outlined" onClick={()=>setMeeting(true)}>Relatório da reunião</Button>
+      </Box>}>
+      <GridTable labels={["Projeto","Saúde","Go-live","Abertos","Críticos","Bloqueios","Pendências","Consultores"]}
+        rows={projects.map(r=>({id:r.p.client,cells:[
+          <Button key="project" onClick={()=>navigate(8,r.p.client)} sx={{...wrap,minWidth:100,justifyContent:"start",textAlign:"left"}}>{short(r.p.client)}</Button>,
+          <Chip key="level" size="small" variant="outlined" label={r.level} color={severity(r.level)} />,
+          <Stack key="date"><strong>{formatDate(r.p.live||r.p.forecast)}</strong>
+            {!r.p.live && r.days!==null && <Typography color={r.days<=report.rules.criticalDays?"warning.main":"text.secondary"} variant="caption">
+              {r.days===0?"Hoje":r.days<0?`Atraso de ${-r.days} dia(s)`:`Em ${r.days} dia(s)`}</Typography>}</Stack>,
+          r.rows.length,r.critical,r.blocked,
+          <Stack key="risks" sx={wrap}><Typography variant="body2">{r.reasons.join(" · ")||"—"}</Typography>
+            {r.p.blocker && <Typography variant="caption" color="warning.main">{r.p.blocker}</Typography>}
+            {!!r.commitments.length && plan && <Button size="small" onClick={()=>navigate(7,r.p.client)}>{r.commitments.length} compromissos</Button>}</Stack>,
+          <Typography key="team" sx={wrap} variant="body2">{r.team.join(", ")||"Sem vínculo"}</Typography>,
+        ]}))}/>
+      <Box sx={{...flex,mt:1.25}}>
+        {selectList(`Sem movimento ≥ ${report.rules.idleHours}h`,report.idle)}
+        {selectList(`Vencem em até ${report.rules.slaHours}h`,report.due)}
+        {selectList("Reabertos no período",report.reopened)}
+        {selectList("Cancelamento com ticket aberto",view.backlog.filter(t=>t.taskLinks.some(l=>/cancel/i.test(l.state??""))))}
+        <SectionInfo title="Crítico indica ticket crítico, bloqueio, impedimento, previsão vencida ou virada na janela crítica com pendências. Atenção indica prazos vencidos ou virada próxima com pendências. Os filtros de visão e participante restringem os tickets e as tarefas. Compromissos são do projeto inteiro." />
+      </Box>
+    </ExecutiveSection>}
+    {tab===7 && <ExecutiveSection compact title="Plano de ação" icon={<AssignmentOutlined />} subtitle="Compromissos do projeto, independentemente do período dos tickets."
+      action={<Box sx={flex}>
+        <Button size="small" onClick={()=>setShowClosed(!showClosed)}>{showClosed?"Só pendentes":"Incluir encerrados"}</Button>
+        {write && <Button variant="contained" size="small" onClick={()=>setEdit({kind:"action",client:filters.client})}>Nova ação</Button>}
+      </Box>}>
+      {!plan ? <Alert severity="warning">Plano indisponível. Atualize a Central.</Alert> :
+        <GridTable labels={["Projeto","Ação ou validação","Responsável","Prazo","Situação","Vínculo","Histórico"]} rows={entries.map(e=>{
+          const last=latest(e);
+          const overdue=pending(e)&&last.due<data.today;
+          return {id:e.id,cells:[short(e.client),<Typography key="title" variant="body2" sx={wrap}>{last.title}</Typography>,
+            last.owner,<Stack key="due" sx={{color:overdue?"error.main":"text.primary"}}>{formatDate(last.due)}{overdue&&<small>Vencido</small>}</Stack>,
+            last.status,[e.ticket && "#"+e.ticket,e.task && "Tarefa "+e.task,e.version].filter(Boolean).join(" · ")||"—",
+            <Button key="edit" size="small" onClick={()=>setEdit({kind:e.kind,entry:e})}>Abrir ({e.changes.length})</Button>]};
+        })}/>}
+    </ExecutiveSection>}
+    {tab===8 && <ExecutiveSection compact title="Central de entregas" subtitle="Uma linha por projeto e tarefa. A versão é a informada na entrega do Azure. A confirmação pelo cliente é manual."
+      action={<TextField size="small" select label="Etapa da entrega" sx={{minWidth:225}} value={stage||"*"} onChange={e=>setStage(e.target.value==="*"?"":e.target.value)}>
+        <MenuItem value="*">Todas</MenuItem>
+        {[...new Set(view.tasks.map(t=>taskStage(t,report.selected)))].map(s=><MenuItem key={s} value={s}>{s}</MenuItem>)}
+      </TextField>}>
+      <GridTable labels={["Projeto","Tarefa","Tickets","Status","Versão","Etapa","Responsável","Validação"]} rows={tasks.map(t=>{
+        const entry=getEntry(report.selected,t);
+        return {id:t.client+":"+t.id,cells:[short(t.client),<Button key="item" onClick={()=>open(t)}>#{t.id}</Button>,
+          <Box key="tickets" sx={wrap}>{t.linked.map(id=>"#"+id).join(", ")||"—"}</Box>,t.state,t.version||"—",taskStage(t,report.selected),
+          entry?latest(entry).owner:t.owner,
+          t.version && (entry || write) ? <Button key="validation" onClick={()=>setEdit({kind:"delivery",task:t,entry})}>{entry?"Histórico":"Registrar"}</Button>:"—"]};
+      })}/>
+      <Box sx={{...flex,mt:1.5}}>{selectList("Sem tarefa",view.backlog.filter(t=>!t.taskLinks.length))}{selectList("Em desenvolvimento",view.backlog.filter(t=>t.development))}</Box>
+    </ExecutiveSection>}
+    {tab===9 && data.production && <ExecutiveSection compact title="Estabilização pós-go-live"
+      subtitle="Dias corridos desde a entrada efetiva, limitados a hoje. A janela substitui o período geral. Selecione Produção para escolher um cliente."
+      action={<TextField select size="small" label="Janela" value={days} onChange={e=>setDays(Number(e.target.value))} sx={{minWidth:145}}>
+        {[7,15,30,60,90].map(n=><MenuItem key={n} value={n}>{n} dias</MenuItem>)}
+      </TextField>}>
+      <GridTable labels={["Cliente","Virada","Até","Abertos na janela","Ainda abertos","Críticos atuais","Dúvidas / treinamento","Correções ativas","Suporte","Recorrência por setor e categoria"]}
+        rows={stabilization(data,filters,user,days,selectPortfolio).map(r=>({id:r.p.client,cells:[short(r.p.client),formatDate(r.p.live),formatDate(r.to),r.count,r.open,r.critical,r.training,r.corrections,r.support,<Box key="top" sx={wrap}>{r.top}</Box>]}))}/>
+    </ExecutiveSection>}
+    {tab===5 && <ExecutiveSection compact title="Movimento e pendências" icon={<InsightsOutlined />}
+      subtitle={"Duas janelas consecutivas de sete dias até "+formatDate(filters.to)+". O saldo é a diferença entre aberturas e soluções."}
+      action={<Button variant="outlined" onClick={()=>setMeeting(true)}>Relatório da reunião</Button>}>
+      <GridTable numericSummary labels={["Período","Aberturas","Soluções","Saldo"]} rows={[week,prior].map((w,i)=>({id:i,cells:[i?"7 dias anteriores":"Últimos 7 dias",w.opened,w.solved,w.balance]}))}/>
+      <Stack spacing={1} sx={{mt:1.5}}>
+        <Typography variant="subtitle2">Idade dos atendimentos em aberto</Typography>
+        <Box sx={flex}>{["Até 7 dias","8 a 15 dias","16 a 30 dias","Mais de 30 dias"].map((label,i)=><Chip key={label} label={label+" · "+report.ages[i]} size="small"/>)}</Box>
+        <Typography variant="subtitle2">Pendências por setor</Typography>
+        <Box sx={flex}>{[...report.sectors].sort((a,b)=>b[1]-a[1]).map(([s,n])=><Chip key={s} label={s+" · "+n} variant="outlined" size="small"/>)}
+          {!report.sectors.size && "Nenhuma pendência"}</Box>
+      </Stack>
+    </ExecutiveSection>}
+    {edit && plan && <PlanDialog edit={edit} data={data} canEdit={write} close={()=>setEdit(null)} refresh={refresh}/>}
+    <Dialog open={!!list} onClose={()=>setList(null)} fullWidth maxWidth="md">
+      <DialogTitle>{list?.title}</DialogTitle>
+      <DialogContent dividers><Stack>{list?.rows.map(t=><Button key={t.id} sx={{justifyContent:"start",textAlign:"left"}} onClick={()=>{setList(null);open(t);}}>#{t.id} · {short(t.client)} · {t.subject}</Button>)}</Stack></DialogContent>
+      <DialogActions><Button onClick={()=>setList(null)}>Fechar</Button></DialogActions>
+    </Dialog>
+    {meeting && <Dialog open maxWidth="lg" fullWidth onClose={()=>setMeeting(false)} className="project-meeting">
+      <GlobalStyles styles={{"@media print":{
+        "body > :not(.project-meeting), .project-meeting .MuiBackdrop-root, .project-meeting .MuiDialogActions-root":{display:"none !important"},
+        "html, body, .project-meeting, .project-meeting .MuiDialog-container, .project-meeting .MuiPaper-root, .project-meeting .MuiDialogContent-root":{
+          height:"auto !important",maxHeight:"none !important",width:"100% !important",maxWidth:"none !important",position:"static !important",
+          display:"block !important",overflow:"visible !important",margin:"0 !important",boxShadow:"none !important",background:"white !important",color:"black !important"},
+        ".project-meeting tr":{breakInside:"avoid"},".project-meeting h3":{breakAfter:"avoid"},"@page":{size:"A4 landscape",margin:"10mm"}
+      }}}/>
+      <DialogTitle>Reunião de projetos · SIMER</DialogTitle>
+      <DialogContent dividers>{sheets.map(sheet=><Box key={sheet.name} sx={{mb:2,overflowX:"auto",displayPrint:"block","@media print":{overflow:"visible"},
+        "& table":{borderCollapse:"collapse",width:"100%",tableLayout:"fixed",fontSize:12},"& th,& td":{textAlign:"left",padding:.6,borderBottom:"1px solid",borderColor:"divider",overflowWrap:"anywhere"}}}>
+        <Typography component="h3" variant="subtitle1" sx={{fontWeight:800}}>{sheet.name}</Typography>
+        <table><thead><tr>{sheet.headers.map(label=><th key={label}>{label}</th>)}</tr></thead>
+          <tbody>{sheet.rows.map((cells,i)=><tr key={i}>{cells.map((cell,j)=><td key={j}>{cell??"—"}</td>)}</tr>)}</tbody>
+        </table>
+      </Box>)}</DialogContent>
+      <DialogActions sx={{flexWrap:"wrap"}}><Button onClick={()=>setMeeting(false)}>Fechar</Button><Button onClick={exportSheet}>Excel (XML)</Button>
+        <Button variant="contained" onClick={()=>window.print()}>Imprimir / PDF</Button></DialogActions>
+    </Dialog>}
+  </>;
+}
