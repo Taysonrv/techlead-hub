@@ -258,3 +258,24 @@ test("cadastro manual da Coopermutum conserva a configuração já definida", ()
   assert.deepEqual(restored.projects.filter(item => item.client === COOPERMUTUM), [{ ...p, client: COOPERMUTUM }]);
   assert.equal(restored.schedule?.[0]?.vinculo, COOPERMUTUM);
 });
+
+test("título da matriz vincula ao projeto autorizado sem incluir outros clientes ou produtos", async t => {
+  const source = "SIAGRI SISTEMAS - RIO VERDE-GO (MATRIZ)";
+  const base = { ...ticket, client: source, ticketType: 2, ownerTeam: "Projetos", service: null, subject: "Dados | CooperMutum" };
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
+  mock(t, prisma.user, "findMany", users);
+  const query = mock(t, prisma.ticket, "findMany", [
+    base, { ...base, movideskId: 2, subject: "Importação (COOPERMUTUM)" },
+    { ...base, movideskId: 3, client: "SIAGRI SISTEMAS", subject: "copermutum" },
+    { ...base, subject: "CoopermutumExtra" }, { ...base, subject: "Outro" }, { ...base, ticketType: 1 },
+    { ...base, client: "Outra empresa" }, { ...base, subject: "Agrosys - Coopermutum" }, { ...base, service: "CLOVER" },
+  ]);
+  mock(t, prisma.azureWorkItem, "findMany", []);
+  const result = await implementationView(lead);
+  assert.deepEqual(result.tickets.map(row => row.id), [base.movideskId, 2, 3]);
+  assert.ok(result.tickets.every(row => row.client === COOPERMUTUM));
+  assert.equal(result.tickets[0]!.sourceClient, source);
+  assert.match(JSON.stringify(query.mock.calls[0]!.arguments[0]), /SIAGRI SISTEMAS/);
+  assert.deepEqual((await implementationView(consultant)).tickets, []);
+  assert.doesNotMatch(JSON.stringify(query.mock.calls[1]!.arguments[0]), /SIAGRI SISTEMAS/);
+});

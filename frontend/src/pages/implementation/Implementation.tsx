@@ -76,7 +76,10 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const history = showAllMonths && valid ? selectPortfolio(data, { ...filters, from: historyStart, to: today }, user) : null;
   const chart = history ? months(historyStart, today, history.opened, history.solved) : monthly;
   const max = Math.max(1, ...chart.flatMap(m => [m.opened, m.solved]));
-  const search = (r: Ticket | Task) => norm([r.id, r.client, r.owner, "subject" in r ? r.subject : r.title].join(" ")).includes(norm(query).replace(/^#/, ""));
+  const keyword = norm(query).replace(/^#/, "").replace(/\bcopermutum\b/g, "coopermutum");
+  const search = (r: Ticket | Task) => norm([
+    r.id, r.client, r.owner, ...("subject" in r ? [r.subject, r.sourceClient] : [r.title]),
+  ].join(" ")).replace(/\bcopermutum\b/g, "coopermutum").includes(keyword);
   const rows = (group === "Resolvidos" || group === "SLA fora do prazo" ? solved : tickets).filter(t => groups[group](t) && search(t));
   const work = tasks.filter(t => (!taskType || t.type === taskType) && search(t));
   const inspect = (name: string, patch?: Partial<Filter>) => {
@@ -91,8 +94,8 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       ...summaries.map(({ p, reasons }) => [p.client, p.stage, p.lead && names([p.lead]), names(p.consultants), p.forecast, p.live, p.progress, reasons.join(", ")]),
       [], ["Mês", "Abertos no mês", "Resolvidos", "SLA", "Cobertura", "Média"],
       ...monthly.map(m => [m.month, m.opened, m.solved, m.sla, m.coverage, m.average]),
-      [], ["Ticket", "Cliente", "Assunto", "Responsável", "Equipe", "Status", "Abertura", "Solução", "SLA", "Vencido", "Dados incompletos"],
-      ...(tab === 1 ? rows : tickets).map(t => [t.id, t.client, t.subject, t.owner, t.squad, t.status, t.created, t.completed, t.sla === "within" ? "No prazo" : t.sla === "outside" ? "Fora" : "", t.overdue ? "Sim" : "", t.missing.join(", ")]),
+      [], ["Ticket", "Cliente", "Organização de origem", "Assunto", "Responsável", "Equipe", "Status", "Abertura", "Solução", "SLA", "Vencido", "Dados incompletos"],
+      ...(tab === 1 ? rows : tickets).map(t => [t.id, t.client, t.sourceClient || t.client, t.subject, t.owner, t.squad, t.status, t.created, t.completed, t.sla === "within" ? "No prazo" : t.sla === "outside" ? "Fora" : "", t.overdue ? "Sim" : "", t.missing.join(", ")]),
       [], ["Task", "Tipo", "Cliente", "Título", "Responsável", "Situação", "Versão", "Tickets"],
       ...(tab === 3 ? work : tasks).map(t => [t.id, t.type, t.client, t.title, t.owner, t.state, t.version, t.linked.join(", ")]),
     ];
@@ -168,7 +171,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         <Typography variant="caption" sx={{ flex: 1, minWidth: 200 }} color="text.secondary">
           {filters.scope === "Equipe" ? "Equipe atual, histórico, abertura ou ação de integrante vinculado."
             : filters.scope === "Compartilhados" ? "Participação da Implantação com Suporte atual ou task ativa."
-            : filters.scope === "Minha operação" ? "Atendimentos sob sua responsabilidade atual." : "Todos os tickets públicos identificados como SIMER nos projetos selecionados."}
+            : filters.scope === "Minha operação" ? "Atendimentos sob sua responsabilidade atual." : "Tickets públicos dos projetos selecionados. Para a Coopermutum, inclui chamados da SIAGRI SISTEMAS identificados pelo título."}
           {" "}O período seleciona aberturas e soluções. Pendências atuais incluem meses anteriores.
         </Typography>
         <Button size="small" onClick={() => update({ from: today.slice(0, 4) + "-01-01", to: today })}>Este ano</Button>
@@ -200,7 +203,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         {projectTable(false)}
       </>}
       {(tab === 1 || tab === 3) && <Box sx={row}>
-        <TextField size="small" label="Buscar por ID, título ou responsável" value={query} onChange={e => setQuery(e.target.value)} sx={{ flex: 1, minWidth: 200 }} />
+        <TextField size="small" label="Buscar por ID, título, palavra ou responsável" value={query} onChange={e => setQuery(e.target.value)} sx={{ flex: 1, minWidth: 200 }} />
         {tab === 1 ? <TextField select size="small" label="Atendimentos" value={group} sx={{ minWidth: 190 }} onChange={e => setGroup(e.target.value)}>
           {Object.keys(groups).map(k => <MenuItem key={k} value={k}>{k}</MenuItem>)}
         </TextField> : <TextField select size="small" label="Tipo de task" value={taskType || "*"} sx={{ minWidth: 180 }} onChange={e => setTaskType(e.target.value === "*" ? "" : e.target.value)}>

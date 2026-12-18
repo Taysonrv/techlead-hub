@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { canBrowseImplementation, editPortfolio, initialPortfolio, restorePortfolio, phaseAt, reject, scoped, visiblePortfolio, type Access, type Portfolio } from "../domain/Implementation";
-import { applyProjectScope, isSimerOperationalTeam, OPERATIONAL_SCOPE_START, portfolioNames, resolveSimerClient, SIMER_EXCLUDED_PRODUCTS } from "../domain/OperationalScope";
+import { COOPERMUTUM, coopermutumSubjectScope, isCoopermutumSubject, applyProjectScope, isSimerOperationalTeam, OPERATIONAL_SCOPE_START, portfolioNames, resolveSimerClient, SIMER_EXCLUDED_PRODUCTS } from "../domain/OperationalScope";
 import { AZURE_PRODUCTIVITY_TYPES } from "../domain/AzureProductivityRules";
 import { normalizeOperationalText as norm } from "../domain/OperationalLifecycleRules";
 import { hasQualityField, qualityTaskActive, qualityTicketFinalized, qualityTicketOpen } from "../domain/OperationalQualityEvidence";
@@ -46,7 +46,7 @@ export async function savePortfolio(user: Access, input: Portfolio) {
 }
 
 const ticketSelect = {
-  movideskId: true, client: true, subject: true, owner: true, ownerTeam: true, createdBy: true,
+  movideskId: true, ticketType: true, client: true, subject: true, owner: true, ownerTeam: true, createdBy: true,
   category: true, cause: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
   status: true, baseStatus: true, urgency: true, createdDate: true, resolvedDate: true, closedDate: true,
   dueDate: true, slaSolutionDueDate: true, slaPaused: true, solutionSlaIndicator: true, taskNumber: true,
@@ -62,13 +62,15 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
   const names = users.filter(m => config.projects.some(p => p.consultants.includes(m.id) || p.lead === m.id))
     .map(m => ({ id: m.id, key: nameKey(m.movideskOwnerName || m.name) }));
   return rows.flatMap(t => {
-    const project = projects.get(resolveSimerClient(t.client) ?? "");
+    const byTitle = t.ticketType === 2 && isCoopermutumSubject(t.client, t.subject);
+    const project = projects.get(byTitle ? COOPERMUTUM : resolveSimerClient(t.client) ?? "");
     if (!project) return [];
     const phase = phaseAt(project, t.createdDate);
     if (!phase || (phase === "production" && !production)) return [];
     const product = [t.service, t.serviceFirstLevel, t.serviceSecondLevel, t.serviceThirdLevel, t.ownerTeam].map(nameKey).join(" ");
-    if (/\bagrosys\b/.test(product)) return [];
-    if (SIMER_EXCLUDED_PRODUCTS.some(p => product.includes(norm(p))) || !/\bsimer\b/.test(product)) return [];
+    const evidence = byTitle ? product + " " + nameKey(t.subject) : product;
+    if (/\bagrosys\b/.test(evidence) || SIMER_EXCLUDED_PRODUCTS.some(p => evidence.includes(norm(p)))) return [];
+    if (!byTitle && !/\bsimer\b/.test(product)) return [];
     const participants = new Set([t.owner, t.createdBy, ...t.ownerHistories.map(o => o.ownerName), ...t.actions.map(a => a.createdByName)].map(nameKey));
     const people = names.filter(m => (project.consultants.includes(m.id) || project.lead === m.id) && m.key && participants.has(m.key));
     const currentTeam = teams.has(nameKey(t.ownerTeam));
@@ -83,7 +85,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
       solved && !hasQualityField(t.cause, "cause") && "Causa", solved && !completed && "Data da solução",
     ].filter(Boolean);
     return [{
-      id: t.movideskId, client: project.client, subject: t.subject, owner: t.owner, squad: t.ownerTeam,
+      id: t.movideskId, client: project.client, sourceClient: byTitle ? t.client : null, subject: t.subject, owner: t.owner, squad: t.ownerTeam,
       phase, team, currentTeam, support, participants: people.map(m => m.id),
       assigned: people.filter(m => m.key === nameKey(t.owner)).map(m => m.id),
       status: t.status, urgency: t.urgency, category: t.category, open, solved, missing,
@@ -142,13 +144,16 @@ export async function implementationView(user: Access) {
       gte: start && start > OPERATIONAL_SCOPE_START ? start : OPERATIONAL_SCOPE_START,
       ...(!production && p.live ? { lt: coordinationDateBoundary(p.live)! } : {}),
     };
-    return { client: { in: portfolioNames(p.client), mode: "insensitive" as const }, dates };
+    return { project: p.client, client: { in: portfolioNames(p.client), mode: "insensitive" as const }, dates };
   });
+  const ticketScopes: Prisma.TicketWhereInput[] = scopes.map(({ client, dates }) => ({ client, createdDate: dates }));
+  const coop = scopes.find(scope => scope.project === COOPERMUTUM);
+  if (coop) ticketScopes.push({ ...coopermutumSubjectScope(), createdDate: coop.dates });
   const [all, rows, items] = await Promise.all([
     members(),
     projects.length ? prisma.ticket.findMany({
       where: { ticketType: 2, isDeleted: false,
-        OR: scopes.map(({ client, dates }) => ({ client, createdDate: dates })) },
+        OR: ticketScopes },
       select: ticketSelect, orderBy: { createdDate: "desc" },
     }) : [],
     projects.length ? prisma.azureWorkItem.findMany({

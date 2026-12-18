@@ -21,6 +21,7 @@ A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Adm
 
 ## Indicadores
 
+- **Coopermutum** também inclui tickets públicos de SIAGRI SISTEMAS e da matriz de Rio Verde quando o título contém a palavra inteira Coopermutum ou Copermutum. O vínculo independe do responsável e da marcação SIMER. Produtos excluídos e AGROSYS ficam fora da Central. A organização original aparece nos detalhes e no CSV. Na primeira sincronização incremental após a atualização, o Hub recupera os títulos atuais e históricos desde 01/01/2026. A data de início e a virada do projeto continuam limitando os resultados visíveis.
 - **Carteira** inclui tickets públicos não excluídos de clientes do projeto com SIMER identificado no serviço ou equipe, sem AGB, Clover ou Siagri Web. O início informado restringe os registros do projeto. A Central usa o cadastro de projetos como limite de acesso em todas as visões.
 - **Equipe** conta cada ticket uma vez se houve vínculo da equipe atual ou anterior, ou participação de um integrante pela criação, responsabilidade ou ação. A identificação usa o responsável vinculado no Movidesk ou o nome do usuário se não houver vínculo. Acentos e caixa são ignorados. As participações individuais não devem ser somadas para obter o total.
 - **Compartilhados** exige participação da Implantação e equipe atual de Suporte ou task ativa vinculada. **Minha operação** usa o responsável atual vinculado ao projeto.

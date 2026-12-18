@@ -35,6 +35,7 @@ export function RecordDrawer({ record, tickets, tasks, users, select }: {
   const ticket = "subject" in record;
   const others = ticket ? tasks.filter(t => record.tasks.includes(t.id)) : tickets.filter(t => record.linked.includes(t.id));
   const fields = ticket ? [
+    ...(record.sourceClient ? [["Organização no Movidesk", record.sourceClient], ["Vínculo com o projeto", "Palavra identificada no título"]] : []),
     ["Situação", record.status], ["Equipe atual", record.squad], ["Urgência", record.urgency], ["Categoria", record.category],
     ["Prazo de solução", record.due && new Date(record.due).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })],
     ["Solução", formatDate(record.completed)], ["SLA", record.paused ? "Pausado" : record.sla === "within" ? "No prazo" : record.sla === "outside" ? "Fora do prazo" : "Sem medição"],

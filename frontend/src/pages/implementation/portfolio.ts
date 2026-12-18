@@ -7,7 +7,7 @@ export type Config = { revision: string; teams: string[]; projects: Project[]; s
 export type Member = { id: number; name: string; movideskOwnerName: string | null };
 type RecordBase = { id: number; client: string; owner: string | null; created: string; phase: string };
 export type Ticket = RecordBase & {
-  subject: string; squad: string | null; status: string; category: string | null; urgency: string | null;
+  sourceClient?: string | null; subject: string; squad: string | null; status: string; category: string | null; urgency: string | null;
   team: boolean; currentTeam: boolean; support: boolean; development: boolean; critical: boolean;
   open: boolean; solved: boolean; completed: string | null; hours: number | null; sla: string;
   due: string | null; overdue: boolean; paused: boolean; missing: string[]; participants: number[];

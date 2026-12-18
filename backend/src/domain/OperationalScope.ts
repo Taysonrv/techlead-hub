@@ -214,7 +214,33 @@ export function simerClientTicketScope(): Prisma.TicketWhereInput {
 
 export const CONDITIONAL_SUPPORT_CLIENTS = ["SIAGRI SISTEMAS"] as const;
 
-/** SIAGRI Sistemas is included only when assigned to a named SIMER support analyst. */
+export const SIAGRI_ORGANIZATIONS = ["SIAGRI SISTEMAS - RIO VERDE-GO (MATRIZ)", "SIAGRI SISTEMAS"];
+export const COOPERMUTUM_SUBJECT_NAMES = [COOPERMUTUM, "COPERMUTUM"];
+
+// A matriz registra demandas de vários projetos. A palavra inteira no assunto
+// vale somente para essas organizações e nunca substitui o cliente de origem.
+export function isCoopermutumSubject(client?: string | null, subject?: string | null) {
+  return !!client && SIAGRI_ORGANIZATIONS.includes(client.trim().toUpperCase())
+    && /(?:^|[^\p{L}\p{N}])coo?permutum(?:$|[^\p{L}\p{N}])/iu.test(subject ?? "");
+}
+
+// Pré-seleção SQL. A Central valida os limites da palavra antes de exibir a linha.
+export function coopermutumSubjectScope(): Prisma.TicketWhereInput {
+  return {
+    ticketType: 2,
+    client: { in: SIAGRI_ORGANIZATIONS, mode: "insensitive" },
+    OR: COOPERMUTUM_SUBJECT_NAMES.map(name => ({ subject: { contains: name, mode: "insensitive" } })),
+  };
+}
+
+export function syncClientScope(): Prisma.TicketWhereInput {
+  return { OR: [
+    { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
+    coopermutumSubjectScope(),
+  ] };
+}
+
+/** A regra geral de Suporte continua exigindo analista reconhecido. */
 export function isConditionalSupportTicket(client: string | null | undefined, owner: string | null | undefined): boolean {
   return Boolean(client && CONDITIONAL_SUPPORT_CLIENTS.some(name => normalizeClientScopeValue(client).startsWith(normalizeClientScopeValue(name))) && isSupportAnalyst(owner));
 }
@@ -306,7 +332,7 @@ export function scopedSyncTicketWhere(where: Prisma.TicketWhereInput = {}, inclu
         createdDate: { gte: OPERATIONAL_SCOPE_START },
         ...(includeDeleted ? {} : { isDeleted: false }),
         OR: [
-          { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
+          syncClientScope(),
           { client: { startsWith: "SIAGRI SISTEMAS", mode: "insensitive" }, owner: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" } },
         ],
       },
