@@ -1,3 +1,4 @@
+import { canBrowseImplementation } from "../domain/Implementation";
 import { filterKnownProblemsToScope } from "../services/KnownProblemScopeService";
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import type { Request, Response } from "express";
@@ -23,6 +24,7 @@ const navigationItems: NavigationItem[] = [
   { id: "screen-quality", type: "Tela", title: "Pendências", subtitle: "Qualidade, vínculos e divergências entre fontes", path: "/qualidade-dados", keywords: ["pendencias","qualidade dos dados","governanca","inconsistencias"] },
   { id: "screen-performance", type: "Tela", title: "Desempenho", subtitle: "Produtividade e SLA", path: "/desempenho", keywords: ["desempenho","performance","produtividade","sla"] },
   { id: "screen-services", type: "Tela", title: "Serviços SIMER", subtitle: "Classificação e demanda por serviços", path: "/servicos", keywords: ["servicos","simer","classificacao","modulos"] },
+  { id: "screen-implementation", type: "Tela", title: "Central de Implantação", subtitle: "Carteira de projetos SIMER e escala de go-live", path: "/implantacao", keywords: ["implantacao", "go live", "virada", "consultores"] },
   { id: "screen-coordination", type: "Tela", title: "Central da Coordenação", subtitle: "Cockpit operacional da coordenação", path: "/coordenacao", keywords: ["coordenacao","cockpit","gestao"] },
   { id: "screen-leadership", type: "Tela", title: "Central de Liderança Técnica", subtitle: "Recorrências, gaps, auditoria e desenvolvimento", path: "/lideranca-tecnica", keywords: ["lideranca tecnica","recorrencias","gaps","auditoria"] },
   { id: "screen-versions", type: "Tela", title: "Versões", subtitle: "Entregas e cobertura por versão", path: "/versoes", keywords: ["versoes","release","lte","lts","rc"] },
@@ -77,6 +79,7 @@ export class GlobalController {
         : path.includes("qualidade") ? can("data-quality")
         : path.includes("desempenho") ? can("performance")
         : path.includes("servicos") ? can("services")
+        : path === "/implantacao" ? !!authenticatedRequest.auth && canBrowseImplementation(authenticatedRequest.auth)
         : path.includes("coordenacao") ? can("coordination")
         : path.includes("lideranca") ? can("technical-leadership")
         : path.includes("versoes") ? can("versions")

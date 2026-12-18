@@ -135,7 +135,10 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       <Box sx={row}>
         <Box sx={{ mr: "auto" }}>
           <Typography variant="overline" color="primary" sx={{ fontWeight: 850 }}>SIMER · Projetos</Typography>
-          <Typography variant="h5" component="h1" sx={{ fontWeight: 850 }}>Central de Implantação</Typography>
+          <Box sx={row}>
+            <Typography variant="h5" component="h1" sx={{ fontWeight: 850 }}>Central de Implantação</Typography>
+            {!canEdit && <Chip size="small" variant="outlined" label="Somente leitura" />}
+          </Box>
           <Typography variant="caption" color="text.secondary">Dados locais consultados em {new Date(data.asOf).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · Brasília</Typography>
         </Box>
         <Button variant="outlined" disabled={busy} onClick={() => setShowSchedule(true)}>Escala de go-live</Button>

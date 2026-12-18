@@ -36,3 +36,20 @@ test("participação, responsabilidade e compartilhamento têm filtros independe
 test("exportação mantém acentuação, aspas e neutraliza fórmulas", () => {
   assert.equal(csv([['ação "1"', " =1+2", "@A2"]]), '\uFEFF"ação ""1""";"\' =1+2";"\'@A2"');
 });
+
+test("administradores e coordenadores acessam a Central sem trocar de área", async () => {
+  const { canAccessRoutine, isImplementationWorkspace } = await import("../src/utils/routineAccess.ts");
+  for (const role of ["ADMIN", "COORDENADOR"]) {
+    for (const permissions of [null, [], ["dashboard"], ["coordination"]]) {
+      const user = { role, permissions };
+      assert.equal(canAccessRoutine(user, "implementation"), true);
+      assert.equal(isImplementationWorkspace(user), false);
+    }
+  }
+  assert.equal(canAccessRoutine({ role: "ANALISTA", permissions: ["coordination"] }, "implementation"), false);
+  assert.equal(canAccessRoutine({ role: "COORDENADOR", permissions: ["dashboard"] }, "technical-leadership"), false);
+  for (const profile of ["implementation-consultant", "implementation-lead"]) {
+    assert.ok(isImplementationWorkspace({ role: "ANALISTA", permissions: [profile] }));
+    assert.ok(isImplementationWorkspace({ role: "COORDENADOR", permissions: [profile] }));
+  }
+});

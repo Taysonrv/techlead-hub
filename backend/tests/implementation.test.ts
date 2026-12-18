@@ -26,14 +26,14 @@ function mock(t: TestContext, model: object, method: string, result: unknown) {
   t.after(() => { Reflect.set(model, method, original); });
   return methodMock;
 }
-test("escopo não é herdado por coordenação e consultor não visualiza a carteira inteira", async () => {
+test("coordenação consulta a carteira e consultores veem apenas projetos vinculados", async () => {
   assert.equal(visibleProjects(setup(), consultant).length, 1);
-  assert.equal(visibleProjects(setup(), { ...lead, permissions: null }).length, 0);
+  assert.equal(visibleProjects(setup(), { ...lead, permissions: null }).length, 4);
   assert.equal(visibleProjects(setup(), lead).length, 4);
   assert.equal(validProfile(["implementation-lead", "knowledge", "implementation-production"]), true);
   for (const permissions of [["implementation-production"], ["implementation-lead", "tickets"], ["implementation-consultant", "implementation-lead"]])
     assert.equal(validProfile(permissions), false);
-  await assert.rejects(implementationView({ ...lead, permissions: null }), /Perfil/);
+  await assert.rejects(implementationView({ ...consultant, permissions: null }), /Perfil/);
   await assert.rejects(savePortfolio(consultant, setup()), /leitura/);
 });
 test("barreira preserva chat comum e bloqueia pesquisa global, incidentes e relatórios", () => {
@@ -163,4 +163,42 @@ test("a API retém alocações não vinculadas mesmo quando existem outros proje
   mock(t, prisma.azureWorkItem, "findMany", []);
   assert.deepEqual((await implementationView(consultant)).config.schedule, [allocation]);
   await assert.rejects(savePortfolio(consultant, { ...setup(), schedule: [] }), /leitura/);
+});
+
+test("o administrador e a coordenação do Suporte veem a Central mesmo com permissões personalizadas", async t => {
+  const schedule = [allocation, { ...allocation, projeto: "Planejamento", vinculo: "" }];
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify({ ...setup(), schedule }) });
+  mock(t, prisma.user, "findMany", users);
+  mock(t, prisma.ticket, "findMany", []);
+  mock(t, prisma.azureWorkItem, "findMany", []);
+  for (const permissions of [null, [], ["dashboard"], ["coordination"]]) {
+    const coordinator = { ...lead, permissions };
+    const view = await implementationView(coordinator);
+    assert.equal(view.config.projects.length, 4);
+    assert.equal(view.config.schedule?.length, 2);
+    assert.equal(view.production, false);
+    await assert.rejects(savePortfolio(coordinator, setup()), /leitura/);
+    const admin = await implementationView({ ...coordinator, role: "ADMIN" });
+    assert.equal(admin.config.projects.length, 4);
+    assert.equal(admin.production, true);
+  }
+  const limited = await implementationView({ ...consultant, role: "COORDENADOR" });
+  assert.equal(limited.config.projects.length, 1);
+  assert.equal(limited.config.schedule?.length, 1);
+  await assert.rejects(implementationView({ ...consultant, permissions: ["coordination"] }), /Perfil/);
+});
+
+test("busca global encontra Implantação apenas para administração e coordenação do Suporte", async t => {
+  const { GlobalController } = await import("../src/controllers/GlobalController");
+  const controller = new GlobalController();
+  mock(t, prisma.ticket, "findMany", []);
+  mock(t, prisma.azureWorkItem, "findMany", []);
+  for (const role of ["COORDENADOR", "ADMIN", "ANALISTA"]) {
+    for (const q of ["implantacao", "Implantação", "go live"]) {
+      const req = { auth: { role, permissions: [] }, query: { q } } as unknown as AuthenticatedRequest;
+      let items: { path: string }[] = [];
+      await controller.search(req, { json(value: { items: typeof items }) { items = value.items; } } as unknown as Response);
+      assert.equal(items.some(item => item.path === "/implantacao"), role !== "ANALISTA");
+    }
+  }
 });

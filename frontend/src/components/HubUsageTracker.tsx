@@ -17,6 +17,7 @@ const PATH_PERMISSIONS: Readonly<Record<string, string | null>> = {
   "/investigacao": null,
   "/analise-atendimento": "tickets",
   "/problemas-conhecidos": "known-problems",
+  "/implantacao": "implementation",
   "/gestao-inteligencia": "dashboard",
   "/gestao-inteligencia/inteligencia": "dashboard",
   "/gestao-inteligencia/coordenacao": "coordination",

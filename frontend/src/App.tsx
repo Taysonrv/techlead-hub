@@ -31,7 +31,7 @@ import { HubUsageTracker } from "./components/HubUsageTracker";
 import { ReleaseHighlights } from "./components/ReleaseHighlights";
 import { isBackendUnavailable } from "./services/api";
 import { SyncStatus } from "./components/WorkspaceShortcuts";
-import { canAccessRoutine } from "./utils/routineAccess";
+import { canAccessRoutine, isImplementationWorkspace } from "./utils/routineAccess";
 
 import {
   ProtectedRoute,
@@ -445,7 +445,7 @@ function App() {
 function HubRoutes() {
   const { user, logout } = useAuth();
   const location = useLocation();
-  const restricted = user && user.role !== "ADMIN" && user.permissions?.some(p => p === "implementation-lead" || p === "implementation-consultant");
+  const restricted = user && isImplementationWorkspace(user);
   useEffect(() => {
     if (restricted) document.title = "Implantação | HUB SUPORTE SIMER";
   }, [restricted]);
@@ -454,7 +454,7 @@ function HubRoutes() {
       <Box component="nav" aria-label="Implantação" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, px: 2, py: 1,
         borderBottom: 1, borderColor: "divider", bgcolor: "background.paper", displayPrint: "none" }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 900, mr: 2 }}>HUB SIMER</Typography>
-        <Button component={Link} to="/implantacao">Implantação</Button>
+        <Button component={Link} to="/implantacao">Central de Implantação</Button>
         <Button component={Link} to="/chat">Chat</Button>
         {user.permissions?.includes("knowledge") && <Button component={Link} to="/conhecimento">Conhecimento</Button>}
         <Button sx={{ ml: "auto" }} component={Link} to="/perfil">{user.name}</Button>
@@ -505,7 +505,7 @@ function HubRoutes() {
           <Route path="/operacao/minha-operacao" element={<RoutineAccess permission="my-operation"><AuthenticatedLayout><OperationsHub /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/pendencias-riscos" element={<RoutineAccess permission="attention"><AuthenticatedLayout><RiskPendingHub /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/pendencias-riscos/qualidade" element={<RoutineAccess permission="data-quality"><AuthenticatedLayout><RiskPendingHub /></AuthenticatedLayout></RoutineAccess>} />
-          <Route path="/implantacao" element={<AdminOnly><AuthenticatedLayout><Implementation /></AuthenticatedLayout></AdminOnly>} />
+          <Route path="/implantacao" element={<RoutineAccess permission="implementation"><AuthenticatedLayout><Implementation key={user?.role} /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/chat" element={<AuthenticatedLayout><Chat /></AuthenticatedLayout>} />
           <Route path="/coordenacao" element={<Navigate to="/gestao-inteligencia/coordenacao" replace />} />
           <Route path="/servicos" element={<RoutineAccess permission="services"><AuthenticatedLayout><Services /></AuthenticatedLayout></RoutineAccess>} />

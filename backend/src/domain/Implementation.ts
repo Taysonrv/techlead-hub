@@ -8,6 +8,14 @@ export const extras = ["implementation-production", "knowledge"];
 export function scoped(user: Pick<Access, "role" | "permissions">) {
   return user.role !== "ADMIN" && user.permissions?.some(p => roles.includes(p)) === true;
 }
+// A coordenação do Suporte pode consultar a carteira sem abandonar as rotinas
+// atuais. O perfil dedicado de consultor continua limitado aos projetos vinculados.
+export function canBrowseImplementation(user: Pick<Access, "role" | "permissions">) {
+  return user.role === "ADMIN" || (user.role === "COORDENADOR" && !scoped(user));
+}
+function fullPortfolio(user: Access) {
+  return canBrowseImplementation(user) || user.permissions?.includes("implementation-lead") === true;
+}
 export function validProfile(p: string[]) {
   const profiles = p.filter(key => roles.includes(key));
   if (!profiles.length) return !p.includes(extras[0]!);
@@ -32,7 +40,7 @@ export function initialPortfolio(): Portfolio {
   })) };
 }
 export function visibleProjects(config: Portfolio, user: Access) {
-  if (user.role === "ADMIN" || user.permissions?.includes(roles[0]!)) return config.projects;
+  if (fullPortfolio(user)) return config.projects;
   return user.permissions?.includes(roles[1]!) ? config.projects.filter(p => p.consultants.includes(user.userId)) : [];
 }
 export function reject(message: string, statusCode = 400): never {
@@ -78,7 +86,7 @@ function cleanSchedule(rows: GoLive[], projects: Project[]) {
 
 export function visiblePortfolio(config: Portfolio, user: Access): Portfolio {
   const projects = visibleProjects(config, user);
-  const full = user.role === "ADMIN" || user.permissions?.includes("implementation-lead");
+  const full = fullPortfolio(user);
   const schedule = (config.schedule ?? []).filter(row => full ||
     (row.produto === "SIMER" && projects.some(p => p.client === row.vinculo)));
   return { ...config, projects, schedule };

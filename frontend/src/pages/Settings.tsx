@@ -768,6 +768,8 @@ export function Settings() {
               Administradores possuem acesso a todas as rotinas.
             </Typography>}
             {selectedUser && selectedUser.role !== "ADMIN" && <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+              {selectedUser.role === "COORDENADOR" && !implementationProfile &&
+                <Typography variant="body2" color="text.secondary">O coordenador já pode consultar a Central de Implantação em Gestão sem trocar de área.</Typography>}
               <TextField label="Área de trabalho" select size="small" disabled={permissionSaving}
                 value={implementationProfile || "standard"} onChange={event => {
                   const area = event.target.value;

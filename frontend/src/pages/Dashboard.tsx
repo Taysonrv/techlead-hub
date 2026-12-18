@@ -44,6 +44,7 @@ import {
 import { useColorMode } from "../context/ColorModeContext";
 
 import { useLocation, useNavigate } from "react-router-dom";
+import { canAccessRoutine } from "../utils/routineAccess";
 import { useAuth } from "../context/AuthContext";
 import { readFavorites, toggleFavorite } from "../utils/favorites";
 
@@ -1305,6 +1306,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
               ["Relatórios", "/relatorios"], ["Investigação SIMER", "/investigacao"], ["Problemas Conhecidos", "/problemas-conhecidos"],
               ["Tasks de Correções", "/correcoes"], ["Evoluções", "/evolucoes"], ["Apoios", "/apoios"],
               ["Versões", "/versoes"], ["Serviços SIMER", "/servicos"], ["Coordenação", "/gestao-inteligencia/coordenacao"],
+              ...(user && canAccessRoutine(user, "implementation") ? [["Central de Implantação", "/implantacao"]] : []),
               ["Liderança Técnica", "/gestao-inteligencia/lideranca"], ["Chat", "/chat"],
               ["Conhecimento", "/conhecimento"], ["Configurações", "/configuracoes"],
             ].map(([label, path]) => (

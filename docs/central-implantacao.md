@@ -1,17 +1,18 @@
 # Central de Implantação SIMER
 
-A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. A atualização não concede acesso a nenhuma conta. Não exige migração de banco. Atualize os servidores e instalações que compartilham o banco antes de habilitar os novos perfis. Versões antigas não conhecem as restrições da nova área.
+A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Administradores e coordenadores do Suporte têm acesso pelo próprio perfil. Não exige migração de banco. Atualize os servidores e instalações que compartilham o banco antes de habilitar os novos perfis. Versões antigas não conhecem as restrições da nova área.
 
 ## Ativação
 
-1. Como administrador, abra **Gestão → Central de Implantação**. Confira CAMP, COAGRO e COOAZUL. A COMAG tem histórico de Implantação anterior a 23/10/2026.
+1. Como administrador ou coordenador, abra **Gestão → Central de Implantação**. Também é possível usar o acesso rápido do início ou buscar “Implantação” com Ctrl+K. Confira CAMP, COAGRO e COOAZUL. A COMAG tem histórico de Implantação anterior a 23/10/2026.
 2. Em **Equipes**, informe os nomes exatos das equipes de Implantação no Movidesk, um por linha. Em **Usuários**, confira os vínculos com os responsáveis do Movidesk. A função organizacional é descritiva e não concede acesso.
 3. Em **Editar projeto**, vincule líder e consultores. Defina início e previsão apenas se confirmados. **Novo projeto** adiciona uma organização SIMER pelo nome exato e amplia o escopo da sincronização. Verifique o nome antes de salvar. Para recuperar o histórico dos novos clientes, faça uma sincronização completa. Os cadastros históricos são preservados.
-4. Em **Configurações → Equipe e acessos → Permissões por usuário**, escolha uma conta não administradora e selecione **Área de trabalho**. A liderança vê a carteira inteira. O consultor vê só os projetos em que está vinculado como consultor. Uma conta sem vínculo vê a orientação para solicitar cadastro.
+4. Para quem vai trabalhar exclusivamente na Implantação, em **Configurações → Equipe e acessos → Permissões por usuário**, escolha uma conta não administradora e selecione **Área de trabalho**. A liderança vê a carteira inteira. O consultor vê só os projetos em que está vinculado como consultor. Uma conta sem vínculo vê a orientação para solicitar cadastro.
 5. Habilite separadamente, se necessário, a Wiki e a consulta após a virada nos mesmos projetos. Teste o próximo login. Ao voltar ao Suporte, marque novamente as permissões das rotinas desejadas.
 
 ## Regras de acesso e de operação
 
+- Coordenadores do Suporte podem consultar toda a carteira de Implantação e a escala, sem trocar de área ou perder rotinas. A consulta não libera edição, administração ou dados após a virada. Uma conta com o perfil dedicado de consultor continua restrita aos projetos atribuídos, mesmo que tenha o cargo de coordenador.
 - Apenas administradores definem a carteira, os vínculos, as equipes, o início e a data de entrada efetiva. A liderança pode atualizar etapa, progresso, previsão, impedimento e próximos passos. Consultores têm acesso de leitura. Evite informações sensíveis em campos livres, pois todos os vinculados ao projeto podem lê-los.
 - Os perfis de Implantação utilizam uma área própria, com perfil pessoal e chat do Hub. A API restringe o acesso às rotinas gerais e à resolução de contextos de incidentes. O chat mantém as permissões de participação das conversas. Revise os grupos existentes ao mudar um usuário de área.
 - O servidor guarda a configuração no registro `implementation.simer.v1` de `SystemSetting`. O controle de revisão impede a substituição silenciosa de modificações simultâneas. Após conflito, atualize a Central e reaplique o ajuste. Outros processos consultam as alterações em até um minuto enquanto o banco está acessível.

@@ -1,3 +1,4 @@
+import { canAccessRoutine } from "../utils/routineAccess";
 import {
   Badge,
   Box,
@@ -571,13 +572,7 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
   ======================================================= */
 
   const canAccess = useCallback((permission: string) =>
-    user?.role === "ADMIN" ||
-    (Array.isArray(user?.permissions)
-      ? user.permissions.includes(permission)
-      : (user?.role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission)) ||
-        ["dashboard","tickets","my-operation","known-problems","attention","data-quality","clients","simer-map","performance","reports","corrections","evolutions","support","versions","knowledge"].includes(permission)),
-    [user?.permissions, user?.role],
-  );
+    !!user && canAccessRoutine(user, permission), [user]);
 
   const movementMenu = useMemo<MenuItemData[]>(
     () => [
@@ -618,7 +613,7 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
 
   const managementMenu = useMemo<MenuItemData[]>(
     () => [
-      ...(isAdmin ? [{ label: "Central de Implantação", path: "/implantacao", icon: <GroupsOutlined fontSize="small" /> }] : []),
+      ...(canAccess("implementation") ? [{ label: "Central de Implantação", path: "/implantacao", icon: <GroupsOutlined fontSize="small" /> }] : []),
       ...(canAccess("dashboard") ? [
         { label: "Gestão & Inteligência", path: "/gestao-inteligencia", icon: <PsychologyOutlined fontSize="small" /> },
         { label: "Inteligência Operacional", path: "/gestao-inteligencia/inteligencia", icon: <InsightsOutlined fontSize="small" /> },
@@ -626,7 +621,7 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
       ...(canAccess("coordination") ? [{ label: "Painel da Coordenação", path: "/gestao-inteligencia/coordenacao", icon: <GroupsOutlined fontSize="small" /> }] : []),
       ...(canAccess("technical-leadership") ? [{ label: "Liderança Técnica", path: "/gestao-inteligencia/lideranca", icon: <ManageAccountsOutlined fontSize="small" /> }] : []),
     ],
-    [canAccess, isAdmin],
+    [canAccess],
   );
 
   const knowledgeMenu = useMemo<MenuItemData[]>(
