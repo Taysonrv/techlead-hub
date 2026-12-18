@@ -22,10 +22,10 @@ function mockMethod(t: TestContext, target: any, name: string, replacement: any)
   t.after(() => { target[name] = original; });
 }
 
-function setup(t: TestContext, reconciled: boolean, coopermutumTitles = true) {
+function setup(t: TestContext, reconciled: boolean, coopermutumTitles = true, dexSeeds = true) {
   const now = new Date();
   const saved: any[] = [];
-  const previous = { createdAt: now, metadata: { coopermutumTitles, startedAt: new Date(now.getTime() - 60_000).toISOString() } };
+  const previous = { createdAt: now, metadata: { coopermutumTitles, dexSeeds, startedAt: new Date(now.getTime() - 60_000).toISOString() } };
   mockMethod(t, prisma.auditLog, "findFirst", async (args: any) => {
     if (args.where.action.includes("BASELINE_COMPLETED")) return { id: 1 };
     if (args.where.metadata) return reconciled ? previous : null;
@@ -143,4 +143,26 @@ test("primeira incremental recupera títulos da matriz em tickets atuais e hist�
   await service.syncTickets(null, false, false);
   assert.deepEqual(seen, [10, 20]);
   assert.equal(saved[0].metadata.coopermutumTitles, true);
+});
+
+test("após a atualização apenas a DEX precisa recuperar o histórico se a matriz já foi sincronizada", async t => {
+  const { saved } = setup(t,true,true,false);
+  const service = new MovideskService();
+  let dex = 0;
+  t.mock.method(service as any, "token", () => "fixture");
+  t.mock.method(service as any, "getWithRetry", async (url:string,config:any) => {
+    const filter = config.params.$filter;
+    if (filter.includes("'DEX SEEDS'")) {
+      dex++;
+      assert.match(filter,/createdDate ge/);
+      assert.ok(filter.includes("'DEX'"));
+    } else {
+      assert.ok(!url.endsWith("/past"));
+      assert.match(filter,/lastUpdate gt/);
+    }
+    return { data: [] };
+  });
+  await service.syncTickets(null,false,false);
+  assert.equal(dex,2);
+  assert.ok(saved[0].metadata.dexSeeds);
 });

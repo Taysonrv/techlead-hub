@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, Autocomplete, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField } from "@mui/material";
 import { api, getApiErrorMessage } from "../../services/api";
-import type { Config, Member, Project } from "./portfolio";
+import { readRoster, type Config, type Member, type Project } from "./portfolio";
 
 const stages = ["Não informada", "Planejamento", "Parametrização", "Treinamento", "Homologação", "Virada", "Acompanhamento"];
 const blank: Project = { client: "", lead: null, consultants: [], start: "", forecast: "", live: "", stage: stages[0], progress: null, blocker: "", notes: "" };
@@ -10,6 +10,7 @@ export function ProjectEditor({ selected, config, users, admin, close, saved }: 
   selected: Project | "new" | "teams"; config: Config; users: Member[]; admin: boolean; close: () => void; saved: () => void;
 }) {
   const [project, setProject] = useState(typeof selected === "string" ? blank : selected);
+  const [roster, setRoster] = useState(config.roster);
   const [teams, setTeams] = useState(config.teams.join("\n"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -22,7 +23,7 @@ export function ProjectEditor({ selected, config, users, admin, close, saved }: 
     const projects = add ? [...config.projects, project] : config.projects.map(p => p === selected ? project : p);
     setBusy(true);
     try {
-      await api.put("/implementation", { revision: config.revision, projects, teams: teams.split("\n").filter(t => t.trim()) });
+      await api.put("/implementation", { revision: config.revision, projects, ...(editingTeams && roster ? { roster } : {}), teams: teams.split("\n").filter(t => t.trim()) });
       saved();
     } catch (e) {
       setError(getApiErrorMessage(e, "Não foi possível salvar a alteração."));
@@ -33,12 +34,38 @@ export function ProjectEditor({ selected, config, users, admin, close, saved }: 
     <DialogTitle>{editingTeams ? "Equipes de Implantação" : add ? "Novo projeto SIMER" : project.client}</DialogTitle>
     <DialogContent dividers>
       <Stack spacing={2} sx={{ pt: 1 }}>
-        {editingTeams ? <TextField label="Nomes das equipes no Movidesk" multiline minRows={5} value={teams}
+        {editingTeams ? <>
+          <Alert severity="info">A equipe identifica participações nos indicadores. O acesso de cada usuário continua definido no projeto.</Alert>
+          <Button component="label" variant="outlined">Importar equipe · JSON
+            <input hidden type="file" accept=".json" onChange={async e => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              try {
+                if (file.size > 200000) throw new Error("Arquivo de equipe muito grande.");
+                const next = readRoster(await file.text(), config.projects);
+                if (!roster?.length || window.confirm("Substituir a lista de indicadores ao salvar? Os acessos serão preservados.")) setRoster(next);
+                setError("");
+              } catch (ex) { setError(ex instanceof Error ? ex.message : "Confira o arquivo da equipe."); }
+            }} />
+          </Button>
+          {!!roster?.length && <>
+            <Alert severity="success">{roster.length} pessoas na lista. Confira o nome exato do Movidesk antes de salvar.</Alert>
+            {roster.map((r, i) => <TextField key={r.email || r.name} size="small" label={r.name} placeholder="Usar o vínculo da conta ou o nome informado"
+              value={r.owner} onChange={e => setRoster(roster.map((item,j) => i === j ? { ...item, owner: e.target.value } : item))}
+              helperText={[r.email, r.client || "Carteira", r.goLive && "Somente na etapa Virada"].filter(Boolean).join(" · ")} />)}
+          </>}
+          <TextField label="Nomes das equipes no Movidesk" multiline minRows={5} value={teams}
           helperText="Um nome exato por linha. A equipe atual e o histórico de responsáveis serão considerados."
-          onChange={e => setTeams(e.target.value)} /> : <>
+          onChange={e => setTeams(e.target.value)} /></> : <>
           {add && <TextField required label="Organização no Movidesk" helperText="Use o nome exato. O cadastro amplia a sincronização do SIMER. Para trazer registros antigos, faça uma sincronização completa."
             value={project.client} onChange={e => update({ client: e.target.value })} />}
           {admin && <>
+            {project.pending !== undefined && !project.live && <TextField select label="Participação na carteira" value={project.pending ? "pending" : "active"}
+              onChange={e => update({ pending: e.target.value === "pending" })}>
+              <MenuItem value="pending">A confirmar · consulta individual</MenuItem>
+              <MenuItem value="active">Incluir na carteira ativa</MenuItem>
+            </TextField>}
             <TextField select label="Líder do projeto" value={project.lead ?? ""} onChange={e => update({ lead: Number(e.target.value) || null })}>
               <MenuItem value="">Sem vínculo</MenuItem>
               {users.map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}

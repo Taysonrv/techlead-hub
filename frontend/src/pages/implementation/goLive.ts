@@ -10,7 +10,7 @@ export type Allocation = typeof emptyAllocation;
 const fields = Object.keys(emptyAllocation) as (keyof Allocation)[];
 function projectName(name: string) {
   const normalized = name.trim().toLocaleUpperCase("pt-BR");
-  return normalized === "COPERMUTUM" ? "COOPERMUTUM" : normalized;
+  return normalized === "DEX" ? "DEX SEEDS" : normalized === "COPERMUTUM" ? "COOPERMUTUM" : normalized;
 }
 const key = (a: Allocation) => JSON.stringify([projectName(a.projeto), a.produto]);
 
@@ -26,8 +26,9 @@ export function parseSchedule(source: string, config: Config) {
       throw new Error("Confira os campos de cada alocação.");
     const item = { ...emptyAllocation };
     for (const f of fields) item[f] = row[f].trim();
-    if (projectName(item.projeto) === "COOPERMUTUM") {
-      item.projeto = "COOPERMUTUM";
+    if (["COOPERMUTUM", "DEX SEEDS"].includes(projectName(item.projeto))) {
+      item.projeto = projectName(item.projeto);
+      if (item.projeto === "DEX SEEDS" && item.produto === "A confirmar") item.produto = "SIMER";
       if (item.produto === "SIMER" && (!item.vinculo || projectName(item.vinculo) === item.projeto)) {
         item.vinculo = merged.get(key(item))?.vinculo || item.projeto;
       }

@@ -783,7 +783,7 @@ export function Settings() {
               </TextField>
               {implementationProfile ? <Stack>
                 <Typography variant="body2">A Central de Implantação será aberta ao entrar. Vincule os consultores nos projetos da Central. O acesso ao chat é mantido.</Typography>
-                {[[ "implementation-production", "Permitir consulta após a virada nos projetos autorizados" ],
+                {[[ "implementation-production", implementationProfile === "implementation-lead" ? "Consultar a carteira SIMER em produção" : "Permitir consulta após a virada nos projetos vinculados" ],
                   ["knowledge", "Permitir consulta à Base de Conhecimento compartilhada"]].map(([key, label]) =>
                   <FormControlLabel key={key} label={label} control={<Switch checked={selectedPermissions.includes(key)} disabled={permissionSaving}
                     onChange={(_, enabled) => void saveUserPermissions(selectedUser.id, enabled ? [...selectedPermissions, key] : selectedPermissions.filter(v => v !== key))} />} />)}

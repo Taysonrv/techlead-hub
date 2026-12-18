@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
-import { canBrowseImplementation, editPortfolio, initialPortfolio, restorePortfolio, phaseAt, reject, scoped, visiblePortfolio, type Access, type Portfolio } from "../domain/Implementation";
+import { productionPortfolio, canBrowseImplementation, editPortfolio, initialPortfolio, restorePortfolio, phaseAt, reject, scoped, visiblePortfolio, type Access, type Portfolio } from "../domain/Implementation";
 import { SIAGRI_ORGANIZATIONS, COOPERMUTUM, coopermutumSubjectScope, isCoopermutumSubject, applyProjectScope, isSimerOperationalTeam, OPERATIONAL_SCOPE_START, portfolioNames, resolveSimerClient, SIMER_EXCLUDED_PRODUCTS } from "../domain/OperationalScope";
 import { adjustmentOf, azureNature, movideskLink } from "../domain/ImplementationAdjustments";
 import { AZURE_PRODUCTIVITY_TYPES } from "../domain/AzureProductivityRules";
@@ -23,7 +23,7 @@ export async function readPortfolio() {
   return { config, row };
 }
 const members = () => prisma.user.findMany({
-  where: { active: true, approvalStatus: "APPROVED" }, select: { id: true, name: true, movideskOwnerName: true },
+  where: { active: true, approvalStatus: "APPROVED" }, select: { id: true, name: true, email: true, movideskOwnerName: true },
   orderBy: { name: "asc" },
 });
 export async function savePortfolio(user: Access, input: Portfolio) {
@@ -56,13 +56,32 @@ const ticketSelect = {
   actions: { where: { isDeleted: false }, select: { createdByName: true } },
 } satisfies Prisma.TicketSelect;
 type Row = Prisma.TicketGetPayload<{select: typeof ticketSelect}>;
-type Member = { id: number; name: string; movideskOwnerName: string | null };
+type Member = { id: number; name: string; movideskOwnerName: string | null; rosterProjects?: string[] };
+
+// O elenco serve para os indicadores. Somente os vínculos cadastrados no projeto concedem acesso.
+function reportingMembers(all: Awaited<ReturnType<typeof members>>, config: Portfolio, roster: Portfolio["roster"], admin: boolean) {
+  const result = new Map<number, Member>();
+  for (const { id, name, movideskOwnerName } of all) {
+    if (admin || config.projects.some(p => p.lead === id || p.consultants.includes(id)))
+      result.set(id, { id, name, movideskOwnerName });
+  }
+  roster?.forEach((entry, index) => {
+    const rosterProjects = config.projects.filter(p => (!entry.client || entry.client === p.client)
+      && (!entry.goLive || (p.stage === "Virada" && !p.live && !p.productionOnly))).map(p => p.client);
+    if (!rosterProjects.length) return;
+    const found = all.filter(m => entry.email ? m.email?.toLowerCase() === entry.email : nameKey(m.name) === nameKey(entry.name));
+    const user = found.length === 1 ? found[0] : undefined;
+    const id = user?.id ?? -(index + 1);
+    result.set(id, { id, name: user?.name || entry.name, movideskOwnerName: entry.owner || user?.movideskOwnerName || entry.name, rosterProjects });
+  });
+  return [...result.values()];
+}
 const nameKey = (v?: string | null) => norm(v).replace(/\s+/g, " ");
 export function projectTickets(rows: Row[], config: Portfolio, users: Member[], production: boolean, now: Date) {
   const teams = new Set(config.teams.map(nameKey));
   const projects = new Map(config.projects.map(p => [p.client, p]));
-  const names = users.filter(m => config.projects.some(p => p.consultants.includes(m.id) || p.lead === m.id))
-    .map(m => ({ id: m.id, key: nameKey(m.movideskOwnerName || m.name) }));
+  const names = users.filter(m => m.rosterProjects || config.projects.some(p => p.consultants.includes(m.id) || p.lead === m.id))
+    .map(m => ({ id: m.id, rosterProjects: m.rosterProjects, key: nameKey(m.movideskOwnerName || m.name) }));
   return rows.flatMap(t => {
     const byTitle = t.ticketType === 2 && isCoopermutumSubject(t.client, t.subject);
     const project = projects.get(byTitle ? COOPERMUTUM : resolveSimerClient(t.client) ?? "");
@@ -74,7 +93,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
     if (/\bagrosys\b/.test(evidence) || SIMER_EXCLUDED_PRODUCTS.some(p => evidence.includes(norm(p)))) return [];
     if (!byTitle && !/\bsimer\b/.test(product)) return [];
     const participants = new Set([t.owner, t.createdBy, ...t.ownerHistories.map(o => o.ownerName), ...t.actions.map(a => a.createdByName)].map(nameKey));
-    const people = names.filter(m => (project.consultants.includes(m.id) || project.lead === m.id) && m.key && participants.has(m.key));
+    const people = names.filter(m => (project.consultants.includes(m.id) || project.lead === m.id || m.rosterProjects?.includes(project.client)) && m.key && participants.has(m.key));
     const currentTeam = teams.has(nameKey(t.ownerTeam));
     const team = currentTeam || people.length > 0 || t.ownerHistories.some(o => teams.has(nameKey(o.ownerTeam)));
     const support = !currentTeam && (isSimerOperationalTeam(t.ownerTeam) || /\bsuporte\b/.test(norm(t.ownerTeam)));
@@ -163,7 +182,9 @@ export async function implementationView(user: Access) {
   if (!canBrowseImplementation(user) && !scoped(user)) reject("Perfil sem acesso à Central de Implantação.", 403);
   const { config } = await readPortfolio();
   const allowed = visiblePortfolio(config, user);
-  const { projects } = allowed;
+  const productionProjects = productionPortfolio(allowed, user);
+  const projects = [...allowed.projects, ...productionProjects];
+  const reporting = { ...allowed, projects };
   const production = admin || user.permissions?.includes("implementation-production") === true;
   const scopes = projects.map(p => {
     const start = coordinationDateBoundary(p.start);
@@ -193,8 +214,8 @@ export async function implementationView(user: Access) {
     }) : [],
   ]);
   const now = new Date();
-  const users = all.filter(m => admin || projects.some(p => p.lead === m.id || p.consultants.includes(m.id)));
-  const tickets = projectTickets(rows, allowed, users, production, now);
+  const users = reportingMembers(all, reporting, config.roster, admin);
+  const tickets = projectTickets(rows, reporting, users, production, now);
   // Sem cliente no Azure, exigir um vínculo explícito com a carteira antes de devolver qualquer dado.
   if (tickets.length) taskScopes.push({
     azureCreatedAt: { gte: OPERATIONAL_SCOPE_START },
@@ -208,6 +229,6 @@ export async function implementationView(user: Access) {
     where: { workItemType: { in: Object.values(AZURE_PRODUCTIVITY_TYPES), mode: "insensitive" }, OR: taskScopes },
     select: taskSelect, orderBy: { azureCreatedAt: "desc" },
   }) : [];
-  const tasks = linkProjectTasks(items, tickets, allowed, production);
-  return { config: allowed, users, tickets, tasks, production, today: coordinationDayKey(now), asOf: now };
+  const tasks = linkProjectTasks(items, tickets, reporting, production);
+  return { config: allowed, productionProjects, users, tickets, tasks, production, today: coordinationDayKey(now), asOf: now };
 }

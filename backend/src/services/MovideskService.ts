@@ -1,4 +1,4 @@
-import { scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
+import { DEX_SEEDS, portfolioNames, scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
 import axios from "axios";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -53,7 +53,7 @@ type RemoteTicket = Record<string, unknown>;
 type ScopedRead = {
   since?: Date | null; cursor?: TicketCursor | null; past?: boolean; descending?: boolean;
   select?: string; expand?: string; size?: number;
-  titleBackfill?: boolean; titleOnly?: boolean;
+  titleBackfill?: boolean; dexBackfill?: boolean; backfillOnly?: boolean;
 };
 
 function rowCursor(row: RemoteTicket): TicketCursor {
@@ -179,12 +179,19 @@ export class MovideskService {
     return `(${this.siagriScope()}) and (${subjects.join(" or ")})`;
   }
 
+  private dexScope() {
+    const names = portfolioNames(DEX_SEEDS).map(name => `c/organization/businessName eq ${this.odataString(name)}`);
+    return `clients/any(c: ${names.join(" or ")})`;
+  }
+
   private remoteClientScopes() {
     // Limita o número de comparações OData inclusive quando há data mínima e cursor.
     const batchSize = 5;
     const filters: string[] = [];
-    for (let i = 0; i < SIMER_CLIENT_SCOPE_NAMES.length; i += batchSize) {
-      const names = SIMER_CLIENT_SCOPE_NAMES.slice(i, i + batchSize);
+    const dex = new Set(portfolioNames(DEX_SEEDS));
+    const clients = SIMER_CLIENT_SCOPE_NAMES.filter(n => !dex.has(n));
+    for (let i = 0; i < clients.length; i += batchSize) {
+      const names = clients.slice(i, i + batchSize);
       const matches = names.map(name => `c/organization/businessName eq ${this.odataString(name)}`);
       filters.push(`clients/any(c: ${matches.join(" or ")})`);
     }
@@ -224,7 +231,11 @@ export class MovideskService {
     const size = options.size ?? PAGE_SIZE;
     const sign = options.descending ? -1 : 1;
     const titleScope = this.titleScope();
-    const filters = options.titleOnly ? [titleScope] : [...this.remoteClientScopes(), titleScope];
+    const dexScope = this.dexScope();
+    const backfill = new Set<string>();
+    if (options.titleBackfill) backfill.add(titleScope);
+    if (options.dexBackfill) backfill.add(dexScope);
+    const filters = options.backfillOnly ? [...backfill] : [...this.remoteClientScopes(), titleScope, dexScope];
     const streams = filters.map(scope => ({
       scope, cursor: options.cursor ?? null, buffer: [] as { row: RemoteTicket; cursor: TicketCursor }[], done: false,
     }));
@@ -233,8 +244,8 @@ export class MovideskService {
       let first: { row: RemoteTicket; cursor: TicketCursor } | undefined;
       for (const stream of streams) {
         if (!stream.buffer.length && !stream.done) {
-          const fetchAllTitles = stream.scope === titleScope && options.titleBackfill;
-          const rows = await this.readScopePage(stream.scope, stream.cursor, fetchAllTitles ? { ...options, since: null } : options);
+          const recover = backfill.has(stream.scope);
+          const rows = await this.readScopePage(stream.scope, stream.cursor, recover ? { ...options, since: null } : options);
           for (const row of rows) {
             const cursor = rowCursor(row);
             if (stream.cursor && sign * compareCursors(cursor, stream.cursor) <= 0) {
@@ -1445,9 +1456,9 @@ export class MovideskService {
     const reconciliation = movideskReconciliationDue(movideskSyncAnchor(lastReconciliation), now);
     const incrementalSince = computeMovideskIncrementalSince(movideskSyncAnchor(lastIncremental), now);
     const recoverySince = new Date(Math.max(SYNC_SCOPE_START.getTime(), now.getTime() - MOVIDESK_RECONCILIATION_DAYS * 24 * 60 * 60_000));
-    const previous = lastIncremental?.metadata as { coopermutumTitles?: boolean } | null;
+    const previous = lastIncremental?.metadata as { coopermutumTitles?: boolean; dexSeeds?: boolean } | null;
     return { since: reconciliation && recoverySince < incrementalSince ? recoverySince : incrementalSince,
-      reconciliation, titleBackfill: !previous?.coopermutumTitles };
+      reconciliation, titleBackfill: !previous?.coopermutumTitles, dexBackfill: !previous?.dexSeeds };
   }
 
   /** Reconciliação pontual: consulta IDs explícitos, valida carteira e só grava com apply=true. */
@@ -1520,7 +1531,7 @@ export class MovideskService {
     }
 
     let skip = initialSkip;
-    for await (const rows of this.scopedPages({ since, cursor: fullCursor, titleBackfill: window?.titleBackfill })) {
+    for await (const rows of this.scopedPages({ since, cursor: fullCursor, titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill })) {
       summary.queriedPages = (summary.queriedPages ?? 0) + 1;
       if (!rows.length) break;
 
@@ -1564,12 +1575,12 @@ export class MovideskService {
       if (rows.length < PAGE_SIZE) break;
     }
 
-    if (mode === "FULL" || window?.titleBackfill) {
+    if (mode === "FULL" || window?.titleBackfill || window?.dexBackfill) {
       // /tickets contém somente tickets com lastUpdate recente. A rota
       // /tickets/past completa o baseline com tickets cuja atualização
       // ultrapassou a janela de 90 dias documentada pelo Movidesk.
       let pastSkip = 0;
-      for await (const rows of this.scopedPages({ past: true, titleOnly: mode === "INCREMENTAL" })) {
+      for await (const rows of this.scopedPages({ past: true, backfillOnly: mode === "INCREMENTAL", titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill })) {
         summary.queriedPages = (summary.queriedPages ?? 0) + 1;
         if (!rows.length) break;
         const scopedRows = rows.filter(row => this.ticketClientName(row) !== null);
@@ -1610,7 +1621,7 @@ export class MovideskService {
           metadata: {
             startedAt: startedAt.toISOString(),
             reconciliation: summary.reconciliation ?? false,
-            coopermutumTitles: true,
+            coopermutumTitles: true, dexSeeds: true,
             queriedPages: summary.queriedPages ?? 0,
             since: summary.since,
             pages: summary.pages,

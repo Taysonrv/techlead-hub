@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { coordinationDateBoundary, coordinationDayKey } from "./CoordinationPeriod";
-import { COMAG_PRODUCTION_START, COOPERMUTUM, IMPLEMENTATION_CLIENTS, resolveSimerClient } from "./OperationalScope";
+import { COMAG_PRODUCTION_START, COOPERMUTUM, DEX_SEEDS, PRODUCTION_CLIENTS, IMPLEMENTATION_CLIENTS, resolveSimerClient } from "./OperationalScope";
 
 export type Access = { role: string; permissions: string[] | null; userId: number };
 export const roles = ["implementation-lead", "implementation-consultant"];
@@ -23,6 +23,7 @@ export function validProfile(p: string[]) {
 }
 export const stages = ["Não informada", "Planejamento", "Parametrização", "Treinamento", "Homologação", "Virada", "Acompanhamento"];
 export type Project = {
+  pending?: boolean; productionOnly?: boolean;
   client: string; lead: number | null; consultants: number[]; start: string; forecast: string;
   live: string; stage: string; progress: number | null; blocker: string; notes: string;
 };
@@ -30,11 +31,12 @@ export type GoLive = {
   projeto: string; produto: string; previsao: string; chegada: string; modalidade: string;
   consultores: string; apoio: string; importacao: string; vinculo: string;
 };
-export type Portfolio = { revision: string; teams: string[]; projects: Project[]; schedule?: GoLive[] };
+export type RosterEntry = { name: string; email: string; client: string; goLive: boolean; owner: string };
+export type Portfolio = { roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: GoLive[] };
 export const comagClient = resolveSimerClient("COMAG")!;
 function blankProject(client: string): Project {
   return {
-    client, lead: null, consultants: [], start: "", forecast: "",
+    client, ...(resolveSimerClient("COOAZUL") === client ? { pending: true } : {}), lead: null, consultants: [], start: "", forecast: "",
     live: client === comagClient ? coordinationDayKey(COMAG_PRODUCTION_START) : "",
     stage: stages[0]!, progress: null, blocker: "", notes: "",
   };
@@ -46,14 +48,31 @@ export function initialPortfolio(): Portfolio {
 // Compatibilidade com carteiras já salvas. A leitura não escreve no banco.
 // Um cadastro manual existente conserva seus vínculos, datas e observações.
 export function restorePortfolio(config: Portfolio): Portfolio {
-  const matches = config.projects.filter(p => resolveSimerClient(p.client) === COOPERMUTUM);
+  const migrated = restoreProject(restoreProject(config, COOPERMUTUM), DEX_SEEDS);
+  const prior = migrated.projects.find(p => p.client === resolveSimerClient("COOAZUL"));
+  if (!prior || prior.pending !== undefined || prior.live) return migrated;
+  return { ...migrated, projects: migrated.projects.map(p => p === prior ? { ...p, pending: true } : p) };
+}
+
+// Estes clientes são apenas uma projeção de leitura e não alteram o cadastro nem a data de virada.
+export function productionPortfolio(config: Portfolio, user: Access) {
+  if (user.role !== "ADMIN" && !(user.permissions?.includes("implementation-lead") &&
+      user.permissions.includes("implementation-production"))) return [];
+  return PRODUCTION_CLIENTS.filter(client => !config.projects.some(p => p.client === client))
+    .map(client => ({ ...blankProject(client), productionOnly: true, stage: "Produção" }));
+}
+
+function restoreProject(config: Portfolio, canonical: string): Portfolio {
+  const matches = config.projects.filter(p => resolveSimerClient(p.client) === canonical);
   if (matches.length > 1) return config; // nunca mesclar permissões de dois projetos
   const prior = matches[0];
-  if (prior?.client === COOPERMUTUM) return config;
-  const project = prior ? { ...prior, client: COOPERMUTUM } : blankProject(COOPERMUTUM);
-  const schedule = config.schedule ?? [];
-  const rows = schedule.filter(a => a.produto === "SIMER" && resolveSimerClient(a.projeto) === COOPERMUTUM);
-  const linked = schedule.find(a => a.produto === "SIMER" && resolveSimerClient(a.vinculo) === COOPERMUTUM);
+  if (prior?.client === canonical) return config;
+  const project = prior ? { ...prior, client: canonical } : blankProject(canonical);
+  const schedule = (config.schedule ?? []).map(a => canonical === DEX_SEEDS && a.produto === "A confirmar" &&
+    resolveSimerClient(a.projeto) === canonical && !config.schedule?.some(r => r.produto === "SIMER" && resolveSimerClient(r.projeto) === canonical)
+      ? { ...a, produto: "SIMER" } : a);
+  const rows = schedule.filter(a => a.produto === "SIMER" && resolveSimerClient(a.projeto) === canonical);
+  const linked = schedule.find(a => a.produto === "SIMER" && resolveSimerClient(a.vinculo) === canonical);
   const allocation = linked ?? (rows.length === 1 && !rows[0]?.vinculo ? rows[0] : undefined);
   if (allocation && !project.live && !project.forecast) {
     const date = allocation.previsao.split("/").reverse().join("-");
@@ -62,7 +81,7 @@ export function restorePortfolio(config: Portfolio): Portfolio {
   return {
     ...config,
     projects: prior ? config.projects.map(p => p === prior ? project : p) : [...config.projects, project],
-    schedule: schedule.map(a => a === allocation ? { ...a, vinculo: COOPERMUTUM } : a),
+    schedule: schedule.map(a => a === allocation ? { ...a, vinculo: canonical } : a),
   };
 }
 export function visibleProjects(config: Portfolio, user: Access) {
@@ -115,7 +134,25 @@ export function visiblePortfolio(config: Portfolio, user: Access): Portfolio {
   const full = fullPortfolio(user);
   const schedule = (config.schedule ?? []).filter(row => full ||
     (row.produto === "SIMER" && projects.some(p => p.client === row.vinculo)));
-  return { ...config, projects, schedule };
+  const { roster, ...publicConfig } = config;
+  return { ...publicConfig, projects, schedule, ...(user.role === "ADMIN" && roster ? { roster } : {}) };
+}
+
+function cleanRoster(rows: RosterEntry[], projects: Project[]) {
+  if (!Array.isArray(rows) || rows.length > 200) reject("Confira a equipe de implantação.");
+  const seen = new Set<string>();
+  return rows.map(r => {
+    const email = clean(r?.email, 254).toLowerCase();
+    const name = clean(r.name, 160);
+    const owner = clean(r.owner ?? "", 200);
+    const client = clean(r.client, 200);
+    const identity = email || name.toLowerCase();
+    if (!name || seen.has(identity) || typeof r.goLive !== "boolean" ||
+        (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) ||
+        (client && !projects.some(p => p.client === client))) reject("Confira nomes, e-mails, projetos e duplicidades na equipe.");
+    seen.add(identity);
+    return { name, email, client, goLive: r.goLive, owner };
+  });
 }
 
 export function editPortfolio(previous: Portfolio, input: Portfolio, admin: boolean, users: number[], now = new Date()): Portfolio {
@@ -141,16 +178,19 @@ export function editPortfolio(previous: Portfolio, input: Portfolio, admin: bool
       || (client === comagClient && live !== prior?.live)) reject("Confira as datas. A entrada efetiva não pode ser futura e a virada da COMAG é fixa.");
     if (!stages.includes(stage) || (progress !== null && (!Number.isInteger(progress) || progress < 0 || progress > 100)))
       reject("Confira a etapa e o percentual de conclusão.");
-    return { client, lead, consultants: [...new Set(consultants)], start, forecast, live, stage, progress,
+    const pending = admin && typeof raw.pending === "boolean" ? raw.pending : prior?.pending;
+    return { ...(pending === undefined ? {} : { pending: !live && pending }), client, lead, consultants: [...new Set(consultants)], start, forecast, live, stage, progress,
       blocker: clean(raw.blocker, 500), notes: clean(raw.notes, 1500) };
   });
   if (previous.projects.some(p => !projects.some(item => item.client === p.client))) reject("Projetos históricos devem ser preservados.");
   const teams = admin ? [...new Set(input.teams.map(v => clean(v, 160)).filter(Boolean))] : previous.teams;
   // Older project editors omit schedule. Keep it even on unrelated saves.
   const schedule = input.schedule === undefined ? previous.schedule ?? [] : cleanSchedule(input.schedule, projects);
-  return { revision: randomUUID(), teams, projects, schedule };
+  const roster = admin && input.roster !== undefined ? cleanRoster(input.roster, projects) : previous.roster;
+  return { revision: randomUUID(), teams, projects, schedule, ...(roster ? { roster } : {}) };
 }
 export function phaseAt(project: Project, date: Date) {
+  if (project.productionOnly) return "production";
   if (project.start && date < coordinationDateBoundary(project.start)!) return null;
   return project.live && date >= coordinationDateBoundary(project.live)! ? "production" : "implementation";
 }

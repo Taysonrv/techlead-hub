@@ -4,11 +4,11 @@ A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Adm
 
 ## Ativação
 
-1. Como administrador ou coordenador, abra **Gestão → Central de Implantação**. Também é possível usar o acesso rápido do início ou buscar “Implantação” com Ctrl+K. Confira CAMP, COAGRO, COOAZUL e COOPERMUTUM. A COMAG tem histórico de Implantação anterior a 23/10/2026.
+1. Como administrador ou coordenador, abra **Gestão → Central de Implantação**. Também é possível usar o acesso rápido do início ou buscar “Implantação” com Ctrl+K. Confira CAMP, COAGRO, COOPERMUTUM e DEX SEEDS. A COOAZUL continua disponível para consulta individual em **Projeto → COOAZUL · A confirmar**. O administrador pode confirmar a participação em **Editar projeto**. A COMAG tem histórico de Implantação anterior a 23/10/2026.
 2. Em **Equipes**, informe os nomes exatos das equipes de Implantação no Movidesk, um por linha. Em **Usuários**, confira os vínculos com os responsáveis do Movidesk. A função organizacional é descritiva e não concede acesso.
 3. Em **Editar projeto**, vincule líder e consultores. Defina início e previsão apenas se confirmados. **Novo projeto** adiciona uma organização SIMER pelo nome exato e amplia o escopo da sincronização. Verifique o nome antes de salvar. Para recuperar o histórico dos novos clientes, faça uma sincronização completa. Os cadastros históricos são preservados.
 4. Para quem vai trabalhar exclusivamente na Implantação, em **Configurações → Equipe e acessos → Permissões por usuário**, escolha uma conta não administradora e selecione **Área de trabalho**. A liderança vê a carteira inteira. O consultor vê só os projetos em que está vinculado como consultor. Uma conta sem vínculo vê a orientação para solicitar cadastro.
-5. Habilite separadamente, se necessário, a Wiki e a consulta após a virada nos mesmos projetos. Teste o próximo login. Ao voltar ao Suporte, marque novamente as permissões das rotinas desejadas.
+5. Para a liderança, habilite **Consultar a carteira SIMER em produção** para ver também os clientes que já estavam em produção no Hub. No perfil de consultor a permissão adicional continua limitada aos projetos vinculados após a virada. Teste o próximo login. Ao voltar ao Suporte, marque novamente as permissões das rotinas desejadas.
 
 ## Regras de acesso e de operação
 
@@ -18,6 +18,14 @@ A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Adm
 - O servidor guarda a configuração no registro `implementation.simer.v1` de `SystemSetting`. O controle de revisão impede a substituição silenciosa de modificações simultâneas. Após conflito, atualize a Central e reaplique o ajuste. Outros processos consultam as alterações em até um minuto enquanto o banco está acessível.
 - A previsão não muda a carteira. A entrada efetiva separa tickets pela criação no Movidesk e tasks pela criação no Azure a partir da meia-noite de Brasília. Registros anteriores à virada permanecem na Implantação. Ajustes na data efetiva afetam também os filtros de carteira do Suporte, mantendo suas regras de responsabilidade. A virada da COMAG é fixa.
 - **Atualizar** relê o banco local. Os resultados dependem das últimas sincronizações de Movidesk e Azure e do enriquecimento dos históricos. As datas apresentadas na Central seguem Brasília. As regras de importação existentes iniciam em janeiro de 2026.
+
+## Equipe e acompanhamento
+
+- Em **Equipes → Importar equipe · JSON**, a administração pode carregar a lista privada de participantes, revisar os nomes e salvar. O arquivo contém `formato` igual a `hub-equipe-v1` e uma lista `equipe` com `name`, `email`, `owner` (nome exato no Movidesk), `client` (nome do projeto ou vazio para a carteira) e `goLive` (verdadeiro limita a participação à etapa Virada). Uma nova importação substitui a lista após confirmação. Não inclua dados pessoais no repositório.
+- Quando o campo de responsável fica vazio, o Hub procura o usuário ativo pelo e-mail e usa o nome vinculado no Movidesk ou o nome da lista. A correspondência dos atendimentos é pelo nome completo, ignorando caixa e acentos. A lista não cria usuários e não concede permissões. Os e-mails ficam restritos ao administrador na Central.
+- Na **Visão geral**, a tabela cruza a categoria e o status atual do Movidesk. A contagem inclui tickets únicos abertos ou solucionados no período e pendências anteriores. Selecione uma célula ou total para consultar os atendimentos correspondentes.
+- Em **Atendimentos** ou **Adequações e melhorias**, **CSV para Monday** gera uma tabela com uma linha por ticket filtrado. Na importação, use **Item** como nome e **ID Movidesk** como identificador para conferir duplicidades. Datas em AAAA-MM-DD. O Hub não envia dados ao Monday automaticamente.
+- A DEX SEEDS também aceita DEX como nome exato. Na primeira sincronização após a atualização, o Movidesk recupera o histórico desse cliente. Uma previsão sem ano não confirma uma entrada em produção.
 
 ## Indicadores
 

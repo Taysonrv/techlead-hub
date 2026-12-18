@@ -41,3 +41,12 @@ test("escala anterior e nova grafia da Coopermutum identificam um projeto com du
   assert.equal(updated[0].vinculo, "COOPERMUTUM");
   assert.equal(updated[1].vinculo, "");
 });
+
+test("escala DEX antiga vincula uma vez ao projeto SIMER sem converter a data parcial", () => {
+  const config = { projects: [{client:"DEX SEEDS",forecast:"",live:""}] };
+  const dex = {...row,projeto:"DEX",produto:"A confirmar",previsao:"16/12",vinculo:""};
+  const schedule = parseSchedule(json(dex),config);
+  assert.equal(schedule[0].vinculo,"DEX SEEDS");
+  assert.equal(withForecasts(config,schedule)[0].forecast,"");
+  assert.equal(parseSchedule(json(dex),{...config,schedule}).length,1);
+});

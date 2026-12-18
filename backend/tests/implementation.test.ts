@@ -28,8 +28,8 @@ function mock(t: TestContext, model: object, method: string, result: unknown) {
 }
 test("coordenação consulta a carteira e consultores veem apenas projetos vinculados", async () => {
   assert.equal(visibleProjects(setup(), consultant).length, 1);
-  assert.equal(visibleProjects(setup(), { ...lead, permissions: null }).length, 5);
-  assert.equal(visibleProjects(setup(), lead).length, 5);
+  assert.equal(visibleProjects(setup(), { ...lead, permissions: null }).length, 6);
+  assert.equal(visibleProjects(setup(), lead).length, 6);
   assert.equal(validProfile(["implementation-lead", "knowledge", "implementation-production"]), true);
   for (const permissions of [["implementation-production"], ["implementation-lead", "tickets"], ["implementation-consultant", "implementation-lead"]])
     assert.equal(validProfile(permissions), false);
@@ -174,12 +174,12 @@ test("o administrador e a coordenação do Suporte veem a Central mesmo com perm
   for (const permissions of [null, [], ["dashboard"], ["coordination"]]) {
     const coordinator = { ...lead, permissions };
     const view = await implementationView(coordinator);
-    assert.equal(view.config.projects.length, 5);
+    assert.equal(view.config.projects.length, 6);
     assert.equal(view.config.schedule?.length, 2);
     assert.equal(view.production, false);
     await assert.rejects(savePortfolio(coordinator, setup()), /leitura/);
     const admin = await implementationView({ ...coordinator, role: "ADMIN" });
-    assert.equal(admin.config.projects.length, 5);
+    assert.equal(admin.config.projects.length, 6);
     assert.equal(admin.production, true);
   }
   const limited = await implementationView({ ...consultant, role: "COORDENADOR" });
@@ -357,4 +357,65 @@ test("a virada não permite consultar o status de tarefa posterior através do t
   assert.deepEqual(linkProjectTasks(azure as Parameters<typeof linkProjectTasks>[0], tickets, config, false), []);
   assert.equal(tickets[0]!.taskLinks[0]!.source, "Movidesk");
   assert.equal(tickets[0]!.taskLinks[0]!.state, "Triagem");
+});
+
+test("DEX SEEDS recupera a escala antiga sem inferir ano ou conceder acesso e preserva o histórico da COOAZUL", () => {
+  const old = setup();
+  old.projects = old.projects.filter(p => p.client !== "DEX SEEDS").map(({ pending, ...p }) => p);
+  old.schedule = [{ ...allocation, projeto: "DEX", produto: "A confirmar", previsao: "16/12", vinculo: "" }];
+  const config = restorePortfolio(old);
+  assert.equal(resolveSimerClient("DEX"), "DEX SEEDS");
+  assert.equal(config.projects.filter(p => !p.live && !p.pending).length, 4);
+  assert.equal(config.projects.find(p => p.client === "DEX SEEDS")?.forecast, "");
+  assert.equal(config.schedule?.[0]?.vinculo, "DEX SEEDS");
+  assert.equal(config.schedule?.[0]?.produto, "SIMER");
+  assert.equal(visibleProjects(config, consultant).length, 1);
+  assert.deepEqual(restorePortfolio(config), config);
+  const updated = editPortfolio(config, { ...config, projects: config.projects.map(p => ({...p, pending: false})) }, true, [7], now);
+  assert.equal(restorePortfolio(updated).projects.some(p => p.pending), false);
+});
+
+test("carteira de produção exige autorização de liderança e nunca entra nos projetos editáveis", async t => {
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
+  mock(t, prisma.user, "findMany", users);
+  mock(t, prisma.ticket, "findMany", [{...ticket, client: "COAP"}]);
+  mock(t, prisma.azureWorkItem, "findMany", [{...evolution, client: "COAP"}]);
+  for (const user of [lead, { ...consultant, permissions: [...consultant.permissions, "implementation-production"] }]) {
+    const view = await implementationView(user);
+    assert.deepEqual(view.productionProjects, []);
+    assert.deepEqual(view.tickets, []);
+    assert.deepEqual(view.tasks, []);
+  }
+  const view = await implementationView({ ...lead, permissions: [...lead.permissions, "implementation-production"] });
+  assert.equal(view.productionProjects.length, 3);
+  assert.equal(view.config.projects.some(p => p.client === resolveSimerClient("COAP")), false);
+  assert.deepEqual(view.tickets.map(t => t.phase), ["production"]);
+  assert.deepEqual(view.tasks.map(t => t.phase), ["production"]);
+  assert.deepEqual(view.tickets[0]!.tasks, [100]);
+});
+
+test("a lista identifica a equipe sem criar contas, divulgar e-mail ou alterar os vínculos de acesso", async t => {
+  const config = setup();
+  const entry = { name: "Analista de teste", owner: "", email: "a@example.test", client: "", goLive: false };
+  const roster = [entry, {...entry, name:"Especialista", email:"", client: COOPERMUTUM},
+    {...entry, name:"Temporário", email:"", goLive:true}];
+  assert.throws(() => editPortfolio(config, { ...config, roster: [entry, entry] },true,[7]), /duplicidades/);
+  const saved = editPortfolio(config, { ...config, roster }, true, [7]);
+  assert.deepEqual(editPortfolio(saved, { ...saved, roster: [] }, false, [7]).roster, roster);
+  assert.deepEqual(visibleProjects(saved, {...consultant,userId: 8}), []);
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(saved) });
+  mock(t, prisma.user, "findMany", [...users,{id:8, email:"A@EXAMPLE.TEST", name:"Teste", movideskOwnerName:"Nome Movidesk"}]);
+  mock(t, prisma.ticket, "findMany", [
+    {...ticket, owner:"Nome Movidesk",createdBy:"Especialista"},
+    {...ticket, movideskId:2,client: COOPERMUTUM,owner:"Especialista",createdBy:"Temporário"},
+  ]);
+  mock(t, prisma.azureWorkItem, "findMany", []);
+  const view = await implementationView(lead);
+  assert.doesNotMatch(JSON.stringify(view), /example.test|Temporário/i);
+  assert.deepEqual(view.tickets[0]!.assigned,[8]);
+  assert.ok(!view.tickets[0]!.participants.includes(-2));
+  assert.deepEqual(view.tickets[1]!.assigned,[-2]);
+  assert.equal(view.tickets[1]!.team,true);
+  const admin = await implementationView({...lead,role:"ADMIN"});
+  assert.deepEqual(admin.config.roster,roster);
 });

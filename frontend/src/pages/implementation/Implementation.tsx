@@ -6,7 +6,7 @@ import { useAuth } from "../../context/AuthContext";
 import { GoLiveDialog } from "./GoLiveDialog";
 import { ProjectEditor } from "./ProjectEditor";
 import { GridTable, RecordDrawer, TaskProgress, TitleCell } from "./Records";
-import { csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
+import { categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
 
 const adjustmentTab = 6;
 const tabs = [[0, "Visão geral"], [1, "Atendimentos"], [adjustmentTab, "Adequações e melhorias"],
@@ -54,6 +54,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const [query, setQuery] = useState("");
   const adjustmentsOnly = tab === adjustmentTab;
   const [nature, setNature] = useState("Todas");
+  const [category, setCategory] = useState("");
   const [ticketStatus, setTicketStatus] = useState("");
   const [linkFilter, setLinkFilter] = useState("Todas");
   const [taskType, setTaskType] = useState("");
@@ -63,12 +64,14 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const record = selection && ("subject" in selection ? data.tickets : data.tasks).find(r => r.id === selection.id);
   const [showAllMonths, setShowAllMonths] = useState(false);
   const { config, today, users } = data;
-  const people = users.filter(u => config.projects.some(p => p.consultants.includes(u.id) || p.lead === u.id));
+  const options = projectOptions(data, filters.phase);
+  const people = users.filter(u => options.some(p => includesPerson(p, u)));
   const names = (ids: number[]) => people.filter(u => ids.includes(u.id)).map(u => u.name).join(", ");
   const valid = !!filters.from && !!filters.to && filters.from >= "2026-01-01" && filters.from <= filters.to && filters.to <= today;
   const clearSearch = () => {
     setNature("Todas");
     setTicketStatus("");
+    setCategory("");
     setLinkFilter("Todas");
     setQuery("");
     setGroup("Todos");
@@ -82,7 +85,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const view = selectPortfolio(data, filters, user);
   const { tickets, tasks, backlog, solved, summaries, opened } = view;
   const score = results(solved);
-  const active = summaries.filter(s => !s.p.live && (!s.p.start || s.p.start <= today));
+  const active = summaries.filter(s => !s.p.pending && !s.p.live && (!s.p.start || s.p.start <= today));
   const flagged = summaries.filter(s => s.atRisk);
   const monthly = valid ? months(filters.from, filters.to, opened, solved) : [];
   const historyStart = today.slice(0, 4) + "-01-01";
@@ -90,10 +93,11 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const chart = history ? months(historyStart, today, history.opened, history.solved) : monthly;
   const max = Math.max(1, ...chart.flatMap(m => [m.opened, m.solved]));
   const source = adjustmentsOnly ? view.adjustments : group === "Resolvidos" || group === "SLA fora do prazo" ? solved : tickets;
-  const statuses = [...new Set(view.adjustments.map(t => t.status))].sort((a,b) => a.localeCompare(b, "pt-BR"));
+  const matrix = categoryMatrix(tickets);
+  const statuses = adjustmentsOnly ? categoryMatrix(view.adjustments).statuses : matrix.statuses;
   const activeStatus = statuses.includes(ticketStatus) ? ticketStatus : "";
   const candidates = source.filter(t => (nature === "Todas" || t.adjustment === nature)
-    && (!activeStatus || t.status === activeStatus) && matchesRecord(t, query));
+    && (!category || categoryOf(t) === category) && (!activeStatus || statusOf(t) === activeStatus) && matchesRecord(t, query));
   const rows = candidates.filter(t => groups[group](t) && taskFilters[linkFilter](t));
   const work = tasks.filter(t => (!taskType || t.type === taskType) && matchesRecord(t, query));
   const inspect = (name: string, patch?: Partial<Filter>) => {
@@ -101,6 +105,21 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
     setGroup(name);
     setTab(1);
   };
+  function drill(category: string, status: string) {
+    inspect("Todos");
+    setCategory(category);
+    setTicketStatus(status);
+  }
+  const count = (n: number, category: string, status: string) => n ?
+    <Button key={status || "total"} size="small" aria-label={`${category || "Todas as categorias"} · ${status || "Todos os status"} · ${n} ${n === 1 ? "atendimento" : "atendimentos"}`}
+      onClick={() => drill(category, status)}>{n}</Button> : "—";
+  function saveCsv(content: string, name: string) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
+    a.download = `${name}-${today}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
   function download() {
     const exported = tab === 1 || adjustmentsOnly ? rows : tickets;
     const linkedIds = new Set(exported.flatMap(t => t.tasks));
@@ -110,6 +129,9 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       ["SIMER", filters.phase === "production" ? "Pós-virada" : "Implantação", filters.scope, filters.from, filters.to, "Consulta", data.asOf],
       ["Projeto", "Etapa", "Líder", "Consultores", "Previsão", "Virada", "Progresso (%)", "Alertas"],
       ...summaries.map(({ p, reasons }) => [p.client, p.stage, p.lead && names([p.lead]), names(p.consultants), p.forecast, p.live, p.progress, reasons.join(", ")]),
+      [], ["Categoria", ...matrix.statuses, "Total"],
+      ...matrix.rows.map(r => [r.category, ...r.cells, r.total]),
+      ["Total", ...matrix.totals, matrix.total],
       [], ["Mês", "Abertos no mês", "Resolvidos", "SLA", "Cobertura", "Média"],
       ...monthly.map(m => [m.month, m.opened, m.solved, m.sla, m.coverage, m.average]),
       [], ["Ticket", "Cliente", "Organização de origem", "Assunto", "Responsável", "Equipe", "Status", "Categoria", "Natureza", "Abertura", "Solução", "SLA", "Vencido", "Dados incompletos"],
@@ -118,11 +140,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       [], ["Task", "Tipo", "Cliente", "Título", "Responsável", "Situação", "Versão", "Tickets"],
       ...exportedTasks.map(t => [t.id, t.type, t.client, t.title, t.owner, t.state, t.version, t.linked.filter(id => tab === 3 || selectedIds.has(id)).join(", ")]),
     ];
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv(lines)], { type: "text/csv;charset=utf-8" }));
-    a.download = `implantacao-simer-${today}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    saveCsv(csv(lines), "implantacao-simer");
   }
   const projectTable = (onlyRisk: boolean) => <GridTable labels={["Projeto", "Etapa", "Previsão / virada", "Progresso", "Abertos", "Tasks ativas", "Situação", "Projeto e equipe"]}
     rows={(onlyRisk ? flagged : summaries).map(({ p, rows: pending, pending: items, atRisk, reasons }) => ({ id: p.client, cells: [
@@ -133,9 +151,9 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       </Stack>,
       <Button key="open" size="small" onClick={() => inspect("Em aberto", { client: p.client })}>{pending.length}</Button>,
       <Button key="tasks" size="small" onClick={() => { update({ client: p.client }); setTab(3); }}>{items.length}</Button>,
-      <Chip key="risk" size="small" variant="outlined" color={atRisk ? "warning" : "default"} label={p.live ? "Histórico" : reasons.join(" · ") || (p.forecast ? "Sem alerta" : "Sem previsão")} />,
+      <Chip key="risk" size="small" variant="outlined" color={atRisk ? "warning" : "default"} label={p.productionOnly ? "Produção" : p.pending ? "A confirmar" : p.live ? (filters.phase === "production" ? "Produção" : "Histórico") : reasons.join(" · ") || (p.forecast ? "Sem alerta" : "Sem previsão")} />,
       <Stack key="team" sx={{ maxWidth: 320, whiteSpace: "normal", minWidth: 160 }}>
-        {canEdit && <Button size="small" disabled={busy} sx={{ alignSelf: "start" }} onClick={() => setEditor(p)}>Editar projeto</Button>}
+        {canEdit && !p.productionOnly && <Button size="small" disabled={busy} sx={{ alignSelf: "start" }} onClick={() => setEditor(p)}>Editar projeto</Button>}
         <Typography variant="caption">{p.lead ? names([p.lead]) || "Líder inativo" : "Sem líder"} · {names(p.consultants) || "Sem consultores"}</Typography>
         {p.blocker && <Typography variant="body2" color="warning.main" sx={{ overflowWrap: "anywhere" }}>{p.blocker}</Typography>}
         {p.notes && <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>{p.notes}</Typography>}
@@ -171,7 +189,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       </Box>
       <Box sx={{ display: "grid", gap: 1.25, mt: 2, gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,165px),1fr))" }}>
         <TextField select label="Projeto" size="small" value={filters.client || "*"} onChange={e => update({ client: e.target.value === "*" ? "" : e.target.value, person: 0 })}>
-          <MenuItem value="*">Todos</MenuItem>{config.projects.map(p => <MenuItem key={p.client} value={p.client}>{short(p.client)}</MenuItem>)}
+          <MenuItem value="*">Todos</MenuItem>{options.map(p => <MenuItem key={p.client} value={p.client}>{short(p.client)}{p.pending && " · A confirmar"}</MenuItem>)}
         </TextField>
         <TextField select label="Visão" size="small" value={filters.scope} onChange={e => update({ scope: e.target.value, person: 0 })}>
           {scopes.map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}
@@ -179,8 +197,8 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         <TextField select label="Participante" size="small" value={filters.person} onChange={e => update({ person: Number(e.target.value) })}>
           <MenuItem value={0}>Todos</MenuItem>{people.map(m => <MenuItem key={m.id} value={m.id}>{m.name}</MenuItem>)}
         </TextField>
-        {data.production && <TextField select label="Carteira" size="small" value={filters.phase} onChange={e => update({ phase: e.target.value })}>
-          <MenuItem value="implementation">Implantação</MenuItem><MenuItem value="production">Após a virada</MenuItem>
+        {data.production && <TextField select label="Carteira" size="small" value={filters.phase} onChange={e => update({ phase: e.target.value, client: "", person: 0 })}>
+          <MenuItem value="implementation">Implantação</MenuItem><MenuItem value="production">Produção</MenuItem>
         </TextField>}
         {(["from", "to"] as const).map(k => <TextField key={k} size="small" label={k === "from" ? "De" : "Até"} type="date"
           slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: "2026-01-01", max: today } }}
@@ -217,6 +235,17 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
             </CardActionArea>
           </Paper>)}
         </Box>
+        <Paper variant="outlined" sx={{ ...frame, minWidth: 0 }}>
+          <Typography variant="h6">Atendimentos por categoria e status</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            {matrix.total} {matrix.total === 1 ? "ticket único" : "tickets únicos"} · Aberturas e soluções do período mais pendências anteriores. Selecione um número para ver os chamados.
+          </Typography>
+          <GridTable labels={["Categoria", ...matrix.statuses, "Total"]} rows={matrix.total ? [
+            ...matrix.rows.map(r => ({ id: "cat-" + r.category, cells: [r.category,
+              ...r.cells.map((n,i) => count(n, r.category, matrix.statuses[i])), count(r.total, r.category, "")] })),
+            { id: "total", cells: ["Total", ...matrix.totals.map((n,i) => count(n, "", matrix.statuses[i])), count(matrix.total, "", "")] },
+          ] : []} />
+        </Paper>
         <Typography variant="h6">Carteira de projetos</Typography>
         {!tickets.length && <Alert severity="info">Nenhum atendimento encontrado. Confira o período, os vínculos e a última sincronização do Movidesk.</Alert>}
         {projectTable(false)}
@@ -244,13 +273,19 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         </TextField> : <TextField select size="small" label="Tipo de task" value={taskType || "*"} sx={{ minWidth: 180 }} onChange={e => setTaskType(e.target.value === "*" ? "" : e.target.value)}>
           <MenuItem value="*">Todos</MenuItem>{["Correção Clientes", "Evolução", "APOIO"].map(k => <MenuItem key={k} value={k}>{k}</MenuItem>)}
         </TextField>}
-        {adjustmentsOnly && <TextField select size="small" label="Status no Movidesk" value={activeStatus || "*"}
+        {tab === 1 && <TextField select size="small" label="Categoria" value={category || "*"} sx={{ minWidth: 150 }}
+          onChange={e => setCategory(e.target.value === "*" ? "" : e.target.value)}>
+          <MenuItem value="*">Todas</MenuItem>{matrix.rows.map(r => <MenuItem key={r.category} value={r.category}>{r.category}</MenuItem>)}
+        </TextField>}
+        {tab !== 3 && <TextField select size="small" label="Status no Movidesk" value={activeStatus || "*"}
           sx={{ minWidth: 175 }} onChange={e => setTicketStatus(e.target.value === "*" ? "" : e.target.value)}>
           <MenuItem value="*">Todos</MenuItem>{statuses.map(k => <MenuItem key={k} value={k}>{k}</MenuItem>)}
         </TextField>}
         {tab !== 3 && <TextField select size="small" label="Tarefas" value={linkFilter} sx={{ minWidth: 175 }} onChange={e => setLinkFilter(e.target.value)}>
           {Object.keys(taskFilters).map(k => <MenuItem key={k} value={k}>{k}</MenuItem>)}
         </TextField>}
+        {tab !== 3 && <Button variant="outlined" startIcon={<DownloadOutlined />} disabled={!rows.length}
+          onClick={() => saveCsv(mondayCsv(rows), "tickets-monday")}>CSV para Monday</Button>}
         <Chip label={`${tab === 3 ? work.length : rows.length} registros`} />
       </Box>}
       {(tab === 1 || adjustmentsOnly) && <GridTable labels={["Ticket e assunto", "Movidesk", "Tarefa e status", "Responsável", "Abertura", "Prazo"]}
@@ -265,7 +300,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       {tab === 2 && <>
         <Typography variant="body2">Cada ticket conta uma vez por participante. O total da carteira considera IDs únicos.</Typography>
         <GridTable labels={["Participante", "Participações", "Responsável atual em aberto", "Críticos", "Resolvidos", "SLA", "Média de solução"]}
-          rows={people.filter(m => summaries.some(({ p }) => p.consultants.includes(m.id) || p.lead === m.id)).map(m => {
+          rows={people.filter(m => summaries.some(({ p }) => includesPerson(p, m))).map(m => {
             const involved = (t: Ticket) => t.participants.includes(m.id);
             const done = solved.filter(involved);
             const stats = results(done);
@@ -305,7 +340,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       </Paper>}
     </>}
     {showSchedule && <GoLiveDialog config={config} canEdit={canEdit} close={() => setShowSchedule(false)} saved={() => { setShowSchedule(false); refresh(); }} />}
-    {editor && <ProjectEditor config={config} users={users} selected={editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
+    {editor && <ProjectEditor config={config} users={users.filter(u => u.id > 0)} selected={editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
     {record && <RecordDrawer record={record} select={setRecord} users={users} tasks={data.tasks} tickets={data.tickets} />}
   </Stack>;
 }

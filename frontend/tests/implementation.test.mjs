@@ -87,3 +87,27 @@ test("filtros, pesquisa e CSV diferenciam ausência de tarefa, vínculo Movidesk
   assert.equal(rows[1][7], "Em análise");
   assert.equal(rows[2][10], "1.2.3");
 });
+
+test("matriz de reunião e CSV para Monday contam cada ticket uma vez, incluindo campos vazios e duas tarefas", async () => {
+  const { categoryMatrix, mondayCsv } = await import("../src/pages/implementation/portfolio.ts");
+  const first = { ...base, id:1, category:"Melhoria",status:"Aberto",subject:'Exemplo, "teste"',owner:"=soma",
+    taskLinks:[{id:10,state:"Cancelada",source:"Movidesk"},{id:20,state:"Concluída",source:"Azure DevOps"}] };
+  const tickets=[first,first,{...first,id:2,status:"Fechado"},{...first,id:3,category:null,status:null,taskLinks:[]}];
+  const result = categoryMatrix(tickets);
+  assert.deepEqual(result.statuses,["Aberto","Fechado","Sem status"]);
+  assert.deepEqual(result.totals,[1,1,1]);
+  assert.deepEqual(result.rows.map(r=>[r.category,r.total]),[["Melhoria",2],["Sem categoria",1]]);
+  assert.equal(result.total,3);
+  const out = mondayCsv(tickets);
+  assert.equal(out.split("\r\n").length,4);
+  assert.match(out,/^﻿"Item","ID Movidesk"/);
+  assert.ok(out.includes('Exemplo, ""teste""') && out.includes("'=soma") && out.includes("#10") && out.includes("#20"));
+});
+test("produção e projetos pendentes não entram no consolidado ativo e o histórico continua acessível", () => {
+  const portfolio = {...data,config:{projects:[...data.config.projects,{client:"Pendente",consultants:[],pending:true},{client:"Histórico",consultants:[],live:"2026-01-01"}]},
+    productionProjects:[{client:"Produção",consultants:[],productionOnly:true}],users:[{id:-1,rosterProjects:["CAMP"]}]};
+  assert.deepEqual(selectPortfolio(portfolio,filters,1).summaries.map(s=>s.p.client),["CAMP","Histórico"]);
+  assert.deepEqual(selectPortfolio(portfolio,{...filters,phase:"production"},1).summaries.map(s=>s.p.client),["Histórico","Produção"]);
+  assert.equal(selectPortfolio(portfolio,{...filters,client:"Pendente"},1).summaries.length,1);
+  assert.deepEqual(selectPortfolio(portfolio,{...filters,person:-1},1).summaries.map(s=>s.p.client),["CAMP"]);
+});
