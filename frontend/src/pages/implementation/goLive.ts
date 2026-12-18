@@ -8,7 +8,11 @@ export const emptyAllocation = {
 };
 export type Allocation = typeof emptyAllocation;
 const fields = Object.keys(emptyAllocation) as (keyof Allocation)[];
-const key = (a: Allocation) => JSON.stringify([a.projeto.trim().toLocaleUpperCase("pt-BR"), a.produto]);
+function projectName(name: string) {
+  const normalized = name.trim().toLocaleUpperCase("pt-BR");
+  return normalized === "COPERMUTUM" ? "COOPERMUTUM" : normalized;
+}
+const key = (a: Allocation) => JSON.stringify([projectName(a.projeto), a.produto]);
 
 export function parseSchedule(source: string, config: Config) {
   const file = JSON.parse(source.replace(/^\uFEFF/, ""));
@@ -22,6 +26,12 @@ export function parseSchedule(source: string, config: Config) {
       throw new Error("Confira os campos de cada alocação.");
     const item = { ...emptyAllocation };
     for (const f of fields) item[f] = row[f].trim();
+    if (projectName(item.projeto) === "COOPERMUTUM") {
+      item.projeto = "COOPERMUTUM";
+      if (item.produto === "SIMER" && (!item.vinculo || projectName(item.vinculo) === item.projeto)) {
+        item.vinculo = merged.get(key(item))?.vinculo || item.projeto;
+      }
+    }
     if (seen.has(key(item))) throw new Error("Há linhas repetidas para o mesmo projeto e produto.");
     seen.add(key(item));
     if (item.produto !== "SIMER" || !config.projects.some(p => p.client === item.vinculo)) item.vinculo = "";

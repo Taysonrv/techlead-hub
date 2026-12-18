@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
-import { canBrowseImplementation, editPortfolio, initialPortfolio, phaseAt, reject, scoped, visiblePortfolio, type Access, type Portfolio } from "../domain/Implementation";
+import { canBrowseImplementation, editPortfolio, initialPortfolio, restorePortfolio, phaseAt, reject, scoped, visiblePortfolio, type Access, type Portfolio } from "../domain/Implementation";
 import { applyProjectScope, isSimerOperationalTeam, OPERATIONAL_SCOPE_START, portfolioNames, resolveSimerClient, SIMER_EXCLUDED_PRODUCTS } from "../domain/OperationalScope";
 import { AZURE_PRODUCTIVITY_TYPES } from "../domain/AzureProductivityRules";
 import { normalizeOperationalText as norm } from "../domain/OperationalLifecycleRules";
@@ -17,7 +17,7 @@ function apply(config: Portfolio) {
 }
 export async function readPortfolio() {
   const row = await prisma.systemSetting.findUnique({ where: { key }, select: { value: true } });
-  const config: Portfolio = row ? JSON.parse(row.value) : initialPortfolio();
+  const config: Portfolio = row ? restorePortfolio(JSON.parse(row.value)) : initialPortfolio();
   apply(config);
   return { config, row };
 }
@@ -67,6 +67,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
     const phase = phaseAt(project, t.createdDate);
     if (!phase || (phase === "production" && !production)) return [];
     const product = [t.service, t.serviceFirstLevel, t.serviceSecondLevel, t.serviceThirdLevel, t.ownerTeam].map(nameKey).join(" ");
+    if (/\bagrosys\b/.test(product)) return [];
     if (SIMER_EXCLUDED_PRODUCTS.some(p => product.includes(norm(p))) || !/\bsimer\b/.test(product)) return [];
     const participants = new Set([t.owner, t.createdBy, ...t.ownerHistories.map(o => o.ownerName), ...t.actions.map(a => a.createdByName)].map(nameKey));
     const people = names.filter(m => (project.consultants.includes(m.id) || project.lead === m.id) && m.key && participants.has(m.key));
@@ -98,7 +99,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
 
 const taskSelect = {
   id: true, client: true, title: true, state: true, workItemType: true, assignedToName: true, deliveredVersion: true,
-  blockedProcess: true, movideskTicket: true, participantMovideskTickets: true, azureCreatedAt: true,
+  areaPath: true, blockedProcess: true, movideskTicket: true, participantMovideskTickets: true, azureCreatedAt: true,
 } satisfies Prisma.AzureWorkItemSelect;
 type Task = Prisma.AzureWorkItemGetPayload<{select: typeof taskSelect}>;
 export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof projectTickets>, config: Portfolio, production: boolean) {
@@ -108,7 +109,7 @@ export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof proje
   return items.flatMap(item => {
     const client = resolveSimerClient(item.client);
     const p = config.projects.find(project => project.client === client);
-    if (!p || !item.azureCreatedAt) return [];
+    if (!p || !item.azureCreatedAt || /\bagrosys\b/.test(norm(item.areaPath))) return [];
     const phase = phaseAt(p, item.azureCreatedAt);
     if (!phase || (phase === "production" && !production)) return [];
     const ids = new Set([...(direct.get(item.id) ?? []), item.movideskTicket,

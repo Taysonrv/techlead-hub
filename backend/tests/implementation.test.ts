@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { Response } from "express";
 import { prisma } from "../src/database/prisma";
-import { editPortfolio, initialPortfolio, phaseAt, validProfile, visiblePortfolio, visibleProjects } from "../src/domain/Implementation";
-import { applyProjectScope, azureOperationalScope, implementationLinkQuery, portfolioTicketScope,
+import { editPortfolio, initialPortfolio, phaseAt, restorePortfolio, validProfile, visiblePortfolio, visibleProjects } from "../src/domain/Implementation";
+import { COOPERMUTUM, applyProjectScope, azureOperationalScope, implementationLinkQuery, portfolioTicketScope,
   PRODUCTION_CLIENTS, resolveSimerClient, SIMER_CLIENT_SCOPE_NAMES } from "../src/domain/OperationalScope";
 import { implementationView, linkProjectTasks, projectTickets, savePortfolio } from "../src/services/ImplementationService";
 import { implementationBoundary } from "../src/routes/implementation.routes";
@@ -28,8 +28,8 @@ function mock(t: TestContext, model: object, method: string, result: unknown) {
 }
 test("coordenação consulta a carteira e consultores veem apenas projetos vinculados", async () => {
   assert.equal(visibleProjects(setup(), consultant).length, 1);
-  assert.equal(visibleProjects(setup(), { ...lead, permissions: null }).length, 4);
-  assert.equal(visibleProjects(setup(), lead).length, 4);
+  assert.equal(visibleProjects(setup(), { ...lead, permissions: null }).length, 5);
+  assert.equal(visibleProjects(setup(), lead).length, 5);
   assert.equal(validProfile(["implementation-lead", "knowledge", "implementation-production"]), true);
   for (const permissions of [["implementation-production"], ["implementation-lead", "tickets"], ["implementation-consultant", "implementation-lead"]])
     assert.equal(validProfile(permissions), false);
@@ -66,7 +66,7 @@ test("projetos recusam duplicatas, datas inválidas e alterações históricas d
     assert.throws(() => editPortfolio(setup(), input, true, [7], now));
   }
   const input = setup();
-  input.projects[3]!.live = "";
+  input.projects.find(p => p.client === resolveSimerClient("COMAG"))!.live = "";
   assert.throws(() => editPortfolio(setup(), input, true, [7], now), /COMAG/);
   const duplicate = setup();
   duplicate.projects.push({ ...input.projects[0]!, client: "CAMP" });
@@ -174,12 +174,12 @@ test("o administrador e a coordenação do Suporte veem a Central mesmo com perm
   for (const permissions of [null, [], ["dashboard"], ["coordination"]]) {
     const coordinator = { ...lead, permissions };
     const view = await implementationView(coordinator);
-    assert.equal(view.config.projects.length, 4);
+    assert.equal(view.config.projects.length, 5);
     assert.equal(view.config.schedule?.length, 2);
     assert.equal(view.production, false);
     await assert.rejects(savePortfolio(coordinator, setup()), /leitura/);
     const admin = await implementationView({ ...coordinator, role: "ADMIN" });
-    assert.equal(admin.config.projects.length, 4);
+    assert.equal(admin.config.projects.length, 5);
     assert.equal(admin.production, true);
   }
   const limited = await implementationView({ ...consultant, role: "COORDENADOR" });
@@ -201,4 +201,60 @@ test("busca global encontra Implantação apenas para administração e coordena
       assert.equal(items.some(item => item.path === "/implantacao"), role !== "ANALISTA");
     }
   }
+});
+
+test("Coopermutum é um projeto SIMER de implantação com duas grafias aceitas", () => {
+  const config = initialPortfolio();
+  assert.equal(config.projects.filter(p => p.client === COOPERMUTUM).length, 1);
+  assert.equal(resolveSimerClient("Copermutum"), COOPERMUTUM);
+  assert.equal(resolveSimerClient("Coopermutum"), COOPERMUTUM);
+  assert.equal(resolveSimerClient("OUTRA COOPERMUTUM"), null);
+  assert.ok(!PRODUCTION_CLIENTS.includes(COOPERMUTUM));
+  const rows = ["COOPERMUTUM", "COPERMUTUM"].map((client, i) => ({ ...ticket, client, movideskId: i + 1 }));
+  rows.push({ ...ticket, client: COOPERMUTUM, service: "AGROSYS" });
+  const tickets = projectTickets(rows as Parameters<typeof projectTickets>[0], config, users, false, now);
+  const tasks = ["SIMER", "AGROSYS"].map((areaPath, i) => ({
+    areaPath, client: COOPERMUTUM, azureCreatedAt: now, id: i + 1, state: "Em andamento",
+  }));
+  assert.deepEqual(linkProjectTasks(tasks as Parameters<typeof linkProjectTasks>[0], tickets, config, false).map(t => t.id), [1]);
+  assert.deepEqual(tickets.map(t => t.client), [COOPERMUTUM, COOPERMUTUM]);
+  const duplicate = initialPortfolio();
+  duplicate.projects.push({ ...duplicate.projects[0]!, client: "COPERMUTUM" });
+  assert.throws(() => editPortfolio(config, duplicate, true, [], now), /duplicada/);
+});
+
+test("carteira antiga recupera a escala SIMER sem antecipar a virada ou liberar acesso", async t => {
+  const projects = setup().projects.filter(p => p.client !== COOPERMUTUM);
+  const simer = { ...allocation, projeto: "COPERMUTUM", previsao: "19/06/2027", vinculo: "" };
+  const schedule = [simer, { ...simer, produto: "AGROSYS" }];
+  const old = { ...setup(), revision: "antes", projects, schedule };
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(old) });
+  mock(t, prisma.user, "findMany", users);
+  const tickets = mock(t, prisma.ticket, "findMany", []);
+  const tasks = mock(t, prisma.azureWorkItem, "findMany", []);
+  const { config } = await implementationView(lead);
+  const p = config.projects.find(item => item.client === COOPERMUTUM)!;
+  assert.equal(p.forecast, "2027-06-19");
+  assert.equal(p.live, "");
+  assert.equal(p.lead, null);
+  assert.deepEqual(p.consultants, []);
+  assert.deepEqual(config.schedule?.map(a => a.vinculo), [COOPERMUTUM, ""]);
+  assert.equal(config.revision, old.revision);
+  assert.deepEqual(restorePortfolio(config), config);
+  for (const query of [tickets, tasks]) {
+    const sql = JSON.stringify(query.mock.calls[0]!.arguments[0]);
+    assert.ok(sql.includes("COOPERMUTUM") && sql.includes("COPERMUTUM"));
+  }
+  const limited = await implementationView(consultant);
+  assert.equal(limited.config.projects.some(project => project.client === COOPERMUTUM), false);
+  assert.deepEqual(limited.config.schedule, []);
+});
+
+test("cadastro manual da Coopermutum conserva a configuração já definida", () => {
+  const config = initialPortfolio();
+  const p = config.projects.find(item => item.client === COOPERMUTUM)!;
+  Object.assign(p, { client: "Copermutum", consultants: [7], notes: "Teste", forecast: "2027-08-20" });
+  const restored = restorePortfolio({ ...config, schedule: [{ ...allocation, projeto: "COPERMUTUM", vinculo: "Copermutum" }] });
+  assert.deepEqual(restored.projects.filter(item => item.client === COOPERMUTUM), [{ ...p, client: COOPERMUTUM }]);
+  assert.equal(restored.schedule?.[0]?.vinculo, COOPERMUTUM);
 });

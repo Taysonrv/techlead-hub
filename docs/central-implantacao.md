@@ -4,7 +4,7 @@ A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Adm
 
 ## Ativação
 
-1. Como administrador ou coordenador, abra **Gestão → Central de Implantação**. Também é possível usar o acesso rápido do início ou buscar “Implantação” com Ctrl+K. Confira CAMP, COAGRO e COOAZUL. A COMAG tem histórico de Implantação anterior a 23/10/2026.
+1. Como administrador ou coordenador, abra **Gestão → Central de Implantação**. Também é possível usar o acesso rápido do início ou buscar “Implantação” com Ctrl+K. Confira CAMP, COAGRO, COOAZUL e COOPERMUTUM. A COMAG tem histórico de Implantação anterior a 23/10/2026.
 2. Em **Equipes**, informe os nomes exatos das equipes de Implantação no Movidesk, um por linha. Em **Usuários**, confira os vínculos com os responsáveis do Movidesk. A função organizacional é descritiva e não concede acesso.
 3. Em **Editar projeto**, vincule líder e consultores. Defina início e previsão apenas se confirmados. **Novo projeto** adiciona uma organização SIMER pelo nome exato e amplia o escopo da sincronização. Verifique o nome antes de salvar. Para recuperar o histórico dos novos clientes, faça uma sincronização completa. Os cadastros históricos são preservados.
 4. Para quem vai trabalhar exclusivamente na Implantação, em **Configurações → Equipe e acessos → Permissões por usuário**, escolha uma conta não administradora e selecione **Área de trabalho**. A liderança vê a carteira inteira. O consultor vê só os projetos em que está vinculado como consultor. Uma conta sem vínculo vê a orientação para solicitar cadastro.
@@ -41,3 +41,5 @@ Em **Central de Implantação → Escala de go-live**, a liderança e os adminis
 - Datas aceitam DD/MM quando o ano ainda está por confirmar ou DD/MM/AAAA. A opção de preencher previsões vazias se aplica apenas às datas completas de projetos SIMER vinculados e ainda sem entrada efetiva. Uma previsão existente permanece inalterada. A data de chegada é independente.
 - Alocações sem vínculo com o cadastro de clientes ficam em planejamento e não alteram as integrações. Apenas a frente SIMER pode ser vinculada. Consultores veem as linhas vinculadas aos seus projetos. A escala é independente dos filtros de período e de atendimento.
 - Nomes descritivos não são identidades do Hub ou do Movidesk. Concessão de acesso, participação em indicadores e confirmação de virada seguem as regras dos cadastros correspondentes.
+
+A carteira reconhece COOPERMUTUM e a grafia COPERMUTUM como um único cliente. Ao atualizar uma carteira anterior sem o cliente, a Central inclui o projeto e aproveita a previsão completa da escala SIMER, se disponível. A frente AGROSYS continua somente no planejamento. A inclusão não concede acesso a consultores nem confirma a entrada em produção.

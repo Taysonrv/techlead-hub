@@ -28,3 +28,16 @@ test("recusa arquivos incompatíveis e frentes duplicadas", () => {
   for (const file of [json(row, row), "[]", json({}), json({ ...row, apoio: 1 }), json({ ...row, modalidade: "inexistente" })])
     assert.throws(() => parseSchedule(file, config));
 });
+
+test("escala anterior e nova grafia da Coopermutum identificam um projeto com duas frentes", () => {
+  const projects = [{ client: "COOPERMUTUM", forecast: "", live: "" }];
+  const old = { ...row, projeto: "COPERMUTUM", vinculo: "" };
+  const other = { ...old, produto: "AGROSYS" };
+  const rows = parseSchedule(json(old, other), { projects });
+  assert.deepEqual(rows.map(a => a.vinculo), ["COOPERMUTUM", ""]);
+  assert.equal(withForecasts({ projects }, rows)[0].forecast, "2027-03-01");
+  const updated = parseSchedule(json({ ...old, projeto: "Coopermutum" }), { projects, schedule: [old, other] });
+  assert.equal(updated.length, 2);
+  assert.equal(updated[0].vinculo, "COOPERMUTUM");
+  assert.equal(updated[1].vinculo, "");
+});

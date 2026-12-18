@@ -10,6 +10,7 @@ import { AZURE_PRODUCTIVITY_TYPES } from "./AzureProductivityRules";
  * integrações atuais do Movidesk e do Azure DevOps. A comparação
  * é case-insensitive para tolerar diferenças apenas de capitalização.
  */
+export const COOPERMUTUM = "COOPERMUTUM";
 const originalClients = [
   "BOM JESUS COOPERATIVA AGROINDUSTRIAL - LAPA-PR",
   "CAMP - PRUDENTOPOLIS-PR",
@@ -18,6 +19,7 @@ const originalClients = [
   "COOAZUL - COOPERATIVA AGROINDUSTRIAL VALE DO AZUL - SANTA CARMEM-MT",
   "COOPERATIVA AGROPECUARIA COMAG - CURITIBA-PR",
   "COPERAMA - ITURAMA-MG",
+  COOPERMUTUM,
 ] as const;
 
 export const SIMER_CLIENTS: string[] = [...originalClients];
@@ -53,6 +55,7 @@ const SIMER_CLIENT_ALIASES: ReadonlyArray<{
     canonical: "COPERAMA - ITURAMA-MG",
     aliases: ["COPERAMA"],
   },
+  { canonical: COOPERMUTUM, aliases: ["COPERMUTUM"] },
 ] as const;
 
 function normalizeClientScopeValue(value: string) {
@@ -97,6 +100,7 @@ export const IMPLEMENTATION_CLIENTS = [
   "CAMP - PRUDENTOPOLIS-PR",
   "COAGRO - CAPANEMA-PR",
   "COOAZUL - COOPERATIVA AGROINDUSTRIAL VALE DO AZUL - SANTA CARMEM-MT",
+  COOPERMUTUM,
 ] as const satisfies readonly (typeof SIMER_CLIENTS)[number][];
 const originalProduction = [
   "BOM JESUS COOPERATIVA AGROINDUSTRIAL - LAPA-PR",

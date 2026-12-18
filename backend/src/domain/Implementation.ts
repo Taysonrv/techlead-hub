@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { coordinationDateBoundary, coordinationDayKey } from "./CoordinationPeriod";
-import { COMAG_PRODUCTION_START, IMPLEMENTATION_CLIENTS, resolveSimerClient } from "./OperationalScope";
+import { COMAG_PRODUCTION_START, COOPERMUTUM, IMPLEMENTATION_CLIENTS, resolveSimerClient } from "./OperationalScope";
 
 export type Access = { role: string; permissions: string[] | null; userId: number };
 export const roles = ["implementation-lead", "implementation-consultant"];
@@ -32,12 +32,38 @@ export type GoLive = {
 };
 export type Portfolio = { revision: string; teams: string[]; projects: Project[]; schedule?: GoLive[] };
 export const comagClient = resolveSimerClient("COMAG")!;
-export function initialPortfolio(): Portfolio {
-  return { revision: "0", teams: [], projects: [...IMPLEMENTATION_CLIENTS, comagClient].map(client => ({
+function blankProject(client: string): Project {
+  return {
     client, lead: null, consultants: [], start: "", forecast: "",
     live: client === comagClient ? coordinationDayKey(COMAG_PRODUCTION_START) : "",
     stage: stages[0]!, progress: null, blocker: "", notes: "",
-  })) };
+  };
+}
+export function initialPortfolio(): Portfolio {
+  return { revision: "0", teams: [], projects: [...IMPLEMENTATION_CLIENTS, comagClient].map(blankProject) };
+}
+
+// Compatibilidade com carteiras já salvas. A leitura não escreve no banco.
+// Um cadastro manual existente conserva seus vínculos, datas e observações.
+export function restorePortfolio(config: Portfolio): Portfolio {
+  const matches = config.projects.filter(p => resolveSimerClient(p.client) === COOPERMUTUM);
+  if (matches.length > 1) return config; // nunca mesclar permissões de dois projetos
+  const prior = matches[0];
+  if (prior?.client === COOPERMUTUM) return config;
+  const project = prior ? { ...prior, client: COOPERMUTUM } : blankProject(COOPERMUTUM);
+  const schedule = config.schedule ?? [];
+  const rows = schedule.filter(a => a.produto === "SIMER" && resolveSimerClient(a.projeto) === COOPERMUTUM);
+  const linked = schedule.find(a => a.produto === "SIMER" && resolveSimerClient(a.vinculo) === COOPERMUTUM);
+  const allocation = linked ?? (rows.length === 1 && !rows[0]?.vinculo ? rows[0] : undefined);
+  if (allocation && !project.live && !project.forecast) {
+    const date = allocation.previsao.split("/").reverse().join("-");
+    if (coordinationDateBoundary(date) && (!project.start || date >= project.start)) project.forecast = date;
+  }
+  return {
+    ...config,
+    projects: prior ? config.projects.map(p => p === prior ? project : p) : [...config.projects, project],
+    schedule: schedule.map(a => a === allocation ? { ...a, vinculo: COOPERMUTUM } : a),
+  };
 }
 export function visibleProjects(config: Portfolio, user: Access) {
   if (fullPortfolio(user)) return config.projects;
