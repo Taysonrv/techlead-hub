@@ -5,8 +5,8 @@ A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Adm
 ## Ativação
 
 1. Como administrador ou coordenador, abra **Gestão → Central de Implantação**. Também é possível usar o acesso rápido do início ou buscar “Implantação” com Ctrl+K. Confira CAMP, COAGRO, COOPERMUTUM e DEX SEEDS. A COOAZUL continua disponível para consulta individual em **Projeto → COOAZUL · A confirmar**. O administrador pode confirmar a participação em **Editar projeto**. A COMAG tem histórico de Implantação anterior a 23/10/2026.
-2. Em **Equipes**, informe os nomes exatos das equipes de Implantação no Movidesk, um por linha. Em **Usuários**, confira os vínculos com os responsáveis do Movidesk. A função organizacional é descritiva e não concede acesso.
-3. Em **Editar projeto**, vincule líder e consultores. Defina início e previsão apenas se confirmados. **Novo projeto** adiciona uma organização SIMER pelo nome exato e amplia o escopo da sincronização. Verifique o nome antes de salvar. Para recuperar o histórico dos novos clientes, faça uma sincronização completa. Os cadastros históricos são preservados.
+2. Em **Mais ações (⋯) → Equipes**, informe os nomes exatos das equipes de Implantação no Movidesk, um por linha. Em **Usuários**, confira os vínculos com os responsáveis do Movidesk. A função organizacional é descritiva e não concede acesso.
+3. Em **Editar projeto**, vincule líder e consultores. Defina início e previsão apenas se confirmados. **Mais ações (⋯) → Novo projeto** adiciona uma organização SIMER pelo nome exato e amplia o escopo da sincronização. Verifique o nome antes de salvar. Para recuperar o histórico dos novos clientes, faça uma sincronização completa. Os cadastros históricos são preservados.
 4. Para quem vai trabalhar exclusivamente na Implantação, em **Configurações → Equipe e acessos → Permissões por usuário**, escolha uma conta não administradora e selecione **Área de trabalho**. A liderança vê a carteira inteira. O consultor vê só os projetos em que está vinculado como consultor. Uma conta sem vínculo vê a orientação para solicitar cadastro.
 5. Para a liderança, habilite **Consultar a carteira SIMER em produção** para ver também os clientes que já estavam em produção no Hub. No perfil de consultor a permissão adicional continua limitada aos projetos vinculados após a virada. Teste o próximo login. Ao voltar ao Suporte, marque novamente as permissões das rotinas desejadas.
 
@@ -21,13 +21,17 @@ A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Adm
 
 ## Equipe e acompanhamento
 
-- Em **Equipes → Importar equipe · JSON**, a administração pode carregar a lista privada de participantes, revisar os nomes e salvar. O arquivo contém `formato` igual a `hub-equipe-v1` e uma lista `equipe` com `name`, `email`, `owner` (nome exato no Movidesk), `client` (nome do projeto ou vazio para a carteira) e `goLive` (verdadeiro limita a participação à etapa Virada). Uma nova importação substitui a lista após confirmação. Não inclua dados pessoais no repositório.
+- Em **Mais ações (⋯) → Equipes → Importar equipe · JSON**, a administração pode carregar a lista privada de participantes, revisar os nomes e salvar. O arquivo contém `formato` igual a `hub-equipe-v1` e uma lista `equipe` com `name`, `email`, `owner` (nome exato no Movidesk), `client` (nome do projeto ou vazio para a carteira) e `goLive` (verdadeiro limita a participação à etapa Virada). Uma nova importação substitui a lista após confirmação. Não inclua dados pessoais no repositório.
 - Quando o campo de responsável fica vazio, o Hub procura o usuário ativo pelo e-mail e usa o nome vinculado no Movidesk ou o nome da lista. A correspondência dos atendimentos é pelo nome completo, ignorando caixa e acentos. A lista não cria usuários e não concede permissões. Os e-mails ficam restritos ao administrador na Central.
 - Na **Visão geral**, a tabela cruza a categoria e o status atual do Movidesk. A contagem inclui tickets únicos abertos ou solucionados no período e pendências anteriores. Selecione uma célula ou total para consultar os atendimentos correspondentes.
 - Em **Atendimentos** ou **Adequações e melhorias**, **CSV para Monday** gera uma tabela com uma linha por ticket filtrado. Na importação, use **Item** como nome e **ID Movidesk** como identificador para conferir duplicidades. Datas em AAAA-MM-DD. O Hub não envia dados ao Monday automaticamente.
 - A DEX SEEDS também aceita DEX como nome exato. Na primeira sincronização após a atualização, o Movidesk recupera o histórico desse cliente. Uma previsão sem ano não confirma uma entrada em produção.
 
 ## Indicadores
+
+Na barra de filtros, escolha o projeto e abra **Período geral** para selecionar um intervalo ou datas personalizadas. A opção **Carteira** aparece para quem pode consultar Produção. Em **Mais filtros**, escolha a visão e o participante. Ao recolher os campos, os filtros ativos ficam visíveis e podem ser removidos individualmente. **Limpar filtros** restaura a visão inicial do mês.
+
+O aviso de mapeamento parcial aparece em **Consultores**. A aba **Riscos e qualidade** informa quantos projetos precisam de atenção. Use o ícone de informação dos indicadores para consultar as regras de contagem.
 
 - **Coopermutum** também inclui tickets públicos de SIAGRI SISTEMAS e da matriz de Rio Verde quando o título contém a palavra inteira Coopermutum ou Copermutum. O vínculo independe do responsável e da marcação SIMER. Produtos excluídos e AGROSYS ficam fora da Central. A organização original aparece nos detalhes e no CSV. Na primeira sincronização incremental após a atualização, o Hub recupera os títulos atuais e históricos desde 01/01/2026. A data de início e a virada do projeto continuam limitando os resultados visíveis.
 - **Carteira** inclui tickets públicos não excluídos de clientes do projeto com SIMER identificado no serviço ou equipe, sem AGB, Clover ou Siagri Web. O início informado restringe os registros do projeto. A Central usa o cadastro de projetos como limite de acesso em todas as visões.
@@ -60,7 +64,7 @@ Os filtros da Central se aplicam aos gráficos. Períodos de até 45 dias mostra
 ## Alertas exclusivos da liderança
 
 1. Confirme que a conta está ativa, aprovada e usa a área **Implantação · liderança de toda a carteira SIMER**.
-2. Como administrador, abra **Gestão → Central de Implantação → Equipes → Destinatário exclusivo dos alertas**, selecione a conta e clique em **Salvar**. A escolha é única. Trocar a conta inicia uma nova janela de acompanhamento.
+2. Como administrador, abra **Gestão → Central de Implantação → Mais ações (⋯) → Equipes → Destinatário exclusivo dos alertas**, selecione a conta e clique em **Salvar**. A escolha é única. Trocar a conta inicia uma nova janela de acompanhamento.
 3. Na conta escolhida, use o sino para consultar os avisos e ajustar as preferências. Para receber avisos do Windows, mantenha o Hub Desktop em execução, inclusive na bandeja, e permita as notificações do aplicativo.
 
 A lista considera os últimos 100 avisos dos 45 dias mais recentes a partir da ativação. Somente projetos ativos em implantação entram na consulta, mesmo quando a conta também pode consultar Produção. Aberturas, soluções, novas tarefas, mudanças de status, responsável, bloqueio, priorização e versões dependem da sincronização do Movidesk e do Azure. O aviso de versão usa a entrega informada na tarefa e agrupa a mesma versão por cliente. A instalação no cliente exige confirmação separada.

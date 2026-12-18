@@ -1,18 +1,29 @@
 import { useState, type ReactNode } from "react";
 import { Box, Button, Chip, Divider, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { SearchOffRounded } from "@mui/icons-material";
 import { DetailDrawer } from "../../components/DetailDrawer";
 import { formatDate, short, type Member, type Task, type Ticket } from "./portfolio";
 
-export function GridTable({ labels, rows }: {labels: string[]; rows: {id: string | number; cells: ReactNode[]}[]}) {
+export function GridTable({ labels, rows, numericSummary = false }: {numericSummary?: boolean; labels: string[]; rows: {id: string | number; cells: ReactNode[]}[]}) {
   const [size, setSize] = useState(25);
-  if (!rows.length) return <Typography sx={{ py: 3 }} color="text.secondary">Nenhum registro para os filtros selecionados.</Typography>;
+  if (!rows.length) return <Stack role="status" spacing={.75} sx={{ py: 3.5, alignItems: "center", color: "text.secondary", textAlign: "center" }}>
+    <SearchOffRounded />
+    <Typography variant="body2">Nenhum registro para os filtros selecionados.</Typography>
+  </Stack>;
   return <>
-    <TableContainer component={Paper} variant="outlined" sx={{ width: "100%", overflowX: "auto" }}>
-      <Table size="small" sx={{ tableLayout: "auto", "& th, & td": { whiteSpace: "nowrap", px: 1.6, py: 1.25, wordBreak: "normal" },
+    <TableContainer component={Paper} variant="outlined" sx={{ width: "100%", overflowX: "auto", boxShadow: "none", borderRadius: "var(--hub-radius-md)" }}>
+      <Table size="small" sx={{ tableLayout: "auto", fontVariantNumeric: "tabular-nums",
+        "& th, & td": { whiteSpace: "nowrap", px: 1.5, py: 1.15, wordBreak: "normal", overflowWrap: "normal" },
+        "& tr:last-of-type td": { borderBottom: 0 },
+        ...(numericSummary && {
+          "& tr > :not(:first-of-type)": { textAlign: "center" },
+          "& td:first-of-type": { fontWeight: 650, whiteSpace: "normal", minWidth: 150, maxWidth: 265 },
+          "& td:not(:first-of-type) .MuiButton-root": { minWidth: 40, py: .25, fontVariantNumeric: "tabular-nums" },
+        }),
         "& th": { bgcolor: "action.hover", color: "text.secondary", fontSize: 12, fontWeight: 750 } }}>
-        <TableHead><TableRow>{labels.map(l => <TableCell key={l}>{l}</TableCell>)}</TableRow></TableHead>
-        <TableBody>{rows.slice(0, size).map(r => <TableRow hover key={r.id}>
-          {r.cells.map((cell, i) => <TableCell key={labels[i]}>{cell ?? "—"}</TableCell>)}
+        <TableHead><TableRow>{labels.map((l,i) => <TableCell key={i} scope="col">{l}</TableCell>)}</TableRow></TableHead>
+        <TableBody>{rows.slice(0, size).map(r => <TableRow hover key={r.id} sx={r.id === "total" ? { "& td": { bgcolor: "action.selected", fontWeight: 800 } } : undefined}>
+          {r.cells.map((cell, i) => <TableCell key={i}>{cell ?? "—"}</TableCell>)}
         </TableRow>)}</TableBody>
       </Table>
     </TableContainer>
@@ -20,11 +31,12 @@ export function GridTable({ labels, rows }: {labels: string[]; rows: {id: string
   </>;
 }
 export function TitleCell({ record, select }: {record: Task | Ticket; select: (r: Task | Ticket) => void}) {
-  return <Stack sx={{ minWidth: 215, maxWidth: 460 }}>
+  return <Stack sx={{ minWidth: 230, maxWidth: 460 }}>
     <Button size="small" sx={{ px: 0, py: 0, justifyContent: "start", textAlign: "left", textTransform: "none" }} onClick={() => select(record)}>
-      #{record.id} · {short(record.client)}
+      <Box component="span" sx={{ whiteSpace: "nowrap", flexShrink: 0 }}>#{record.id}</Box>
+      <Typography component="span" variant="inherit" noWrap sx={{ ml: .75, maxWidth: 200 }} title={record.client}>· {short(record.client)}</Typography>
     </Button>
-    <Typography variant="body2" sx={{ whiteSpace: "normal", overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+    <Typography variant="body2" title={"subject" in record ? record.subject : record.title} sx={{ whiteSpace: "normal", overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
       {"subject" in record ? record.subject : record.title}
     </Typography>
   </Stack>;

@@ -16,9 +16,9 @@ export type ClientPeriods = {
   generalControl: ReactNode;
 };
 
-export function ClientPeriodFilter({ title, general, selected, reference, onApply, global = false }: {
+export function ClientPeriodFilter({ title, general, selected, reference, onApply, global = false, minDate, hint }: {
   title: string; general: ClientPeriodSelection; selected?: ClientPeriodSelection; reference: Date;
-  onApply: (value?: ClientPeriodSelection) => void; global?: boolean;
+  onApply: (value?: ClientPeriodSelection) => void; global?: boolean; minDate?: string; hint?: string;
 }) {
   const dialogId = useId();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
@@ -26,7 +26,8 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
   const today = coordinationPresetRange("month", reference).endDate;
   const range = selected ?? general;
   const dates = formatCoordinationRange(range);
-  const invalid = draft.preset === "custom" && (!coordinationRangeDays(draft) || draft.endDate > today);
+  const beforeMin = !!minDate && draft.startDate < minDate;
+  const invalid = beforeMin || !coordinationRangeDays(draft) || draft.endDate > today;
 
   function changePreset(preset: Draft["preset"]) {
     if (preset === "global") {
@@ -41,7 +42,7 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
   return <Box sx={{ minWidth: 0 }} onClick={event => event.stopPropagation()}>
     <Button type="button" size="small" variant={global || selected ? "outlined" : "text"}
       color={selected && !global ? "info" : "inherit"}
-      aria-label={global ? "Alterar período geral de Clientes" : "Alterar período de " + title}
+      aria-label={global ? "Alterar período geral de " + title : "Alterar período de " + title}
       aria-description={dates}
       aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? dialogId : undefined}
       startIcon={<CalendarMonthOutlined />} endIcon={<ExpandMoreOutlined />} className="client-print-hidden"
@@ -83,7 +84,7 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
       }}>
         <Box>
           <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>{global ? "Período geral" : title}</Typography>
-          {global && <Typography variant="caption" color="text.secondary">Aplicado aos cards que usam o período geral.</Typography>}
+          {global && <Typography variant="caption" color="text.secondary">{hint ?? "Aplicado aos cards que usam o período geral."}</Typography>}
         </Box>
         <TextField autoFocus select fullWidth size="small" label="Intervalo" value={draft.preset}
           onChange={event => changePreset(event.target.value as Draft["preset"])}>
@@ -94,15 +95,15 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
             <TextField fullWidth size="small" type="date" label="Data inicial" value={draft.startDate} error={invalid}
               onChange={event => setDraft({ ...draft, startDate: event.target.value })}
-              slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: today } }} />
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: minDate, max: today } }} />
             <TextField fullWidth size="small" type="date" label="Data final" value={draft.endDate} error={invalid}
               onChange={event => setDraft({ ...draft, endDate: event.target.value })}
-              slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: today } }} />
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: minDate, max: today } }} />
           </Stack>
-          {invalid && <Typography role="alert" color="error.main" variant="caption">
-            Informe duas datas em ordem, com data final até hoje.
-          </Typography>}
         </> : <Typography variant="caption" color="text.secondary">{formatCoordinationRange(draft)}</Typography>}
+        {invalid && <Typography role="alert" color="error.main" variant="caption">
+          {beforeMin ? "Selecione uma data a partir de " + minDate.split("-").reverse().join("/") + "." : "Informe duas datas em ordem, com data final até hoje."}
+        </Typography>}
         <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
           <Button type="button" size="small" onClick={() => setAnchor(null)}>Cancelar</Button>
           <Button type="submit" size="small" variant="contained" disabled={invalid}>Aplicar período</Button>

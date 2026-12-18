@@ -1,5 +1,6 @@
 import { Box, Button, Chip, Paper, Stack, Typography, useTheme } from "@mui/material";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { SectionInfo } from "../../components/SectionInfo";
 import { implementationSeries, short, type selectPortfolio } from "./portfolio";
 
 type Props = {
@@ -19,7 +20,7 @@ export function ResultCharts({ view, from, to, onClient }: Props) {
   const amber = dark ? "#f6b966" : "#a95b00";
   const axis = { fill: theme.palette.text.secondary, fontSize: 11 };
   const total = (key: Metric) => points.reduce((sum, p) => sum + (p[key] ?? 0), 0);
-  const frame = { minWidth: 0, p: { xs: 1.5, md: 2.25 }, borderRadius: 3 };
+  const frame = { minWidth: 0, p: { xs: 1.5, md: 2.25 }, borderRadius: "var(--hub-radius-lg)", boxShadow: "none" };
   function panel(title: string, note: string, series: Series[], bars = false) {
     const percent = series[0][0] === "sla";
     const empty = !points.some(p => percent ? p.measured > 0 : series.some(([key]) => !!p[key]));
@@ -58,9 +59,9 @@ export function ResultCharts({ view, from, to, onClient }: Props) {
   return <>
     <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", rowGap: 1 }}>
       <Chip label={daily ? "Evolução diária" : "Evolução mensal"} size="small" />
-      <Typography variant="body2" color="text.secondary">Até 45 dias, os gráficos mostram cada dia. Para comparar meses, amplie o período.</Typography>
+      <SectionInfo title="Até 45 dias, os gráficos mostram cada dia. Para comparar meses, amplie o período." />
     </Stack>
-    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(2,minmax(0,1fr))" }, gap: 2 }}>
+    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 440px), 1fr))", gap: 2 }}>
       {panel("Fluxo de atendimentos", "Abertura e solução pela data de cada evento no Movidesk.",
         [["opened","Abertos",blue],["solved","Resolvidos",green]])}
       {panel("Correções no Azure", "Tarefas únicas pela criação e pela conclusão registrada." + (undated ? ` Sem data de conclusão no recorte · ${undated}.` : ""),
