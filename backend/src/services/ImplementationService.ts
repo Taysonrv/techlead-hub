@@ -1,10 +1,11 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { canBrowseImplementation, editPortfolio, initialPortfolio, restorePortfolio, phaseAt, reject, scoped, visiblePortfolio, type Access, type Portfolio } from "../domain/Implementation";
-import { COOPERMUTUM, coopermutumSubjectScope, isCoopermutumSubject, applyProjectScope, isSimerOperationalTeam, OPERATIONAL_SCOPE_START, portfolioNames, resolveSimerClient, SIMER_EXCLUDED_PRODUCTS } from "../domain/OperationalScope";
+import { SIAGRI_ORGANIZATIONS, COOPERMUTUM, coopermutumSubjectScope, isCoopermutumSubject, applyProjectScope, isSimerOperationalTeam, OPERATIONAL_SCOPE_START, portfolioNames, resolveSimerClient, SIMER_EXCLUDED_PRODUCTS } from "../domain/OperationalScope";
+import { adjustmentOf, azureNature, movideskLink } from "../domain/ImplementationAdjustments";
 import { AZURE_PRODUCTIVITY_TYPES } from "../domain/AzureProductivityRules";
 import { normalizeOperationalText as norm } from "../domain/OperationalLifecycleRules";
-import { hasQualityField, qualityTaskActive, qualityTicketFinalized, qualityTicketOpen } from "../domain/OperationalQualityEvidence";
+import { hasQualityField, qualityTaskActive, qualityTaskCompleted, qualityTicketFinalized, qualityTicketOpen } from "../domain/OperationalQualityEvidence";
 import { classifyLeadershipSla } from "../domain/TechnicalLeadershipRules";
 import { coordinationDateBoundary, coordinationDayKey } from "../domain/CoordinationPeriod";
 
@@ -50,6 +51,7 @@ const ticketSelect = {
   category: true, cause: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
   status: true, baseStatus: true, urgency: true, createdDate: true, resolvedDate: true, closedDate: true,
   dueDate: true, slaSolutionDueDate: true, slaPaused: true, solutionSlaIndicator: true, taskNumber: true,
+  taskType: true, taskStatus: true, deliveredVersion: true,
   ownerHistories: { select: { ownerName: true, ownerTeam: true } },
   actions: { where: { isDeleted: false }, select: { createdByName: true } },
 } satisfies Prisma.TicketSelect;
@@ -84,6 +86,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
       !t.owner?.trim() && "Responsável", !hasQualityField(t.category, "category") && "Categoria",
       solved && !hasQualityField(t.cause, "cause") && "Causa", solved && !completed && "Data da solução",
     ].filter(Boolean);
+    const taskLinks = movideskLink(t);
     return [{
       id: t.movideskId, client: project.client, sourceClient: byTitle ? t.client : null, subject: t.subject, owner: t.owner, squad: t.ownerTeam,
       phase, team, currentTeam, support, participants: people.map(m => m.id),
@@ -94,41 +97,65 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
       hours: completed && completed >= t.createdDate ? (completed.getTime() - t.createdDate.getTime()) / 3600000 : null,
       sla: !solved ? "unmeasured" : /\bnao (foi )?cumprid/.test(norm(t.solutionSlaIndicator)) ? "outside" : classifyLeadershipSla(t.solutionSlaIndicator),
       due, paused: Boolean(t.slaPaused), overdue: Boolean(open && due && !t.slaPaused && due < now),
-      taskNumber: t.taskNumber, tasks: [] as number[], development: false,
+      taskNumber: t.taskNumber, taskType: t.taskType, taskLinks, adjustment: adjustmentOf({ ...t, taskLinks }),
+      tasks: [] as number[], development: taskLinks.some(link => link.active),
     }];
   });
 }
 
 const taskSelect = {
   id: true, client: true, title: true, state: true, workItemType: true, assignedToName: true, deliveredVersion: true,
-  areaPath: true, blockedProcess: true, movideskTicket: true, participantMovideskTickets: true, azureCreatedAt: true,
+  tags: true, participantClients: true, azureChangedAt: true, areaPath: true, blockedProcess: true, movideskTicket: true, participantMovideskTickets: true, azureCreatedAt: true,
 } satisfies Prisma.AzureWorkItemSelect;
 type Task = Prisma.AzureWorkItemGetPayload<{select: typeof taskSelect}>;
 export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof projectTickets>, config: Portfolio, production: boolean) {
   const byId = new Map(tickets.map(t => [t.id, t]));
   const direct = new Map<number, number[]>();
   for (const t of tickets) if (t.taskNumber) direct.set(t.taskNumber, [...direct.get(t.taskNumber) ?? [], t.id]);
-  return items.flatMap(item => {
+  const projects = new Map(config.projects.map(p => [p.client, p]));
+  const tasks = items.flatMap(item => {
+    if (!item.azureCreatedAt || /\bagrosys\b/.test(norm(item.areaPath) + " " + norm(item.title))) return [];
     const client = resolveSimerClient(item.client);
-    const p = config.projects.find(project => project.client === client);
-    if (!p || !item.azureCreatedAt || /\bagrosys\b/.test(norm(item.areaPath))) return [];
-    const phase = phaseAt(p, item.azureCreatedAt);
-    if (!phase || (phase === "production" && !production)) return [];
+    const matrix = SIAGRI_ORGANIZATIONS.includes(item.client?.trim().toUpperCase() ?? "");
+    const participants = new Set(item.participantClients?.split(/[;,|\r\n]+/).map(resolveSimerClient));
     const ids = new Set([...(direct.get(item.id) ?? []), item.movideskTicket,
-      ...(item.participantMovideskTickets?.match(/\d+/g) ?? []).map(Number)]);
+      ...(item.participantMovideskTickets?.split(/[;,|\r\n]+/).map(s => s.trim()).filter(s => /^\d+$/.test(s)).map(Number) ?? [])]);
     const active = qualityTaskActive(item.state);
+    const blocked = active && item.blockedProcess === true;
+    const nature = azureNature(item);
     const linked: number[] = [];
     for (const id of ids) {
       const t = id && byId.get(id);
-      if (!t || t.client !== client) continue;
-      linked.push(t.id);
-      t.tasks.push(item.id);
-      if (active) t.development = true;
+      if (!t) continue;
+      const project = projects.get(t.client);
+      if (!project || phaseAt(project, item.azureCreatedAt) !== t.phase) continue;
+      const own = client === t.client;
+      // Para demandas compartilhadas só entregamos o andamento, sem título ou tickets de outra carteira.
+      if (!own && !participants.has(t.client) && item.client?.trim() && !(matrix && t.client === COOPERMUTUM)) continue;
+      if (own) {
+        linked.push(t.id);
+        t.tasks.push(item.id);
+      }
+      const previous = t.taskLinks.find(link => link.id === item.id);
+      t.taskLinks = t.taskLinks.filter(link => link.id !== item.id);
+      t.taskLinks.push({ id: item.id, source: "Azure DevOps", state: item.state, type: item.workItemType,
+        version: item.deliveredVersion || (qualityTaskCompleted(item.state) && previous?.done ? previous.version : null),
+        owner: item.assignedToName, active, done: qualityTaskCompleted(item.state), blocked, nature,
+        changed: item.azureChangedAt ? coordinationDayKey(item.azureChangedAt) : null });
     }
+    const p = client && projects.get(client);
+    if (!p) return [];
+    const phase = phaseAt(p, item.azureCreatedAt);
+    if (!phase || (phase === "production" && !production)) return [];
     return [{ id: item.id, client: p.client, phase, created: coordinationDayKey(item.azureCreatedAt), active,
       title: item.title, type: item.workItemType, state: item.state, owner: item.assignedToName,
-      version: item.deliveredVersion, blocked: active && item.blockedProcess === true, linked }];
+      version: item.deliveredVersion, blocked, linked }];
   });
+  for (const t of tickets) {
+    t.adjustment = adjustmentOf(t);
+    t.development = t.taskLinks.some(link => link.active);
+  }
+  return tasks;
 }
 
 export async function implementationView(user: Access) {
@@ -149,22 +176,38 @@ export async function implementationView(user: Access) {
   const ticketScopes: Prisma.TicketWhereInput[] = scopes.map(({ client, dates }) => ({ client, createdDate: dates }));
   const coop = scopes.find(scope => scope.project === COOPERMUTUM);
   if (coop) ticketScopes.push({ ...coopermutumSubjectScope(), createdDate: coop.dates });
-  const [all, rows, items] = await Promise.all([
+  const taskScopes: Prisma.AzureWorkItemWhereInput[] = scopes.map(({ client, dates, project }) => ({
+    azureCreatedAt: dates,
+    OR: [
+      { client },
+      ...client.in.map(name => ({ participantClients: { contains: name, mode: "insensitive" as const } })),
+      ...(project === COOPERMUTUM ? [{ client: { in: SIAGRI_ORGANIZATIONS, mode: "insensitive" as const } }] : []),
+    ],
+  }));
+  const [all, rows] = await Promise.all([
     members(),
     projects.length ? prisma.ticket.findMany({
       where: { ticketType: 2, isDeleted: false,
         OR: ticketScopes },
       select: ticketSelect, orderBy: { createdDate: "desc" },
     }) : [],
-    projects.length ? prisma.azureWorkItem.findMany({
-      where: { workItemType: { in: Object.values(AZURE_PRODUCTIVITY_TYPES), mode: "insensitive" },
-        OR: scopes.map(({ client, dates }) => ({ client, azureCreatedAt: dates })) },
-      select: taskSelect, orderBy: { azureCreatedAt: "desc" },
-    }) : [],
   ]);
   const now = new Date();
   const users = all.filter(m => admin || projects.some(p => p.lead === m.id || p.consultants.includes(m.id)));
   const tickets = projectTickets(rows, allowed, users, production, now);
+  // Sem cliente no Azure, exigir um vínculo explícito com a carteira antes de devolver qualquer dado.
+  if (tickets.length) taskScopes.push({
+    azureCreatedAt: { gte: OPERATIONAL_SCOPE_START },
+    AND: [{ OR: [{ client: null }, { client: "" }] }, { OR: [
+      { id: { in: tickets.flatMap(t => t.taskNumber ? [t.taskNumber] : []) } },
+      { movideskTicket: { in: tickets.map(t => t.id) } },
+      { participantMovideskTickets: { not: null } },
+    ] }],
+  });
+  const items = projects.length ? await prisma.azureWorkItem.findMany({
+    where: { workItemType: { in: Object.values(AZURE_PRODUCTIVITY_TYPES), mode: "insensitive" }, OR: taskScopes },
+    select: taskSelect, orderBy: { azureCreatedAt: "desc" },
+  }) : [];
   const tasks = linkProjectTasks(items, tickets, allowed, production);
   return { config: allowed, users, tickets, tasks, production, today: coordinationDayKey(now), asOf: now };
 }

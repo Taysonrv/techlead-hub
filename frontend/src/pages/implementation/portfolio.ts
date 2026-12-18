@@ -6,7 +6,12 @@ export type Project = {
 export type Config = { revision: string; teams: string[]; projects: Project[]; schedule?: Allocation[] };
 export type Member = { id: number; name: string; movideskOwnerName: string | null };
 type RecordBase = { id: number; client: string; owner: string | null; created: string; phase: string };
+export type TaskLink = {
+  id: number; source: "Movidesk" | "Azure DevOps"; type: string | null; state: string | null;
+  version: string | null; owner: string | null; changed: string | null; blocked: boolean; active: boolean; done: boolean;
+};
 export type Ticket = RecordBase & {
+  adjustment: "Adequação" | "Melhoria" | "A classificar" | null; taskLinks: TaskLink[]; taskType: string | null;
   sourceClient?: string | null; subject: string; squad: string | null; status: string; category: string | null; urgency: string | null;
   team: boolean; currentTeam: boolean; support: boolean; development: boolean; critical: boolean;
   open: boolean; solved: boolean; completed: string | null; hours: number | null; sla: string;
@@ -44,6 +49,7 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
   const solved = matching.filter(t => inside(t.completed));
   const backlog = tickets.filter(t => t.open);
   const ids = new Set(tickets.map(t => t.id));
+  const adjustments = matching.filter(t => t.adjustment && (ids.has(t.id) || t.development));
   const tasks = data.tasks.filter(t => visible(t) && (t.linked.some(id => ids.has(id))
     || (f.scope === "Carteira" && !f.person && (t.active || inside(t.created)))));
   const summaries = projects.map(p => {
@@ -54,7 +60,7 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
       rows.some(t => t.overdue) && "Prazo vencido", pending.some(t => t.blocked) && "Task bloqueada"].filter(Boolean);
     return { p, rows, pending, reasons, atRisk: !p.live && !!reasons.length };
   });
-  return { summaries, tickets, opened, solved, backlog, tasks };
+  return { summaries, tickets, opened, solved, backlog, tasks, adjustments };
 }
 export function results(rows: Ticket[]) {
   const measured = rows.filter(t => t.sla === "within" || t.sla === "outside");
@@ -85,4 +91,34 @@ export function csv(rows: unknown[][]) {
     const text = String(value ?? "").replace(/"/g, '""');
     return '"' + (/^\s*[=+\-@]/.test(text) ? "'" : "") + text + '"';
   }).join(";")).join("\r\n");
+}
+
+export const taskFilters: Record<string, (t: Ticket) => boolean> = {
+  "Todas": () => true,
+  "Sem tarefa": t => !t.taskLinks.length,
+  "Com tarefa": t => !!t.taskLinks.length,
+  "Em andamento": t => t.taskLinks.some(l => l.active),
+  "Bloqueada": t => t.taskLinks.some(l => l.blocked),
+  "Todas concluídas": t => !!t.taskLinks.length && t.taskLinks.every(l => l.done),
+  "Só no Movidesk": t => !!t.taskLinks.length && t.taskLinks.every(l => l.source === "Movidesk"),
+  "Cancelada": t => t.taskLinks.some(l => /^(cancelad[ao]|cancelled|canceled)\b/.test(norm(l.state || ""))),
+};
+const searchKey = (value: string) => norm(value).replace(/\bcopermutum\b/g, "coopermutum");
+export function matchesRecord(record: Ticket | Task, query: string) {
+  if (!query) return true;
+  const fields = "subject" in record
+    ? [record.subject, record.sourceClient, record.status, record.category, record.adjustment,
+      ...record.taskLinks.flatMap(l => [l.id, l.owner, l.state, l.version, l.type])]
+    : [record.title, record.state, record.version];
+  return searchKey([record.id, record.client, record.owner, ...fields].join(" ")).includes(searchKey(query).replace(/^#/, ""));
+}
+export function taskLinkRows(tickets: Ticket[]) {
+  return [
+    ["Ticket", "Projeto", "Natureza", "Status do atendimento", "Tarefa", "Fonte", "Tipo", "Status da tarefa", "Responsável pela tarefa", "Bloqueada", "Versão entregue", "Última alteração no Azure"],
+    ...tickets.flatMap(t => {
+      const base = [t.id, t.client, t.adjustment, t.status];
+      return t.taskLinks.length ? t.taskLinks.map(l => [...base, l.id, l.source, l.type, l.state, l.owner,
+        l.source === "Azure DevOps" ? (l.blocked ? "Sim" : "Não") : "", l.version, l.changed]) : [[...base, "Sem tarefa", "", "", "", "", "", "", ""]];
+    }),
+  ];
 }

@@ -30,6 +30,16 @@ A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Adm
 - Alertas na Central destacam impedimentos, previsão ultrapassada, chamados críticos ou vencidos e tasks bloqueadas. O vencimento considera o prazo de solução ou o prazo geral na ausência dele, exceto SLA pausado. Nenhum alerta é enviado externamente.
 - O CSV inclui resumo dos projetos, evolução do período, tickets e tasks. A busca local filtra a respectiva lista na aba ativa. O arquivo contém dados dos clientes autorizados e deve ser compartilhado apenas com destinatários autorizados.
 
+## Adequações e melhorias
+
+Em **Gestão → Central de Implantação → Adequações e melhorias**, filtre por projeto, período, natureza, status do Movidesk ou situação das tarefas. A busca também aceita número da tarefa, responsável e versão. Os cartões contam atendimentos únicos. Um atendimento com tarefa ativa faz parte do total com tarefa. Pendências do Azure continuam visíveis mesmo quando o atendimento foi encerrado em outro mês, sem alterar os indicadores gerais do Movidesk.
+
+A categoria explícita de Adequação ou Melhoria do Movidesk tem prioridade. Na ausência dela, a Central considera o tipo da tarefa, o rótulo inicial do assunto e as etiquetas e o título das Evoluções vinculadas. Uma Evolução genérica ou sinais contraditórios ficam em **A classificar**. O registro de origem permanece inalterado.
+
+- **Sem tarefa** indica que o Hub não encontrou número nem vínculo no recorte autorizado. **Só no Movidesk** indica que existe número, mas nenhum status do Azure está disponível na carteira.
+- O vínculo usa o número da tarefa, o ticket de origem ou o número exato entre os participantes. O Azure prevalece para a situação de cada tarefa. Em demandas compartilhadas, o cliente participante precisa estar identificado e o vínculo precisa ser explícito. Para registros da matriz SIAGRI na Coopermutum ou sem cliente no Azure, exige-se o vínculo explícito. Nesses casos a Central mostra o andamento, sem o título nem os demais tickets da tarefa.
+- Abra o número do atendimento ou o indicador da tarefa para ver os vínculos, o responsável, a última alteração disponível, os bloqueios e a versão entregue. Encerrar uma tarefa não encerra automaticamente o atendimento. O CSV inclui uma linha por vínculo e preserva os atendimentos sem tarefa.
+
 ## Validação antes da liberação
 
 Compare um cliente no Movidesk com a Central. Confira um chamado transferido de Implantação para Suporte, uma task vinculada, a data de virada e o total mensal. Entre com um consultor sem projeto e depois com apenas um projeto. Verifique que a troca de URL não abre as telas gerais de Suporte. Confirme com a liderança a carteira, os nomes das equipes, os vínculos e as datas pendentes antes de usar os resultados como avaliação individual.

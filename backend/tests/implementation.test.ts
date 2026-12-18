@@ -279,3 +279,82 @@ test("título da matriz vincula ao projeto autorizado sem incluir outros cliente
   assert.deepEqual((await implementationView(consultant)).tickets, []);
   assert.doesNotMatch(JSON.stringify(query.mock.calls[1]!.arguments[0]), /SIAGRI SISTEMAS/);
 });
+
+const demand = { ...ticket, subject: "Consulta", category: "Melhoria", taskType: "2 - Adequação", taskStatus: "1 - Triagem" };
+const evolution = { id: 100, azureCreatedAt: now, azureChangedAt: now, client: "CAMP", areaPath: "SIMER",
+  state: "Concluído", workItemType: "Evolução", title: "Consulta", assignedToName: "Equipe", deliveredVersion: "1.2.3" };
+
+test("atendimentos mantêm status próprio e o Azure prevalece sem contar três vínculos para a mesma tarefa", async t => {
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
+  mock(t, prisma.user, "findMany", users);
+  mock(t, prisma.ticket, "findMany", [demand, { ...demand, movideskId: 2, category: "Adequação fiscal", taskNumber: null },
+    { ...demand, movideskId: 3, taskNumber: 999, category: "Solicitação de serviço" }]);
+  mock(t, prisma.azureWorkItem, "findMany", [{ ...evolution, movideskTicket: demand.movideskId, participantMovideskTickets: ",912345,655," }]);
+  const result = await implementationView(consultant);
+  const [first, second, third] = result.tickets;
+  assert.equal(first!.adjustment, "Melhoria");
+  assert.equal(first!.status, demand.status);
+  assert.ok(first!.open && !first!.development);
+  assert.deepEqual(first!.tasks, [100]);
+  assert.deepEqual(result.tasks[0]!.linked, [demand.movideskId]);
+  assert.equal(first!.taskLinks.length, 1);
+  assert.deepEqual(first!.taskLinks[0], { id: 100, source: "Azure DevOps", state: "Concluído", type: "Evolução", owner: "Equipe",
+    version: "1.2.3", changed: "2026-12-17", active: false, blocked: false, done: true, nature: "evolution" });
+  assert.equal(second!.adjustment, "Adequação");
+  assert.deepEqual(second!.taskLinks, []);
+  assert.equal(third!.adjustment, "Adequação");
+  assert.equal(third!.taskLinks[0]?.source, "Movidesk");
+  assert.equal(third!.taskLinks[0]?.state, "Triagem");
+});
+
+test("evoluções da matriz e participantes exibem apenas o andamento autorizado e preservam a separação entre projetos", async t => {
+  const matrix = "SIAGRI SISTEMAS";
+  const coop = { ...ticket, ticketType: 2, subject: "Teste (CooperMutum)", client: matrix, category: "Serviço", taskNumber: null };
+  mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
+  mock(t, prisma.user, "findMany", users);
+  mock(t, prisma.ticket, "findMany", [coop]);
+  const task = { ...evolution, title: "Título privado", client: matrix, participantMovideskTickets: ",912345,", tags: "Produto; Adequação",
+    state: "Em análise", blockedProcess: true, deliveredVersion: null };
+  mock(t, prisma.azureWorkItem, "findMany", [task,
+    { ...task, id: 101, client: "Terceiro", participantClients: "CAMP | Copermutum", state: "Cancelado" },
+    { ...task, id: 102, client: "Terceiro", participantClients: "Outro" },
+    { ...task, id: 103, areaPath: "AGROSYS" }, { ...task, id: 104, participantMovideskTickets: ",1912345," },
+    { ...task, id: 105, client: null, movideskTicket: coop.movideskId, participantMovideskTickets: null }]);
+  const result = await implementationView(lead);
+  assert.deepEqual(result.tasks, []);
+  assert.doesNotMatch(JSON.stringify(result), /Título privado|Terceiro/);
+  const row = result.tickets[0]!;
+  assert.equal(row.adjustment, "Adequação");
+  assert.ok(row.development);
+  assert.deepEqual(row.taskLinks.map(l => [l.id, l.active, l.blocked, l.done]),
+    [[100,true,true,false],[101,false,false,false],[105,true,true,false]]);
+  const limited = await implementationView(consultant);
+  assert.deepEqual(limited.tickets, []);
+  assert.deepEqual(limited.tasks, []);
+});
+
+test("distingue rótulos explícitos de menções soltas e não transforma correção em melhoria", () => {
+  const base = { ...ticket, subject: "Erro após melhoria", taskNumber: null, category: "Problema" };
+  const rows = [base, { ...base, subject: "[SIMER] [Melhoria] Relatório" }, { ...base, subject: "Pedido de adequação fiscal" },
+    { ...base, category: "Adequação/Melhoria" }, { ...base, category: "Bug" }, base, base, base];
+  const result = projectTickets(rows.map((r, i) => ({ ...r, movideskId: i + 1 })) as Parameters<typeof projectTickets>[0], setup(), users, false, now);
+  const tasks = [
+    { ...evolution, movideskTicket: 5, tags: "Melhoria" },
+    { ...evolution, id: 101, movideskTicket: 6, title: "Melhoria no painel", tags: "Adequação" },
+    { ...evolution, id: 102, movideskTicket: 7, title: "[Melhoria] Campo" },
+    { ...evolution, id: 103, movideskTicket: 8, workItemType: "Correção Clientes", title: "Melhoria" },
+  ];
+  linkProjectTasks(tasks as Parameters<typeof linkProjectTasks>[0], result, setup(), false);
+  assert.deepEqual(result.map(t => t.adjustment), [null, "Melhoria", "Adequação", "A classificar", null, "A classificar", "Melhoria", null]);
+});
+
+test("a virada não permite consultar o status de tarefa posterior através do ticket de implantação", () => {
+  const config = setup();
+  config.projects[0]!.live = "2026-12-12";
+  const rows = [{ ...demand, createdDate: new Date("2026-12-10T10:00:00Z") }];
+  const tickets = projectTickets(rows as Parameters<typeof projectTickets>[0], config, users, false, now);
+  const azure = [evolution, { ...evolution, client: null }];
+  assert.deepEqual(linkProjectTasks(azure as Parameters<typeof linkProjectTasks>[0], tickets, config, false), []);
+  assert.equal(tickets[0]!.taskLinks[0]!.source, "Movidesk");
+  assert.equal(tickets[0]!.taskLinks[0]!.state, "Triagem");
+});

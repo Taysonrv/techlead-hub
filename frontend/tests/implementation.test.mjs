@@ -53,3 +53,37 @@ test("administradores e coordenadores acessam a Central sem trocar de área", as
     assert.ok(isImplementationWorkspace({ role: "COORDENADOR", permissions: [profile] }));
   }
 });
+
+test("a aba de ajustes resgata pendência do Azure sem alterar o saldo ou o período do Movidesk", () => {
+  const previous = { ...base, completed: "2026-10-11", open: false, adjustment: "Melhoria" };
+  const view = selectPortfolio({ ...data, tickets: [
+    { ...previous, id: 11, development: true }, { ...previous, id: 12 },
+    { ...previous, id: 13, open: true }, { ...previous, id: 14, phase: "production", development: true },
+    { ...previous, id: 15, completed: "2026-12-05" }, { ...previous, id: 16, client: "OUTRO", development: true },
+  ] }, filters, 1);
+  assert.deepEqual(view.adjustments.map(t => t.id), [11, 13, 15]);
+  assert.deepEqual(view.backlog.map(t => t.id), [13]);
+  assert.deepEqual(view.solved.map(t => t.id), [15]);
+});
+
+test("filtros, pesquisa e CSV diferenciam ausência de tarefa, vínculo Movidesk e andamento do Azure", async () => {
+  const { taskFilters, matchesRecord, taskLinkRows } = await import("../src/pages/implementation/portfolio.ts");
+  const t = { ...base, subject: "Consulta", id: 61, adjustment: "Adequação", taskLinks: [], status: "Pausado" };
+  const link = { id: 78, source: "Azure DevOps", type: "Evolução", state: "Em análise", active: true, blocked: true };
+  const done = { ...link, id: 80, blocked: false, active: false, state: "Concluído", done: true, version: "1.2.3" };
+  const multi = { ...t, taskLinks: [link, done] };
+  assert.ok(taskFilters["Sem tarefa"](t));
+  assert.ok(!taskFilters["Todas concluídas"](t));
+  assert.ok(!taskFilters["Todas concluídas"](multi));
+  assert.ok(taskFilters["Todas concluídas"]({ ...t, taskLinks: [done] }));
+  assert.ok(taskFilters["Só no Movidesk"]({ ...t, taskLinks: [{ ...done, source: "Movidesk" }] }));
+  assert.ok(taskFilters.Cancelada({ ...t, taskLinks: [{ ...link, state: "Cancelada" }] }));
+  assert.ok(!taskFilters["Só no Movidesk"]({ ...t, taskLinks: [link, { ...done, source: "Movidesk" }] }));
+  for (const key of ["Com tarefa", "Em andamento", "Bloqueada"]) assert.ok(taskFilters[key](multi));
+  for (const q of ["#78", "analise", "pausado", "1.2.3", "adequacao"]) assert.ok(matchesRecord(multi, q));
+  assert.ok(matchesRecord({ ...t, client: "COOPERMUTUM" }, "copermutum"));
+  const rows = taskLinkRows([multi, t]);
+  assert.deepEqual(rows.slice(1).map(r => r[4]), [78, 80, "Sem tarefa"]);
+  assert.equal(rows[1][7], "Em análise");
+  assert.equal(rows[2][10], "1.2.3");
+});
