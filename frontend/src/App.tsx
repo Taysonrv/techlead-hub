@@ -31,6 +31,7 @@ import { HubUsageTracker } from "./components/HubUsageTracker";
 import { ReleaseHighlights } from "./components/ReleaseHighlights";
 import { isBackendUnavailable } from "./services/api";
 import { SyncStatus } from "./components/WorkspaceShortcuts";
+import { NotificationCenter } from "./components/NotificationCenter";
 import { canAccessRoutine, isImplementationWorkspace } from "./utils/routineAccess";
 
 import {
@@ -457,7 +458,9 @@ function HubRoutes() {
         <Button component={Link} to="/implantacao">Central de Implantação</Button>
         <Button component={Link} to="/chat">Chat</Button>
         {user.permissions?.includes("knowledge") && <Button component={Link} to="/conhecimento">Conhecimento</Button>}
-        <Button sx={{ ml: "auto" }} component={Link} to="/perfil">{user.name}</Button>
+        <Box sx={{ ml: "auto" }} />
+        {user.permissions?.includes("implementation-lead") && <NotificationCenter key={user.id} inbox={null} implementation />}
+        <Button component={Link} to="/perfil">{user.name}</Button>
         <Button color="inherit" onClick={() => void logout()}>Sair</Button>
       </Box>
       <Box component="main" sx={{ p: { xs: 1, sm: 2, lg: 3 }, mx: "auto", width: "100%", maxWidth: 1760, minHeight: 0, flex: 1 }}>

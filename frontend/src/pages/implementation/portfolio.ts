@@ -5,10 +5,11 @@ export type Project = {
   live: string; stage: string; progress: number | null; blocker: string; notes: string;
 };
 export type RosterEntry = { name: string; email: string; owner: string; client: string; goLive: boolean };
-export type Config = { roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: Allocation[] };
+export type Config = { recipientId?: number | null; roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: Allocation[] };
 export type Member = { rosterProjects?: string[]; id: number; name: string; movideskOwnerName: string | null };
 type RecordBase = { id: number; client: string; owner: string | null; created: string; phase: string };
 export type TaskLink = {
+  created?: string; completed?: string | null;
   id: number; source: "Movidesk" | "Azure DevOps"; type: string | null; state: string | null;
   version: string | null; owner: string | null; changed: string | null; blocked: boolean; active: boolean; done: boolean;
 };
@@ -21,9 +22,10 @@ export type Ticket = RecordBase & {
   assigned: number[]; tasks: number[]; taskNumber: number | null;
 };
 export type Task = RecordBase & {
+  completed: string | null;
   title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
 };
-export type Data = { productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
+export type Data = { recipients: {id:number; name:string}[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
 export const formatDate = (day?: string | null) => day ? day.split("-").reverse().join("/") : "—";
 export const short = (client: string) => client.includes("COOPERATIVA AGROPECUARIA COMAG") ? "COMAG" : client.split(" - ")[0];
 export const norm = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
@@ -59,7 +61,7 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
   const ids = new Set(tickets.map(t => t.id));
   const adjustments = matching.filter(t => t.adjustment && (ids.has(t.id) || t.development));
   const tasks = data.tasks.filter(t => visible(t) && (t.linked.some(id => ids.has(id))
-    || (f.scope === "Carteira" && !f.person && (t.active || inside(t.created)))));
+    || (f.scope === "Carteira" && !f.person && (t.active || inside(t.created) || inside(t.completed)))));
   const summaries = projects.map(p => {
     const rows = backlog.filter(t => t.client === p.client);
     const pending = tasks.filter(t => t.client === p.client && t.active);
@@ -68,7 +70,13 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
       rows.some(t => t.overdue) && "Prazo vencido", pending.some(t => t.blocked) && "Task bloqueada"].filter(Boolean);
     return { p, rows, pending, reasons, atRisk: !p.productionOnly && !p.live && !!reasons.length };
   });
-  return { summaries, tickets, opened, solved, backlog, tasks, adjustments };
+  // Inclui vínculos autorizados cujo ticket já foi fechado antes do período.
+  const linkedCorrections = matching.flatMap(ticket => (ticket.taskLinks ?? []).flatMap(link =>
+    link.source === "Azure DevOps" && link.created && norm(link.type ?? "") === "correcao clientes" &&
+    (inside(link.created) || inside(link.completed ?? null)) ? [{
+      id: link.id, created: link.created, completed: link.completed, state: link.state || "",
+    }] : []));
+  return { summaries, tickets, opened, solved, backlog, tasks, adjustments, linkedCorrections };
 }
 export function results(rows: Ticket[]) {
   const measured = rows.filter(t => t.sla === "within" || t.sla === "outside");
@@ -175,4 +183,54 @@ export function readRoster(source: string, projects: Project[]): RosterEntry[] {
     seen.add(key);
     return { name: r.name.trim(), email: r.email.trim(), client: r.client, owner: r.owner.trim(), goLive: r.goLive };
   });
+}
+
+type ChartPoint = {
+  key: string; label: string; opened: number; solved: number; corrections: number; completed: number;
+  adaptations: number; improvements: number; measured: number; within: number; sla: number | null;
+};
+export function implementationSeries(from: string, to: string, view: ReturnType<typeof selectPortfolio>) {
+  const start = new Date(from + "T00:00:00Z");
+  const end = new Date(to + "T00:00:00Z");
+  const daily = end.getTime() - start.getTime() < 45 * 86400000;
+  const width = daily ? 10 : 7;
+  const buckets = new Map<string, ChartPoint>();
+  if (!daily) start.setUTCDate(1);
+  while (start <= end && buckets.size < 240) {
+    const key = start.toISOString().slice(0, width);
+    const label = daily ? key.slice(5).split("-").reverse().join("/")
+      : start.toLocaleString("pt-BR", { month: "short", timeZone: "UTC" }).replace(".", "") + "/" + key.slice(2,4);
+    buckets.set(key, { key, label, opened: 0, solved: 0, corrections: 0, completed: 0,
+      adaptations: 0, improvements: 0, measured: 0, within: 0, sla: null });
+    if (daily) start.setUTCDate(start.getUTCDate() + 1);
+    else start.setUTCMonth(start.getUTCMonth() + 1);
+  }
+  const find = (date?: string | null) => date && date >= from && date <= to ? buckets.get(date.slice(0,width)) : undefined;
+  for (const t of view.opened) {
+    const point = find(t.created);
+    if (!point) continue;
+    point.opened++;
+    if (t.adjustment === "Adequação") point.adaptations++;
+    if (t.adjustment === "Melhoria") point.improvements++;
+  }
+  for (const t of view.solved) {
+    const point = find(t.completed);
+    if (!point) continue;
+    point.solved++;
+    if (t.sla === "within") point.within++;
+    if (t.sla === "within" || t.sla === "outside") point.measured++;
+  }
+  const correctionRows = [...view.tasks.filter(t => norm(t.type) === "correcao clientes"), ...view.linkedCorrections];
+  const corrections = [...new Map(correctionRows.map(t => [t.id,t])).values()];
+  let undated = 0;
+  for (const task of corrections) {
+    const opened = find(task.created);
+    const completed = find(task.completed);
+    if (opened) opened.corrections++;
+    if (completed) completed.completed++;
+    if (!task.completed && /^(concluid[oa]|closed|done|resolved|completed)$/.test(norm(task.state))) undated++;
+  }
+  const points = [...buckets.values()];
+  for (const p of points) if (p.measured) p.sla = Math.round(p.within * 1000 / p.measured) / 10;
+  return { daily, points, undated };
 }

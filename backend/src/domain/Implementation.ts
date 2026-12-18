@@ -32,7 +32,7 @@ export type GoLive = {
   consultores: string; apoio: string; importacao: string; vinculo: string;
 };
 export type RosterEntry = { name: string; email: string; client: string; goLive: boolean; owner: string };
-export type Portfolio = { roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: GoLive[] };
+export type Portfolio = { recipientId?: number | null; alertsSince?: string; roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: GoLive[] };
 export const comagClient = resolveSimerClient("COMAG")!;
 function blankProject(client: string): Project {
   return {
@@ -134,8 +134,8 @@ export function visiblePortfolio(config: Portfolio, user: Access): Portfolio {
   const full = fullPortfolio(user);
   const schedule = (config.schedule ?? []).filter(row => full ||
     (row.produto === "SIMER" && projects.some(p => p.client === row.vinculo)));
-  const { roster, ...publicConfig } = config;
-  return { ...publicConfig, projects, schedule, ...(user.role === "ADMIN" && roster ? { roster } : {}) };
+  const { roster, recipientId, alertsSince, ...publicConfig } = config;
+  return { ...publicConfig, projects, schedule, ...(user.role === "ADMIN" ? { recipientId: recipientId ?? null, ...(roster ? { roster } : {}) } : {}) };
 }
 
 function cleanRoster(rows: RosterEntry[], projects: Project[]) {
@@ -187,7 +187,12 @@ export function editPortfolio(previous: Portfolio, input: Portfolio, admin: bool
   // Older project editors omit schedule. Keep it even on unrelated saves.
   const schedule = input.schedule === undefined ? previous.schedule ?? [] : cleanSchedule(input.schedule, projects);
   const roster = admin && input.roster !== undefined ? cleanRoster(input.roster, projects) : previous.roster;
-  return { revision: randomUUID(), teams, projects, schedule, ...(roster ? { roster } : {}) };
+  const recipientId = admin && input.recipientId !== undefined ? input.recipientId : previous.recipientId;
+  if (recipientId != null && recipientId !== previous.recipientId && !users.includes(recipientId))
+    reject("Selecione uma liderança ativa de Implantação.");
+  const alertsSince = recipientId === previous.recipientId ? previous.alertsSince : now.toISOString();
+  return { revision: randomUUID(), teams, projects, schedule, ...(roster ? { roster } : {}),
+    ...(recipientId ? { recipientId, alertsSince } : {}) };
 }
 export function phaseAt(project: Project, date: Date) {
   if (project.productionOnly) return "production";

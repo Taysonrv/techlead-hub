@@ -1,8 +1,10 @@
+import { useLocation } from "react-router-dom";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Box, Button, CardActionArea, Chip, CircularProgress, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography } from "@mui/material";
 import { DownloadOutlined, RefreshOutlined } from "@mui/icons-material";
 import { api, getApiErrorMessage } from "../../services/api";
 import { useAuth } from "../../context/AuthContext";
+import { ResultCharts } from "./ResultCharts";
 import { GoLiveDialog } from "./GoLiveDialog";
 import { ProjectEditor } from "./ProjectEditor";
 import { GridTable, RecordDrawer, TaskProgress, TitleCell } from "./Records";
@@ -16,7 +18,9 @@ const row = { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1 } 
 
 export default function Implementation() {
   const { user } = useAuth();
+  const location = useLocation();
   const [data, setData] = useState<Data>();
+  const [loadedKey, setLoadedKey] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -24,22 +28,22 @@ export default function Implementation() {
     setError("");
     try {
       const res = await api.get<Data>("/implementation", { signal });
-      if (!signal?.aborted) setData(res.data);
+      if (!signal?.aborted) { setData(res.data); setLoadedKey(location.key); }
     } catch (e) {
       if (!signal?.aborted) {
         setData(undefined);
         setError(getApiErrorMessage(e, "Não foi possível carregar os projetos."));
       }
     } finally { if (!signal?.aborted) setLoading(false); }
-  }, []);
+  }, [location.key]);
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, location.key]);
   if (!user) return null;
   if (error) return <Alert severity="error" action={<Button onClick={() => void load()}>Tentar novamente</Button>}>{error}</Alert>;
-  if (!data) return <CircularProgress aria-label="Carregando projetos" />;
+  if (!data || loadedKey !== location.key) return <CircularProgress aria-label="Carregando projetos" />;
   return <Workspace key={user.id} data={data} busy={loading} refresh={() => void load()} user={user.id}
     admin={user.role === "ADMIN"} canEdit={user.role === "ADMIN" || !!user.permissions?.includes("implementation-lead")} />;
 }
@@ -60,7 +64,21 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const [taskType, setTaskType] = useState("");
   const [showSchedule, setShowSchedule] = useState(false);
   const [editor, setEditor] = useState<Project | "new" | "teams" | null>(null);
+  const location = useLocation();
   const [selection, setRecord] = useState<Ticket | Task | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const [openedAlert, setOpenedAlert] = useState("");
+  useEffect(() => {
+    if (busy || openedAlert === location.key) return;
+    const query = new URLSearchParams(location.search);
+    const type = query.has("ticket") ? "ticket" : "task";
+    const id = Number(query.get(type));
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    const target = (type === "ticket" ? data.tickets : data.tasks).find(r => r.id === id && r.phase === "implementation");
+    setOpenedAlert(location.key);
+    setUnavailable(!target);
+    setRecord(target || null);
+  }, [data, busy, location.key, location.search, openedAlert]);
   const record = selection && ("subject" in selection ? data.tickets : data.tasks).find(r => r.id === selection.id);
   const [showAllMonths, setShowAllMonths] = useState(false);
   const { config, today, users } = data;
@@ -216,6 +234,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       </Box>
     </Paper>
     {busy && <LinearProgress />}
+    {unavailable && <Alert severity="info" onClose={() => setUnavailable(false)}>O registro deste aviso não está mais disponível na sua carteira.</Alert>}
     {!config.projects.length ? <Alert severity="info">Nenhum projeto vinculado ao seu usuário. A administração pode adicionar seu nome em Editar projeto.</Alert>
       : !valid ? <Alert severity="warning">Selecione um período válido entre 01/01/2026 e hoje.</Alert> : <>
       {(!config.teams.length || !people.length) && <Alert severity="info">Mapeamento parcial. Confira os nomes de equipe no Movidesk e os usuários dos projetos antes de avaliar a participação individual.</Alert>}
@@ -319,10 +338,20 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         {tasks.filter(t => t.blocked).map(t => <Alert severity="warning" key={t.id} action={<Button onClick={() => setRecord(t)}>Abrir</Button>}>Task bloqueada · #{t.id} · {t.title}</Alert>)}
       </>}
       {tab === 5 && <Stack spacing={1}>
-        <Typography variant="h6">Resultados do período</Typography>
+        <Box sx={row}>
+          <Typography variant="h6" sx={{ mr: "auto" }}>Resultados do período</Typography>
+          <Button size="small" onClick={() => update({ from: today.slice(0,8) + "01", to: today })}>Este mês</Button>
+          <Button size="small" onClick={() => {
+            const start = new Date(today.slice(0,8) + "01T00:00:00Z");
+            start.setUTCMonth(start.getUTCMonth() - 5);
+            const from = start.toISOString().slice(0,10);
+            update({ from: from < "2026-01-01" ? "2026-01-01" : from, to: today });
+          }}>Últimos 6 meses</Button>
+        </Box>
         <Typography>{opened.length} aberturas · {solved.length} soluções · média de {score.average} em {score.timed} medições · SLA {score.sla} ({score.coverage})</Typography>
         <Typography variant="caption">Tempo corrido até a solução ou fechamento. O SLA usa apenas o resultado informado pelo Movidesk nos tickets finalizados com data. Meses sem medição exibem um traço.</Typography>
         <Button sx={{ alignSelf: "start" }} onClick={() => inspect("SLA fora do prazo")}>Investigar soluções fora do prazo</Button>
+        <ResultCharts view={view} from={filters.from} to={filters.to} onClient={client => inspect("Em aberto", {client})} />
       </Stack>}
       {(tab === 0 || tab === 5) && <Paper variant="outlined" sx={frame}>
         <Box sx={{ ...row, mb: 1.5 }}>
@@ -340,7 +369,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
       </Paper>}
     </>}
     {showSchedule && <GoLiveDialog config={config} canEdit={canEdit} close={() => setShowSchedule(false)} saved={() => { setShowSchedule(false); refresh(); }} />}
-    {editor && <ProjectEditor config={config} users={users.filter(u => u.id > 0)} selected={editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
+    {editor && <ProjectEditor config={config} recipients={data.recipients ?? []} users={users.filter(u => u.id > 0)} selected={editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
     {record && <RecordDrawer record={record} select={setRecord} users={users} tasks={data.tasks} tickets={data.tickets} />}
   </Stack>;
 }

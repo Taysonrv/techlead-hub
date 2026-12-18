@@ -1,6 +1,8 @@
 import { Router, type Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { implementationView, savePortfolio } from "../services/ImplementationService";
+import { implementationAlerts } from "../services/ImplementationAlertService";
+import { NotificationController } from "../controllers/NotificationController";
 import { scoped } from "../domain/Implementation";
 
 export const implementationRoutes = Router();
@@ -8,6 +10,18 @@ function failure(res: Response, error: unknown) {
   const e = error as {statusCode?: number; message?: string};
   return res.status(e.statusCode ?? 500).json({ message: e.statusCode ? e.message : "Não foi possível consultar ou salvar a carteira." });
 }
+const notifications = new NotificationController();
+implementationRoutes.use("/notifications", (req: AuthenticatedRequest, res, next) => {
+  if (!req.auth?.permissions?.includes("implementation-lead") || !scoped(req.auth))
+    return res.status(403).json({ message: "Acesso exclusivo da liderança de Implantação." });
+  next();
+});
+implementationRoutes.get("/notifications", async (req: AuthenticatedRequest, res) => {
+  try { res.set("Cache-Control", "no-store").json(await implementationAlerts(req.auth!)); }
+  catch (e) { failure(res, e); }
+});
+implementationRoutes.post("/notifications/read", notifications.markRead);
+implementationRoutes.put("/notifications/preferences", notifications.savePreferences);
 implementationRoutes.get("/", async (req: AuthenticatedRequest, res) => {
   try { res.set("Cache-Control", "no-store").json(await implementationView(req.auth!)); }
   catch (e) { failure(res, e); }

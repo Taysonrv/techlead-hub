@@ -48,6 +48,25 @@ A categoria explícita de Adequação ou Melhoria do Movidesk tem prioridade. Na
 - O vínculo usa o número da tarefa, o ticket de origem ou o número exato entre os participantes. O Azure prevalece para a situação de cada tarefa. Em demandas compartilhadas, o cliente participante precisa estar identificado e o vínculo precisa ser explícito. Para registros da matriz SIAGRI na Coopermutum ou sem cliente no Azure, exige-se o vínculo explícito. Nesses casos a Central mostra o andamento, sem o título nem os demais tickets da tarefa.
 - Abra o número do atendimento ou o indicador da tarefa para ver os vínculos, o responsável, a última alteração disponível, os bloqueios e a versão entregue. Encerrar uma tarefa não encerra automaticamente o atendimento. O CSV inclui uma linha por vínculo e preserva os atendimentos sem tarefa.
 
+## Gráficos de Resultados
+
+Os filtros da Central se aplicam aos gráficos. Períodos de até 45 dias mostram cada dia. Para comparar meses, escolha **Últimos 6 meses** ou **Este ano**.
+
+- O fluxo de atendimentos usa a data de abertura e a data de solução do Movidesk separadamente. Um atendimento aberto antes do período pode contar como resolvido no período.
+- Correções contam tarefas únicas do Azure pela criação e pela conclusão registrada. Adequações e melhorias contam aberturas de tickets, mesmo sem tarefa.
+- O SLA de solução considera apenas resolvidos com medição. Lacunas indicam falta de medição.
+- Pendências atuais incluem os chamados ainda abertos de períodos anteriores. Selecione um cliente para investigar os vencidos.
+
+## Alertas exclusivos da liderança
+
+1. Confirme que a conta está ativa, aprovada e usa a área **Implantação · liderança de toda a carteira SIMER**.
+2. Como administrador, abra **Gestão → Central de Implantação → Equipes → Destinatário exclusivo dos alertas**, selecione a conta e clique em **Salvar**. A escolha é única. Trocar a conta inicia uma nova janela de acompanhamento.
+3. Na conta escolhida, use o sino para consultar os avisos e ajustar as preferências. Para receber avisos do Windows, mantenha o Hub Desktop em execução, inclusive na bandeja, e permita as notificações do aplicativo.
+
+A lista considera os últimos 100 avisos dos 45 dias mais recentes a partir da ativação. Somente projetos ativos em implantação entram na consulta, mesmo quando a conta também pode consultar Produção. Aberturas, soluções, novas tarefas, mudanças de status, responsável, bloqueio, priorização e versões dependem da sincronização do Movidesk e do Azure. O aviso de versão usa a entrega informada na tarefa e agrupa a mesma versão por cliente. A instalação no cliente exige confirmação separada.
+
+Os avisos recentes podem aparecer na tela enquanto o aplicativo está em execução. Ao voltar, consulte o sino para ver os eventos disponíveis. Não há disparo de e-mail ou Teams.
+
 ## Validação antes da liberação
 
 Compare um cliente no Movidesk com a Central. Confira um chamado transferido de Implantação para Suporte, uma task vinculada, a data de virada e o total mensal. Entre com um consultor sem projeto e depois com apenas um projeto. Verifique que a troca de URL não abre as telas gerais de Suporte. Confirme com a liderança a carteira, os nomes das equipes, os vínculos e as datas pendentes antes de usar os resultados como avaliação individual.

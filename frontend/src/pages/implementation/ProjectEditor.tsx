@@ -6,10 +6,11 @@ import { readRoster, type Config, type Member, type Project } from "./portfolio"
 const stages = ["Não informada", "Planejamento", "Parametrização", "Treinamento", "Homologação", "Virada", "Acompanhamento"];
 const blank: Project = { client: "", lead: null, consultants: [], start: "", forecast: "", live: "", stage: stages[0], progress: null, blocker: "", notes: "" };
 
-export function ProjectEditor({ selected, config, users, admin, close, saved }: {
-  selected: Project | "new" | "teams"; config: Config; users: Member[]; admin: boolean; close: () => void; saved: () => void;
+export function ProjectEditor({ selected, config, users, recipients, admin, close, saved }: {
+  selected: Project | "new" | "teams"; config: Config; users: Member[]; recipients: {id:number; name:string}[]; admin: boolean; close: () => void; saved: () => void;
 }) {
   const [project, setProject] = useState(typeof selected === "string" ? blank : selected);
+  const [recipientId, setRecipientId] = useState(config.recipientId ?? 0);
   const [roster, setRoster] = useState(config.roster);
   const [teams, setTeams] = useState(config.teams.join("\n"));
   const [busy, setBusy] = useState(false);
@@ -23,7 +24,7 @@ export function ProjectEditor({ selected, config, users, admin, close, saved }: 
     const projects = add ? [...config.projects, project] : config.projects.map(p => p === selected ? project : p);
     setBusy(true);
     try {
-      await api.put("/implementation", { revision: config.revision, projects, ...(editingTeams && roster ? { roster } : {}), teams: teams.split("\n").filter(t => t.trim()) });
+      await api.put("/implementation", { revision: config.revision, projects, ...(editingTeams ? { recipientId: recipientId || null } : {}), ...(editingTeams && roster ? { roster } : {}), teams: teams.split("\n").filter(t => t.trim()) });
       saved();
     } catch (e) {
       setError(getApiErrorMessage(e, "Não foi possível salvar a alteração."));
@@ -35,6 +36,13 @@ export function ProjectEditor({ selected, config, users, admin, close, saved }: 
     <DialogContent dividers>
       <Stack spacing={2} sx={{ pt: 1 }}>
         {editingTeams ? <>
+          <TextField select label="Destinatário exclusivo dos alertas" value={recipientId}
+            helperText="Escolha uma conta ativa com perfil de liderança de Implantação. Só ela recebe os novos avisos de tickets, tarefas e versões."
+            onChange={e => setRecipientId(Number(e.target.value))}>
+            <MenuItem value={0}>Desativar alertas</MenuItem>
+            {recipientId > 0 && !recipients.some(r => r.id === recipientId) && <MenuItem disabled value={recipientId}>Conta sem acesso · escolha outra</MenuItem>}
+            {recipients.map(r => <MenuItem key={r.id} value={r.id}>{r.name} · #{r.id}</MenuItem>)}
+          </TextField>
           <Alert severity="info">A equipe identifica participações nos indicadores. O acesso de cada usuário continua definido no projeto.</Alert>
           <Button component="label" variant="outlined">Importar equipe · JSON
             <input hidden type="file" accept=".json" onChange={async e => {

@@ -111,3 +111,29 @@ test("produção e projetos pendentes não entram no consolidado ativo e o hist�
   assert.equal(selectPortfolio(portfolio,{...filters,client:"Pendente"},1).summaries.length,1);
   assert.deepEqual(selectPortfolio(portfolio,{...filters,person:-1},1).summaries.map(s=>s.p.client),["CAMP"]);
 });
+
+test("evolução por data de evento separa abertura de solução e conta uma vez a correção compartilhada", async () => {
+  const {implementationSeries}=await import("../src/pages/implementation/portfolio.ts");
+  const correction={id:31,type:"Correção Clientes",source:"Azure DevOps",created:"2026-10-15",completed:"2026-12-03",state:"Concluído"};
+  const scope={...data,tickets:[
+    {...base,id:1,created:"2026-11-03",completed:"2026-12-04",sla:"outside",adjustment:"Adequação",taskLinks:[correction]},
+    {...base,id:2,created:"2026-11-07",completed:"2026-12-10",sla:"within",adjustment:"Melhoria",taskLinks:[correction]},
+    {...base,id:3,created:"2026-12-12",completed:"2026-12-15",sla:"unmeasured",adjustment:"A classificar"},
+  ],tasks:[{...base,...correction,linked:[1,2]}, {...base,id:32,created:"2026-11-28",type:"Correção Clientes",state:"Cancelado",linked:[]}]};
+  const v=selectPortfolio(scope,filters,1);
+  const {daily,points}=implementationSeries(filters.from,filters.to,v);
+  assert.equal(daily,false);
+  assert.deepEqual(points.map(p=>[p.opened,p.solved,p.corrections,p.completed,p.adaptations,p.improvements,p.sla]),
+    [[2,0,1,0,1,1,null],[1,3,0,1,0,0,50]]);
+  const short=implementationSeries("2026-12-02","2026-12-04",v);
+  assert.equal(short.daily,true);
+  assert.deepEqual(short.points.map(p=>[p.completed,p.sla]),[[0,null],[1,null],[0,0]]);
+});
+
+test("a notificação abre apenas o ticket ou a tarefa do usuário correto",async()=>{
+  const {implementationNotificationPath:path}=await import("../src/utils/notificationPopup.ts");
+  assert.equal(path("impl:7:ticket:88:open",7),"/implantacao?ticket=88");
+  assert.equal(path("impl:7:task:91:release:1.2.3-rc",7),"/implantacao?task=91");
+  assert.equal(path("impl:7:ticket:88:open",8),null);
+  assert.equal(path("impl:7:task:91:/admin",7),null);
+});

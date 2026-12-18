@@ -299,7 +299,7 @@ test("atendimentos mantêm status próprio e o Azure prevalece sem contar três 
   assert.deepEqual(result.tasks[0]!.linked, [demand.movideskId]);
   assert.equal(first!.taskLinks.length, 1);
   assert.deepEqual(first!.taskLinks[0], { id: 100, source: "Azure DevOps", state: "Concluído", type: "Evolução", owner: "Equipe",
-    version: "1.2.3", changed: "2026-12-17", active: false, blocked: false, done: true, nature: "evolution" });
+    version: "1.2.3", changed: "2026-12-17", created: "2026-12-17", completed: null, active: false, blocked: false, done: true, nature: "evolution" });
   assert.equal(second!.adjustment, "Adequação");
   assert.deepEqual(second!.taskLinks, []);
   assert.equal(third!.adjustment, "Adequação");
@@ -418,4 +418,76 @@ test("a lista identifica a equipe sem criar contas, divulgar e-mail ou alterar o
   assert.equal(view.tickets[1]!.team,true);
   const admin = await implementationView({...lead,role:"ADMIN"});
   assert.deepEqual(admin.config.roster,roster);
+});
+
+test("somente a administração escolhe uma liderança elegível e a troca reinicia a janela de alertas", async t => {
+  const { isAlertRecipient } = await import("../src/services/ImplementationAlertService");
+  const a = setup();
+  const saved = editPortfolio(a, {...a,recipientId:9,alertsSince:"2000-01-01"},true,[7,9],now);
+  assert.equal(saved.alertsSince,now.toISOString());
+  assert.ok(isAlertRecipient(lead,saved));
+  assert.ok(!isAlertRecipient({...lead,userId:10},saved));
+  assert.ok(!isAlertRecipient({...consultant,userId:9},saved));
+  assert.ok(!isAlertRecipient({...lead,role:"ADMIN"},saved));
+  assert.equal(visiblePortfolio(saved,lead).recipientId, undefined);
+  const forged = editPortfolio(saved,{...saved,recipientId:10},false,[7,9,10]);
+  assert.equal(forged.recipientId,9);
+  assert.equal(forged.alertsSince,saved.alertsSince);
+  const next = editPortfolio(forged,{...forged,recipientId:10},true,[7,9,10],new Date(+now+2000));
+  assert.ok(!isAlertRecipient(lead,next));
+  assert.equal(next.alertsSince,new Date(+now+2000).toISOString());
+  assert.equal(editPortfolio(next,{...next,recipientId:null},true,[7,9,10]).recipientId,undefined);
+  mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(a)});
+  mock(t,prisma.user,"findMany",[{...users[0],permissions:["implementation-consultant"],role:"ANALISTA"}]);
+  await assert.rejects(savePortfolio({...lead,role:"ADMIN"},{...a,recipientId:7}),/liderança/);
+});
+
+test("alertas isolam a liderança, ignoram histórico anterior e agrupam mudanças e versões por cliente", async t => {
+  const { implementationAlerts } = await import("../src/services/ImplementationAlertService");
+  const since = new Date(Date.now()-3600000);
+  const before = new Date(+since-3600000);
+  const recent = new Date(+since+15000);
+  const config = {...setup(),recipientId:lead.userId,alertsSince:since.toISOString()};
+  config.projects.find(p => p.client === resolveSimerClient("COAGRO"))!.live = "2026-01-01";
+  mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(config)});
+  const base = {...ticket,subject:"Exemplo",createdAt:recent,createdDate:recent};
+  const query = mock(t,prisma.ticket,"findMany",[base,
+    {...base,movideskId:2,createdDate:before},
+    {...base,movideskId:3,client:"COAGRO"},
+    {...base,movideskId:4,client:"COOAZUL"},
+    {...base,movideskId:5,client:"COAP"},
+    {...base,movideskId:6,client:"SIAGRI SISTEMAS",ticketType:2,subject:"Teste - CooperMutum",taskNumber:500},
+  ]);
+  const task = {...evolution,azureCreatedAt:before,azureChangedAt:recent,createdAt:before,state:"Em análise",deliveredVersion:"1.2.3, 1.2.4-rc"};
+  mock(t,prisma.azureWorkItem,"findMany",[task,{...task,id:101},{...task,id:102,client:"COAGRO"},
+    {...task,id:500,client:"SIAGRI SISTEMAS",title:"Reservado",deliveredVersion:null}]);
+  const history = [
+    {id:1,workItemId:100,field:"state",oldValue:"Aberto",newValue:"Em análise",changedAt:recent},
+    {id:2,workItemId:100,field:"blockedProcess",oldValue:"false",newValue:"true",changedAt:recent},
+    {id:3,workItemId:100,field:"deliveredVersion",oldValue:"1.2.3",newValue:task.deliveredVersion,changedAt:recent},
+    {id:4,workItemId:101,field:"deliveredVersion",oldValue:null,newValue:task.deliveredVersion,changedAt:recent},
+  ];
+  const original = prisma.$queryRaw;
+  const sql = t.mock.fn(async (q:any)=>{
+    const text = q.sql || q[0];
+    if (text.includes("NotificationPreference")) return [];
+    if (text.includes("AzureWorkItemHistory")) return history;
+    return [{notificationKey:"impl:9:ticket:6:open"}];
+  });
+  Reflect.set(prisma,"$queryRaw",sql);
+  t.after(()=>{Reflect.set(prisma,"$queryRaw",original);});
+  const other = await implementationAlerts({...lead,userId:99});
+  assert.equal(other.notifications.length,0);
+  assert.equal(query.mock.callCount(),0);
+  const { notifications } = await implementationAlerts(lead);
+  assert.equal(notifications.filter(n=>n.kind==="OPERATION_ALERT").length,2);
+  assert.equal(notifications.filter(n=>n.kind==="SIMER_VERSION").length,1);
+  assert.ok(notifications.some(n=>n.title.includes("1.2.4-rc")));
+  assert.equal(notifications.filter(n=>n.title.includes("bloqueada")).length,1);
+  assert.ok(notifications.some(n=>n.path==="/implantacao?ticket=6" && n.read));
+  assert.ok(notifications.some(n=>n.path==="/implantacao?task=100"));
+  assert.ok(notifications.every(n=>n.key.startsWith("impl:9:")));
+  assert.doesNotMatch(JSON.stringify(notifications),/Reservado|COOAZUL|COAGRO|COAP|1\.2\.3/);
+  assert.deepEqual((await implementationAlerts(lead)).notifications,notifications);
+  assert.ok(sql.mock.callCount()>0);
 });

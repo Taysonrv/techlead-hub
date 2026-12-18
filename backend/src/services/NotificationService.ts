@@ -518,6 +518,10 @@ export class NotificationService {
     }
     if (reviewDigests.length || slaAlerts.length) notifications.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
 
+    return { notifications: await this.withReadState(userId, notifications), preferences };
+  }
+
+  public async withReadState(userId: number, notifications: AppNotification[]) {
     // Read status is needed only for the items sent to the client. Avoid
     // loading a user's entire read-key history on every notification poll.
     const readRows = notifications.length ? await prisma.$queryRaw<Array<{
@@ -529,9 +533,8 @@ export class NotificationService {
         AND "notificationKey" IN (${Prisma.join(notifications.map((item) => item.key))})
     `) : [];
     const readKeys = new Set(readRows.map((row) => row.notificationKey));
-    const itemsWithReadState = notifications.map((item) => ({ ...item, read: readKeys.has(item.key) }));
+    return notifications.map((item) => ({ ...item, read: readKeys.has(item.key) }));
 
-    return { notifications: itemsWithReadState, preferences };
   }
 
   public async markRead(userId: number, keys: string[]) {

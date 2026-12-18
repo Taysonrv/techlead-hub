@@ -23,14 +23,20 @@ export async function readPortfolio() {
   return { config, row };
 }
 const members = () => prisma.user.findMany({
-  where: { active: true, approvalStatus: "APPROVED" }, select: { id: true, name: true, email: true, movideskOwnerName: true },
+  where: { active: true, approvalStatus: "APPROVED" }, select: { id: true, name: true, email: true, movideskOwnerName: true, permissions: true, role: true },
   orderBy: { name: "asc" },
 });
+const eligibleLead = (user: Awaited<ReturnType<typeof members>>[number]) => user.role !== "ADMIN"
+  && Array.isArray(user.permissions) && user.permissions.includes("implementation-lead") && !user.permissions.includes("implementation-consultant");
+
 export async function savePortfolio(user: Access, input: Portfolio) {
   const admin = user.role === "ADMIN";
   if (!admin && !user.permissions?.includes("implementation-lead")) reject("Acesso somente para leitura.", 403);
   const { config, row } = await readPortfolio();
-  const next = editPortfolio(config, input, admin, (await members()).map(m => m.id));
+  const all = await members();
+  const next = editPortfolio(config, input, admin, all.map(m => m.id));
+  if (next.recipientId && next.recipientId !== config.recipientId && !all.some(m => m.id === next.recipientId && eligibleLead(m)))
+    reject("O destinatário deve ter o perfil de liderança de Implantação ativo e aprovado.");
   const data = { value: JSON.stringify(next), encrypted: false, updatedById: user.userId };
   const conflict = () => reject("Alteração simultânea. Atualize a página.", 409);
   if (row) {
@@ -47,7 +53,7 @@ export async function savePortfolio(user: Access, input: Portfolio) {
 }
 
 const ticketSelect = {
-  movideskId: true, ticketType: true, client: true, subject: true, owner: true, ownerTeam: true, createdBy: true,
+  createdAt: true, movideskId: true, ticketType: true, client: true, subject: true, owner: true, ownerTeam: true, createdBy: true,
   category: true, cause: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
   status: true, baseStatus: true, urgency: true, createdDate: true, resolvedDate: true, closedDate: true,
   dueDate: true, slaSolutionDueDate: true, slaPaused: true, solutionSlaIndicator: true, taskNumber: true,
@@ -124,7 +130,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
 
 const taskSelect = {
   id: true, client: true, title: true, state: true, workItemType: true, assignedToName: true, deliveredVersion: true,
-  tags: true, participantClients: true, azureChangedAt: true, areaPath: true, blockedProcess: true, movideskTicket: true, participantMovideskTickets: true, azureCreatedAt: true,
+  azureClosedAt: true, stateChangedAt: true, revision: true, createdAt: true, tags: true, participantClients: true, azureChangedAt: true, areaPath: true, blockedProcess: true, movideskTicket: true, participantMovideskTickets: true, azureCreatedAt: true,
 } satisfies Prisma.AzureWorkItemSelect;
 type Task = Prisma.AzureWorkItemGetPayload<{select: typeof taskSelect}>;
 export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof projectTickets>, config: Portfolio, production: boolean) {
@@ -142,6 +148,10 @@ export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof proje
     const active = qualityTaskActive(item.state);
     const blocked = active && item.blockedProcess === true;
     const nature = azureNature(item);
+    const done = qualityTaskCompleted(item.state);
+    const finished = done ? item.azureClosedAt ?? item.stateChangedAt : null;
+    const completed = finished && finished >= item.azureCreatedAt ? coordinationDayKey(finished) : null;
+    const created = coordinationDayKey(item.azureCreatedAt);
     const linked: number[] = [];
     for (const id of ids) {
       const t = id && byId.get(id);
@@ -159,14 +169,15 @@ export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof proje
       t.taskLinks = t.taskLinks.filter(link => link.id !== item.id);
       t.taskLinks.push({ id: item.id, source: "Azure DevOps", state: item.state, type: item.workItemType,
         version: item.deliveredVersion || (qualityTaskCompleted(item.state) && previous?.done ? previous.version : null),
-        owner: item.assignedToName, active, done: qualityTaskCompleted(item.state), blocked, nature,
+        owner: item.assignedToName, active, done, blocked, nature, created, completed,
         changed: item.azureChangedAt ? coordinationDayKey(item.azureChangedAt) : null });
     }
     const p = client && projects.get(client);
     if (!p) return [];
     const phase = phaseAt(p, item.azureCreatedAt);
     if (!phase || (phase === "production" && !production)) return [];
-    return [{ id: item.id, client: p.client, phase, created: coordinationDayKey(item.azureCreatedAt), active,
+    return [{ id: item.id, client: p.client, phase,
+      completed, created, active,
       title: item.title, type: item.workItemType, state: item.state, owner: item.assignedToName,
       version: item.deliveredVersion, blocked, linked }];
   });
@@ -178,14 +189,19 @@ export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof proje
 }
 
 export async function implementationView(user: Access) {
-  const admin = user.role === "ADMIN";
   if (!canBrowseImplementation(user) && !scoped(user)) reject("Perfil sem acesso à Central de Implantação.", 403);
   const { config } = await readPortfolio();
   const allowed = visiblePortfolio(config, user);
-  const productionProjects = productionPortfolio(allowed, user);
+  return (await portfolioData(user, allowed, config.roster)).view;
+}
+
+// A caixa da liderança usa os mesmos vínculos e limites da Central, sem carregar ações e históricos de pessoas.
+export async function portfolioData(user: Access, allowed: Portfolio, roster: Portfolio["roster"], alerts = false) {
+  const admin = user.role === "ADMIN";
+  const productionProjects = alerts ? [] : productionPortfolio(allowed, user);
   const projects = [...allowed.projects, ...productionProjects];
   const reporting = { ...allowed, projects };
-  const production = admin || user.permissions?.includes("implementation-production") === true;
+  const production = !alerts && (admin || user.permissions?.includes("implementation-production") === true);
   const scopes = projects.map(p => {
     const start = coordinationDateBoundary(p.start);
     const dates = {
@@ -205,16 +221,19 @@ export async function implementationView(user: Access) {
       ...(project === COOPERMUTUM ? [{ client: { in: SIAGRI_ORGANIZATIONS, mode: "insensitive" as const } }] : []),
     ],
   }));
-  const [all, rows] = await Promise.all([
-    members(),
-    projects.length ? prisma.ticket.findMany({
-      where: { ticketType: 2, isDeleted: false,
-        OR: ticketScopes },
-      select: ticketSelect, orderBy: { createdDate: "desc" },
-    }) : [],
-  ]);
+  const where: Prisma.TicketWhereInput = { ticketType: 2, isDeleted: false, OR: ticketScopes };
+  const orderBy = { createdDate: "desc" as const };
+  async function fetchTickets(): Promise<Row[]> {
+    if (!projects.length) return [];
+    if (!alerts) return prisma.ticket.findMany({ where, orderBy, select: ticketSelect });
+    const rows = await prisma.ticket.findMany({
+      where, orderBy, select: { ...ticketSelect, actions: false, ownerHistories: false },
+    });
+    return rows.map(row => ({ ...row, actions: [], ownerHistories: [] }));
+  }
+  const [all, rows] = await Promise.all([alerts ? [] : members(), fetchTickets()]);
   const now = new Date();
-  const users = reportingMembers(all, reporting, config.roster, admin);
+  const users = reportingMembers(all, reporting, roster, admin);
   const tickets = projectTickets(rows, reporting, users, production, now);
   // Sem cliente no Azure, exigir um vínculo explícito com a carteira antes de devolver qualquer dado.
   if (tickets.length) taskScopes.push({
@@ -230,5 +249,7 @@ export async function implementationView(user: Access) {
     select: taskSelect, orderBy: { azureCreatedAt: "desc" },
   }) : [];
   const tasks = linkProjectTasks(items, tickets, reporting, production);
-  return { config: allowed, productionProjects, users, tickets, tasks, production, today: coordinationDayKey(now), asOf: now };
+  const recipients = admin ? all.filter(eligibleLead).map(({ id, name }) => ({ id, name })) : [];
+  const view = { config: allowed, productionProjects, users, tickets, tasks, production, recipients, today: coordinationDayKey(now), asOf: now };
+  return { view, rows, items };
 }
