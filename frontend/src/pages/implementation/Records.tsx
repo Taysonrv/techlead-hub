@@ -71,11 +71,11 @@ export function RecordDrawer({ record, tickets, tasks, users, select }: {
     if(limited)return;
     const ctrl=new AbortController();
     api.get<Details>("/implementation/details/"+kind+"/"+record.id,{signal:ctrl.signal})
-      .then(r=>{if(!ctrl.signal.aborted)setDetail(r.data);})
+      .then(r=>{if(!ctrl.signal.aborted){setDetail(r.data);setError("");}})
       .catch(e=>{if(!ctrl.signal.aborted)setError(getApiErrorMessage(e,"Detalhes indisponíveis. Atualize a Central."));})
       .finally(()=>{if(!ctrl.signal.aborted)setBusy(false);});
     return ()=>ctrl.abort();
-  },[record.id,kind,limited]);
+  },[record,kind,limited]);
   const field=(key:string)=>detail[key]==null||detail[key]===""?null:String(detail[key]);
   const minutes=(key:string)=>field(key)===null?null:field(key)+" min";
   const label=ticket?"Ticket":"Tarefa";

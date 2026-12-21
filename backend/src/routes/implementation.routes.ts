@@ -5,7 +5,8 @@ import { implementationView, savePortfolio } from "../services/ImplementationSer
 import { implementationAlerts } from "../services/ImplementationAlertService";
 import { NotificationController } from "../controllers/NotificationController";
 import { monitoring, savePlan } from "../services/ImplementationPlan";
-import { scoped } from "../domain/Implementation";
+import { waitForChanges } from "../jobs/ImplementationLive";
+import { canBrowseImplementation, scoped } from "../domain/Implementation";
 
 export const implementationRoutes = Router();
 function failure(res: Response, error: unknown) {
@@ -19,6 +20,13 @@ implementationRoutes.get("/search", async (req: AuthenticatedRequest,res)=>{
 implementationRoutes.get("/details/:kind/:id",async (req: AuthenticatedRequest,res)=>{
   try { res.set("Cache-Control","no-store").json(await implementationDetail(req.auth!,String(req.params.kind),Number(req.params.id))); }
   catch(e){ failure(res,e); }
+});
+implementationRoutes.get("/changes",async(req:AuthenticatedRequest,res)=>{
+  if(!req.auth || (!scoped(req.auth) && !canBrowseImplementation(req.auth)))return res.sendStatus(403);
+  const controller = new AbortController();
+  res.once("close",()=>controller.abort());
+  const revision=await waitForChanges(String(req.query.after??""),controller.signal);
+  if(!controller.signal.aborted)res.set("Cache-Control","no-store").json({revision});
 });
 implementationRoutes.get("/monitoring", async (req: AuthenticatedRequest, res) => {
   try { res.set("Cache-Control", "no-store").json(await monitoring(req.auth!)); }

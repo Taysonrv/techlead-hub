@@ -6,7 +6,7 @@ export type Entry = {
   version: string; changes: Change[];
 };
 export type Rules = { idleHours: number; slaHours: number; criticalDays: number; warningDays: number; staleMinutes: number };
-export type Monitoring = { movidesk: string | null; azure: string | null; plan: { revision: string; rules: Rules; entries: Entry[] } | null };
+export type Monitoring = { today?:string; portfolioRevision?:string; movidesk: string | null; azure: string | null; plan: { revision: string; rules: Rules; entries: Entry[] } | null };
 export type View = ReturnType<typeof selectPortfolio>;
 export const latest = (e: Entry) => e.changes[e.changes.length - 1];
 export const pending = (e: Entry) => !["Concluída","Cancelada","Validada pelo cliente"].includes(latest(e).status);
@@ -40,13 +40,15 @@ export function health(p: Project, tickets: Ticket[], tasks: Task[], today: stri
     reasons.length ? "Atenção" : days === null ? "Sem previsão" : "Normal";
   return { level, reasons, days, blocked, critical, overdue, late, commitments };
 }
-export function weekly(tickets: Ticket[], today: string) {
+export function weekly(tickets: Ticket[], today: string,from="") {
   return [0,7].map(start => {
-    const inWeek = (d: string | null) => !!d && dayDiff(today,d) >= start && dayDiff(today,d) < start+7;
+    const inWeek = (d: string | null) => !!d && d>=from && dayDiff(today,d) >= start && dayDiff(today,d) < start+7;
     const opened = tickets.filter(t=>inWeek(t.created)).length;
     const solved = tickets.filter(t=>inWeek(t.completed)).length;
-    return { opened, solved, balance: opened-solved };
-  });
+    const day=(offset:number)=>new Date(Date.parse(today)-offset*86400000).toISOString().slice(0,10);
+    const first=day(start+6);
+    return { opened, solved, balance: opened-solved,from:first<from?from:first,to:day(start) };
+  }).filter(w=>w.from<=w.to);
 }
 export function monitor(data: Data, view: View, filter: Filter) {
   const entries = data.monitoring?.plan?.entries ?? [];
@@ -67,7 +69,7 @@ export function monitor(data: Data, view: View, filter: Filter) {
     team: data.users.filter(u=>s.p.consultants.includes(u.id) || u.rosterProjects?.includes(s.p.client)).map(u=>u.name),
     projectTasks: view.tasks.filter(t => t.client === s.p.client) }));
   const selected = filter.phase === "production" ? [] : entries.filter(e => projects.some(s => s.p.client === e.client));
-  return { projects, weekly: weekly(view.matching,filter.to), rules, idle, due, ages, sectors, reopened, selected };
+  return { projects, weekly: weekly(view.matching,filter.to,filter.from), rules, idle, due, ages, sectors, reopened, selected };
 }
 export type Report = ReturnType<typeof monitor>;
 
@@ -76,8 +78,9 @@ export function stabilization(data: Data, f: Filter, user: number, days: number,
   if (!data.production) return [];
   return data.config.projects.filter(p => p.live && (!f.client || f.client === p.client)).map(p => {
     const until = new Date(Date.parse(p.live)+(days-1)*86400000).toISOString().slice(0,10);
-    const to = until < data.today ? until : data.today;
-    const scope = select(data, { ...f, client:p.client, phase:"production", from:p.live, to }, user);
+    const to = [until,data.today,f.to].sort()[0];
+    const from = p.live>f.from?p.live:f.from;
+    const scope = select(data, { ...f, client:p.client, phase:"production", from, to }, user);
     const rows = scope.opened;
     const issues = new Map<string,number>();
     for (const t of rows) {
@@ -85,9 +88,9 @@ export function stabilization(data: Data, f: Filter, user: number, days: number,
       if (label) issues.set(label,(issues.get(label) ?? 0)+1);
     }
     const top = [...issues].filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1])[0];
-    const corrections = scope.tasks.filter(t => /corre/i.test(t.type) && t.active && t.created >= p.live && t.created <= to).length;
-    return {p, to, count: rows.length, open: rows.filter(t=>t.open).length, critical: rows.filter(t=>t.critical).length,
+    const corrections = scope.tasks.filter(t => /corre/i.test(t.type) && t.active && t.created >= from && t.created <= to).length;
+    return {p, from, to, count: rows.length, open: rows.filter(t=>t.open).length, critical: rows.filter(t=>t.critical).length,
       training: rows.filter(t=>/d[uú]vida|treinamento/i.test(t.category ?? "")).length, corrections,
       support: rows.filter(t=>t.support && t.open).length, top: top ? top[0]+" ("+top[1]+")" : "—" };
-  });
+  }).filter(s=>s.from<=s.to);
 }

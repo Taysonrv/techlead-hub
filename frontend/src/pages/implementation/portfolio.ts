@@ -16,6 +16,7 @@ export type TaskLink = {
   version: string | null; owner: string | null; changed: string | null; blocked: boolean; active: boolean; done: boolean;
 };
 export type Ticket = RecordBase & {
+  baseStatus?:string|null;
   creators?: number[]; createdBy?: string|null;
   lastMovement?: string; department?: string | null; reopened?: string | null;
   adjustment: "Adequação" | "Melhoria" | "A classificar" | null; taskLinks: TaskLink[]; taskType: string | null;
@@ -29,7 +30,8 @@ export type Task = RecordBase & {
   completed: string | null;
   viaTicket?: number; title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
 };
-export type Data = { receivesAlerts?: boolean; monitoring?: Monitoring; recipients: {id:number; name:string}[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
+export type Recipient = {id:number; name:string; email:string|null; lead:boolean; version:string};
+export type Data = { receivesAlerts?: boolean; monitoring?: Monitoring; recipients: Recipient[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
 export const formatDate = (day?: string | null) => day ? day.split("-").reverse().join("/") : "—";
 export const short = (client: string) => client.includes("COOPERATIVA AGROPECUARIA COMAG") ? "COMAG" : client.split(" - ")[0];
 export const norm = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
@@ -37,12 +39,15 @@ export const shared = (t: Ticket) => t.team && (t.support || t.development);
 export const openSupport = (t: Ticket) => t.open && t.support;
 export const openDev = (t: Ticket) => t.open && t.development;
 export const scopes = ["Carteira", "Equipe", "Compartilhados", "Minha operação"];
+export const backlogLabel=(t:Ticket)=>t.baseStatus==="New"?"Novos":t.baseStatus==="Stopped"?"Parados":t.baseStatus==="InAttendance"?"Em atendimento":"Outros";
 export const groups: Record<string, (t: Ticket) => boolean> = {
   "Todos": () => true, "Abertos no período": () => true, "Com tempo medido": t => t.hours !== null, "Em aberto": t => t.open, "Críticos": t => t.critical, "Vencidos": t => t.overdue,
+  "Novos": t=>t.open&&backlogLabel(t)==="Novos", "Parados":t=>t.open&&backlogLabel(t)==="Parados",
+  "Em atendimento":t=>t.open&&backlogLabel(t)==="Em atendimento","Outros":t=>t.open&&backlogLabel(t)==="Outros",
   "Com o Suporte": openSupport, "Com Desenvolvimento": openDev, "Resolvidos": t => t.solved,
   "Dados incompletos": t => !!t.missing.length, "SLA fora do prazo": t => t.sla === "outside",
 };
-export type Filter = { creator?: number; client: string; person: number; scope: string; phase: string; from: string; to: string };
+export type Filter = { includePrevious?:boolean; creator?: number; client: string; person: number; scope: string; phase: string; from: string; to: string };
 export const includesPerson = (p: Project, person: Member) =>
   p.consultants.includes(person.id) || p.lead === person.id || !!person.rosterProjects?.includes(p.client);
 export function projectOptions(data: Data, phase: string) {
@@ -58,22 +63,25 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
     && (f.scope === "Minha operação" ? t.assigned.includes(user) : f.scope === "Equipe" ? t.team
       : f.scope === "Compartilhados" ? shared(t) : true));
   const inside = (date: string | null) => !!date && date >= f.from && date <= f.to;
-  const tickets = matching.filter(t => t.open || inside(t.created) || inside(t.completed));
+  const previous = (created:string)=>!!f.includePrevious && !!created && created<f.from;
+  const tickets = matching.filter(t => inside(t.created) || (previous(t.created) && (t.open || inside(t.completed))));
   const opened = matching.filter(t => inside(t.created));
   const solved = matching.filter(t => inside(t.completed));
   const backlog = tickets.filter(t => t.open);
+  const matchingIds=new Set(matching.map(t=>t.id));
   const ids = new Set(tickets.map(t => t.id));
-  const adjustments = matching.filter(t => t.adjustment && (ids.has(t.id) || t.development));
+  const adjustments = matching.filter(t => t.adjustment && (ids.has(t.id) || (previous(t.created) && t.development)));
   // Uma linha por projeto e ID. Vínculos compartilhados mostram só o andamento autorizado.
   const authorized = new Map<string,Task>();
   const taskKey = (client: string,id: number) => JSON.stringify([client,id]);
   for (const task of data.tasks) {
-    if (visible(task) && (task.linked.some(id => ids.has(id)) ||
-      (f.scope === "Carteira" && !f.person && !f.creator && (task.active || inside(task.created) || inside(task.completed)))))
+    const movement=inside(task.created) || inside(task.completed) || (previous(task.created) && task.active);
+    if (visible(task) && movement && (task.linked.some(id=>matchingIds.has(id)) ||
+      (f.scope === "Carteira" && !f.person && !f.creator)))
       authorized.set(taskKey(task.client,task.id), task);
   }
   for (const t of matching) for (const link of t.taskLinks ?? []) {
-    if (link.source !== "Azure DevOps" || (!ids.has(t.id) && !link.active && !inside(link.created ?? null) && !inside(link.completed ?? null))) continue;
+    if (link.source !== "Azure DevOps" || (!inside(link.created ?? null) && !inside(link.completed ?? null) && !(previous(link.created || "") && link.active))) continue;
     const key = taskKey(t.client,link.id);
     const prior = authorized.get(key);
     if (prior) {

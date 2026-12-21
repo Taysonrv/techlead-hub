@@ -1,3 +1,4 @@
+import { publishChanges } from "../jobs/ImplementationLive";
 import { identifyTicketSector } from "../domain/ClientSectorReport";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
@@ -24,7 +25,7 @@ export async function readPortfolio() {
   return { config, row };
 }
 const members = () => prisma.user.findMany({
-  where: { active: true, approvalStatus: "APPROVED" }, select: { id: true, name: true, email: true, movideskOwnerName: true, permissions: true, role: true },
+  where: { active: true, approvalStatus: "APPROVED" }, select: { id: true, name: true, email: true, movideskOwnerName: true, permissions: true, role: true, updatedAt:true },
   orderBy: { name: "asc" },
 });
 const eligibleConsultant = (m: Awaited<ReturnType<typeof members>>[number]) =>
@@ -32,28 +33,51 @@ const eligibleConsultant = (m: Awaited<ReturnType<typeof members>>[number]) =>
 const eligibleLead = (user: Awaited<ReturnType<typeof members>>[number]) => user.role !== "ADMIN"
   && Array.isArray(user.permissions) && user.permissions.includes("implementation-lead") && !user.permissions.includes("implementation-consultant");
 
-export async function savePortfolio(user: Access, input: Portfolio) {
+export async function savePortfolio(user: Access, input: Portfolio & { enableLead?: {id:number; version:string} }) {
   const admin = user.role === "ADMIN";
   if (!admin && !user.permissions?.includes("implementation-lead")) reject("Acesso somente para leitura.", 403);
   const { config, row } = await readPortfolio();
   const all = await members();
   const assignable = all.filter(eligibleConsultant).map(m => m.id);
   const next = editPortfolio(config, input, admin, all.map(m => m.id), new Date(), assignable);
-  if (next.recipientId && next.recipientId !== config.recipientId && !all.some(m => m.id === next.recipientId && eligibleLead(m)))
+  const recipient = all.find(m=>m.id===next.recipientId);
+  const grant = input.enableLead;
+  if (grant && (!admin || !recipient || recipient.role==="ADMIN" || grant.id!==recipient.id ||
+      grant.version!==recipient.updatedAt.toISOString() || eligibleLead(recipient)))
+    reject("Conta ou perfil alterado. Atualize a Central e confira o destinatário.",409);
+  if (!grant && next.recipientId && (next.recipientId!==config.recipientId || (admin && input.recipientId!==undefined))
+      && (!recipient || !eligibleLead(recipient)))
     reject("O destinatário deve ter o perfil de liderança de Implantação ativo e aprovado.");
-  const data = { value: JSON.stringify(next), encrypted: false, updatedById: user.userId };
   const conflict = () => reject("Alteração simultânea. Atualize a página.", 409);
-  if (row) {
-    const result = await prisma.systemSetting.updateMany({ where: { key, value: row.value }, data });
-    if (!result.count) conflict();
-  } else {
-    try { await prisma.systemSetting.create({ data: { key, ...data } }); }
-    catch (e) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") conflict();
-      throw e;
+  const persist = async (db:Prisma.TransactionClient) => {
+    const data = { value: JSON.stringify(next), encrypted: false, updatedById: user.userId };
+    if (row) {
+      const result = await db.systemSetting.updateMany({ where: { key, value: row.value }, data });
+      if (!result.count) conflict();
+    } else {
+      try { await db.systemSetting.create({ data: { key, ...data } }); }
+      catch (e) {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") conflict();
+        throw e;
+      }
     }
-  }
+  };
+  if (grant && recipient) {
+    // Troca explícita de área e destinatário devem ser confirmados na mesma transação.
+    const permissions = ["implementation-lead", ...["knowledge","implementation-production"].filter(k=>
+      Array.isArray(recipient.permissions) && recipient.permissions.includes(k))];
+    if(config.recipientId===recipient.id)next.alertsSince=new Date().toISOString();
+    await prisma.$transaction(async tx=>{
+      const result=await tx.user.updateMany({where:{id:recipient.id,updatedAt:recipient.updatedAt,
+        active:true,approvalStatus:"APPROVED",role:{not:"ADMIN"}},data:{permissions}});
+      if(!result.count)conflict();
+      await persist(tx);
+      await tx.auditLog.create({data:{userId:user.userId,action:"IMPLEMENTATION_LEAD_ASSIGNED",
+        entity:"User",entityId:String(recipient.id),metadata:{permissions}}});
+    });
+  } else await persist(prisma);
   apply(next);
+  publishChanges();
 }
 
 const ticketSelect = {
@@ -155,7 +179,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
       department: identifyTicketSector({ ...t, actions: [] }).area?.label ?? null,
       lastMovement: new Date(Math.max(+t.createdDate, +(t.lastActionDate ?? 0), +(t.lastUpdate ?? 0), +(t.reopenedDate ?? 0))),
       reopened: t.reopenedDate ? coordinationDayKey(t.reopenedDate) : null,
-      status: t.status, urgency: t.urgency, category: t.category, open, solved, missing,
+      baseStatus:t.baseStatus,status: t.status, urgency: t.urgency, category: t.category, open, solved, missing,
       critical: open && /^(critic[ao]|critical)$/.test(norm(t.urgency)),
       created: coordinationDayKey(t.createdDate), completed: completed && coordinationDayKey(completed),
       hours: completed && completed >= t.createdDate ? (completed.getTime() - t.createdDate.getTime()) / 3600000 : null,
@@ -290,7 +314,7 @@ export async function portfolioData(user: Access, allowed: Portfolio, roster: Po
     select: taskSelect, orderBy: { azureCreatedAt: "desc" },
   }) : [];
   const tasks = linkProjectTasks(items, tickets, reporting, production);
-  const recipients = admin ? all.filter(eligibleLead).map(({ id, name }) => ({ id, name })) : [];
+  const recipients = admin ? all.filter(m=>m.role!=="ADMIN").map(m=>({id:m.id,name:m.name,email:m.email,lead:eligibleLead(m),version:m.updatedAt?.toISOString()})).sort((a,b)=>Number(b.lead)-Number(a.lead)) : [];
   const view = { config: allowed, productionProjects, users, tickets, tasks, production, recipients, today: coordinationDayKey(now), asOf: now };
   return { view, rows, items };
 }

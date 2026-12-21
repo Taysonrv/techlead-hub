@@ -601,3 +601,40 @@ test("avisos de produção dependem da permissão e da autoria, sem confundir o 
   const hits=await productionOpenings({...lead,permissions:["implementation-lead","implementation-production"]},setup(),new Date(0));
   assert.deepEqual(hits.map(t=>t.id),[233]);
 });
+
+test("acompanhamento acorda na publicação e respeita intervalo explícito",async()=>{
+  const live=await import("../src/jobs/ImplementationLive");
+  const c=new AbortController();
+  const before=live.currentRevision();
+  const waiting=live.waitForChanges(before,c.signal,500);
+  assert.equal(live.liveInterval(900000,"15"),900000);
+  assert.equal(live.liveInterval(900000),60000);
+  live.publishChanges();
+  const next=await waiting;
+  assert.notEqual(next,before);
+  assert.equal(await live.waitForChanges(before,c.signal),next);
+  const canceled=live.waitForChanges(next,c.signal);
+  c.abort();
+  assert.equal(await canceled,next);
+});
+
+test("o monitoramento considera um ciclo Movidesk bem-sucedido sem novos tickets",async t=>{
+  const {monitoring}=await import("../src/services/ImplementationPlan");
+  mock(t,prisma.systemSetting,"findUnique",null);
+  mock(t,prisma.importRun,"findFirst",{finishedAt:new Date("2026-12-21T14:07Z")});
+  mock(t,prisma.azureSyncRun,"findFirst",null);
+  const now=new Date("2026-12-21T19:07Z");
+  mock(t,prisma.auditLog,"findFirst",{createdAt:now});
+  assert.equal((await monitoring(lead)).movidesk,now);
+});
+
+test("a troca de área exige confirmação do administrador para a mesma conta e versão",async t=>{
+  const a=setup();
+  mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(a)});
+  const updatedAt=new Date();
+  mock(t,prisma.user,"findMany",[{...users[0],role:"ANALISTA",permissions:["tickets"],updatedAt}]);
+  const draft={...a,recipientId:7,enableLead:{id:7,version:updatedAt.toISOString()}};
+  await assert.rejects(savePortfolio(lead,draft),/perfil alterado/);
+  await assert.rejects(savePortfolio({...lead,role:"ADMIN"},{...draft,enableLead:{id:7,version:"antiga"}}),/perfil alterado/);
+  await assert.rejects(savePortfolio({...lead,role:"ADMIN"},{...draft,enableLead:{id:3,version:updatedAt.toISOString()}}),/perfil alterado/);
+});

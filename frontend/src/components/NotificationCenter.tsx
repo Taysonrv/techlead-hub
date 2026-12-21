@@ -344,8 +344,13 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
     void load();
     const interval = window.techLeadHub ? 30_000 : 60_000;
     const timer = window.setInterval(() => { if(window.techLeadHub || document.visibilityState!=="hidden") void load(); }, interval);
-    return () => window.clearInterval(timer);
-  }, [load]);
+    const refresh=()=>void load();
+    if(implementation)window.addEventListener("hub:implementation-refresh",refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("hub:implementation-refresh",refresh);
+    };
+  }, [load,implementation]);
 
   useEffect(() => {
     if (implementation) return;

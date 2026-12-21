@@ -1,9 +1,11 @@
+import { publishChanges } from "../jobs/ImplementationLive";
+import { BASELINE_COMPLETED_ACTION, INCREMENTAL_COMPLETED_ACTION } from "./MovideskService";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
-import { coordinationDateBoundary } from "../domain/CoordinationPeriod";
+import { coordinationDayKey, coordinationDateBoundary } from "../domain/CoordinationPeriod";
 import { canBrowseImplementation, reject, type Access } from "../domain/Implementation";
-import { implementationView } from "./ImplementationService";
+import { implementationView, readPortfolio } from "./ImplementationService";
 
 type View = Awaited<ReturnType<typeof implementationView>>;
 type Change = { at: string; by: number; owner: string; due: string; status: string; title: string };
@@ -76,9 +78,9 @@ export async function savePlan(user: Access, input: Record<string, unknown>) {
   const updated = changePlan(plan, user, input, view);
   const data = { value: JSON.stringify(updated), updatedById: user.userId, encrypted: false };
   if (previous) {
-    if ((await prisma.systemSetting.updateMany({ where: { key, value: previous }, data })).count === 1) return;
+    if ((await prisma.systemSetting.updateMany({ where: { key, value: previous }, data })).count === 1) return publishChanges();
   } else {
-    try { await prisma.systemSetting.create({ data: { key, ...data } }); return; }
+    try { await prisma.systemSetting.create({ data: { key, ...data } }); return publishChanges(); }
     catch (e) { if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e; }
   }
   reject("Outro usuário atualizou o plano. Recarregue a Central.", 409);
@@ -87,12 +89,18 @@ export async function savePlan(user: Access, input: Record<string, unknown>) {
 export async function monitoring(user: Access) {
   const manager = canWrite(user) || canBrowseImplementation(user);
   if (!manager && !user.permissions?.includes("implementation-consultant")) reject("Sem acesso.", 403);
-  const [stored, movidesk, azure] = await Promise.all([
+  const [stored, movidesk, azure, cycle, portfolio] = await Promise.all([
     manager ? readPlan() : null,
     prisma.importRun.findFirst({ where: { source: "MOVIDESK_API", status: "SUCCESS", finishedAt: { not: null } },
       select: { finishedAt: true }, orderBy: { finishedAt: "desc" } }),
     prisma.azureSyncRun.findFirst({ where: { status: "SUCCESS", finishedAt: { not: null } },
       select: { finishedAt: true }, orderBy: { finishedAt: "desc" } }),
+    // Uma consulta incremental sem chamados novos também é um ciclo bem-sucedido.
+    prisma.auditLog.findFirst({where:{action:{in:[BASELINE_COMPLETED_ACTION,INCREMENTAL_COMPLETED_ACTION]}},
+      orderBy:{createdAt:"desc"},select:{createdAt:true}}),
+    readPortfolio(),
   ]);
-  return { plan: stored?.plan ?? null, movidesk: movidesk?.finishedAt ?? null, azure: azure?.finishedAt ?? null };
+  const latest=cycle?.createdAt && (!movidesk?.finishedAt || cycle.createdAt>movidesk.finishedAt)
+    ? cycle.createdAt : movidesk?.finishedAt ?? null;
+  return { today:coordinationDayKey(new Date()), portfolioRevision:portfolio.config.revision, plan: stored?.plan ?? null, movidesk: latest, azure: azure?.finishedAt ?? null };
 }

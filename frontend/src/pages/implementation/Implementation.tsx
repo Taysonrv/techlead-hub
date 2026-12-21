@@ -1,5 +1,5 @@
 import { useLocation } from "react-router-dom";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
 import { BarChartRounded, DownloadOutlined, FolderOpenRounded, GroupsOutlined, AccessTimeRounded, CheckCircleOutlineRounded, SpeedRounded, ConfirmationNumberOutlined, WarningAmberRounded } from "@mui/icons-material";
 import { KpiCard } from "../../components/KpiCard";
@@ -13,7 +13,6 @@ import { useAuth } from "../../context/AuthContext";
 import { ProjectMonitor, SourceHealth } from "./ProjectMonitor";
 import { monitor, type Monitoring } from "./monitoring";
 import { ResultCharts } from "./ResultCharts";
-import { MonthlyResults } from "./MonthlyResults";
 import { ProjectEditor } from "./ProjectEditor";
 import { GridTable, RecordDrawer, TaskProgress, TitleCell } from "./Records";
 import { categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
@@ -33,40 +32,82 @@ export default function Implementation() {
   const [loadedKey, setLoadedKey] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const [retry,setRetry]=useState(0);
+  const [offline,setOffline]=useState(false);
+  const refresh=()=>setRetry(n=>n+1);
+  useEffect(()=>{
+    const controller = new AbortController();
+    const {signal}=controller;
+    let timer:number|undefined;
+    let after="";
+    let previous="";
+    let ready=false;
+    let reconnect=false;
     setLoading(true);
     setError("");
-    try {
-      const [res, monitoring] = await Promise.all([
-        api.get<Data>("/implementation", { signal }),
-        api.get<Monitoring>("/implementation/monitoring",{ signal }).catch(()=>null),
-      ]);
-      if (!signal?.aborted) { setData({...res.data, monitoring: monitoring?.data}); setLoadedKey(location.key); }
-    } catch (e) {
-      if (!signal?.aborted) {
-        setData(undefined);
-        setError(getApiErrorMessage(e, "Não foi possível carregar os projetos."));
-      }
-    } finally { if (!signal?.aborted) setLoading(false); }
-  }, [location.key]);
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [load, location.key]);
+    async function watch(){
+      if(signal.aborted || (ready && document.hidden))return;
+      let delay=750;
+      try{
+        // Uma única espera por tela. A revisão é capturada antes da leitura para
+        // não perder uma conclusão de sincronização durante a consulta.
+        const pulse=await api.get<{revision:string}>("/implementation/changes",{signal,params:{after},timeout:30000});
+        const revision=pulse.data.revision;
+        const status=(await api.get<Monitoring>("/implementation/monitoring",{signal})).data;
+        const marker=JSON.stringify([revision,status.movidesk,status.azure,status.plan?.revision,status.portfolioRevision,status.today]);
+        if(marker!==previous || reconnect){
+          const res=await api.get<Data>("/implementation",{signal});
+          if(signal.aborted)return;
+          if(ready && res.data.receivesAlerts)window.dispatchEvent(new Event("hub:implementation-refresh"));
+          setData({...res.data,monitoring:status});
+          setLoadedKey(location.key);
+          previous=marker;
+          ready=true;
+        }
+        if(signal.aborted)return;
+        after=revision;
+        reconnect=false;
+        setOffline(false);
+      } catch(e){
+        if(signal.aborted)return;
+        const status=(e as {response?:{status:number}}).response?.status;
+        if(!ready || status===401 || status===403){
+          setData(undefined);
+          setError(getApiErrorMessage(e,"Não foi possível carregar os projetos."));
+          return;
+        }
+        setOffline(true);
+        reconnect=true;
+        after="";
+        delay=5000;
+      } finally { if(!signal.aborted)setLoading(false); }
+      if(!signal.aborted && !document.hidden)timer=window.setTimeout(watch,delay);
+    }
+    const resume=()=>{if(!document.hidden) setRetry(n=>n+1);};
+    document.addEventListener("visibilitychange",resume);
+    void watch();
+    return ()=>{controller.abort();window.clearTimeout(timer);document.removeEventListener("visibilitychange",resume);};
+  },[location.key,retry,user?.id]);
   if (!user) return null;
-  if (error) return <Alert severity="error" action={<Button onClick={() => void load()}>Tentar novamente</Button>}>{error}</Alert>;
+  if (error) return <Alert severity="error" action={<Button onClick={refresh}>Tentar novamente</Button>}>{error}</Alert>;
   if (!data || loadedKey !== location.key) return <CircularProgress aria-label="Carregando projetos" />;
-  return <Workspace key={user.id+":"+location.key} data={data} busy={loading} refresh={() => void load()} user={user.id}
+  return <Workspace key={user.id+":"+location.key} data={data} busy={loading} refresh={refresh} offline={offline} user={user.id}
     admin={user.role === "ADMIN"} canEdit={user.role === "ADMIN" || !!user.permissions?.includes("implementation-lead")} />;
 }
 
-function Workspace({ data, busy, refresh, user, admin, canEdit }: {
-  data: Data; busy: boolean; refresh: () => void; user: number; admin: boolean; canEdit: boolean;
+function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
+  data: Data; busy: boolean; offline:boolean; refresh: () => void; user: number; admin: boolean; canEdit: boolean;
 }) {
-  const initial = { creator: 0, client: "", person: 0, scope: scopes[0], phase: "implementation", from: data.today.slice(0, 8) + "01", to: data.today };
+  const location = useLocation();
+  const initial = { includePrevious:false, creator: 0, client: "", person: 0, scope: scopes[0], phase: "implementation", from: data.today.slice(0, 8) + "01", to: data.today };
   const [filters, setFilters] = useState<Filter>(initial);
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState(location.hash.startsWith("#section-")?5:0);
+  useEffect(()=>{
+    if(location.hash.startsWith("#section-")){
+      const id=decodeURIComponent(location.hash.slice(1));
+      requestAnimationFrame(()=>document.getElementById(id)?.scrollIntoView({block:"center"}));
+    }
+  },[location.hash]);
   const [group, setGroup] = useState("Todos");
   const [query, setQuery] = useState("");
   const adjustmentsOnly = tab === adjustmentTab;
@@ -76,8 +117,8 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const [linkFilter, setLinkFilter] = useState("Todas");
   const [activeOnly, setActiveOnly] = useState(false);
   const [taskType, setTaskType] = useState("");
-  const [editor, setEditor] = useState<Project | "new" | "teams" | null>(null);
-  const location = useLocation();
+  const [draft, setDraft] = useState<{editor: Project | "new" | "teams"; data:Data} | null>(null);
+  const setEditor=(editor:Project | "new" | "teams" | null)=>setDraft(editor?{editor,data}:null);
   const [selection, setRecord] = useState<Ticket | Task | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [openedAlert, setOpenedAlert] = useState("");
@@ -111,7 +152,6 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
     }
   }, [data, busy, location.key, location.search, openedAlert]);
 
-  const [historyMode, setHistoryMode] = useState<"period"|"six"|"year"|null>(null);
   const { config, today, users } = data;
   const options = projectOptions(data, filters.phase);
   const creatorsInScope=new Set(data.tickets.filter(t=>t.phase===filters.phase).flatMap(t=>t.creators??[]));
@@ -131,7 +171,6 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   const update = (patch: Partial<Filter>) => {
     if (patch.phase && patch.phase !== filters.phase && (tab === 7 || tab === 9 || tab === 10)) setTab(0);
     setFilters({ ...filters, ...patch });
-    setHistoryMode(null);
     clearSearch();
   };
   const view = selectPortfolio(data, filters, user);
@@ -145,24 +184,17 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   };
   const record = selection && ("subject" in selection ? data.tickets : records).find(r=>r.id===selection.id && r.client===selection.client);
   const openRecord = (r: Task | Ticket) => setRecord(r);
-  const panel = <ProjectMonitor key={JSON.stringify([tab,filters.phase,filters.client,filters.person,filters.creator,filters.scope,filters.from,filters.to])}
+  const panel = <ProjectMonitor key={JSON.stringify([tab,filters.includePrevious,filters.phase,filters.client,filters.person,filters.creator,filters.scope,filters.from,filters.to])}
     {...{report,data,view,user,canEdit,refresh,tab,filters}} open={openRecord}
     navigate={(value,client)=>{update({client:client || ""});setTab(value);}} />;
   const score = results(solved);
   const active = summaries.filter(s => !s.p.pending && !s.p.live && (!s.p.start || s.p.start <= today));
   const flagged = summaries.filter(s => s.atRisk);
   const monthly = valid ? months(filters.from, filters.to, opened, solved) : [];
-  const mode = historyMode ?? (filters.from.slice(0,7)===filters.to.slice(0,7)?"six":"period");
-  const since = new Date(filters.to.slice(0,7)+"-01T12:00:00Z");
-  if(valid) since.setUTCMonth(since.getUTCMonth()-5);
-  const startSix = valid?since.toISOString().slice(0,10):"";
-  const chartFrom = mode==="year"?today.slice(0,4)+"-01-01":mode==="six"?(startSix<"2026-01-01"?"2026-01-01":startSix):filters.from;
-  const chartTo = mode==="year"?today:filters.to;
-  const chartView = mode!=="period" && valid ? selectPortfolio(data,{...filters,from:chartFrom,to:chartTo},user):null;
-  const chart = chartView ? months(chartFrom,chartTo,chartView.opened,chartView.solved):monthly;
   const source = adjustmentsOnly ? view.adjustments : group==="Abertos no período" ? opened : ["Resolvidos","SLA fora do prazo","Com tempo medido"].includes(group) ? solved : tickets;
   const matrix = categoryMatrix(tickets);
-  const statuses = adjustmentsOnly ? categoryMatrix(view.adjustments).statuses : matrix.statuses;
+  const sourceMatrix = categoryMatrix(source);
+  const statuses = sourceMatrix.statuses;
   const activeStatus = statuses.includes(ticketStatus) ? ticketStatus : "";
   const candidates = source.filter(t => (nature === "Todas" || t.adjustment === nature)
     && (!category || categoryOf(t) === category) && (!activeStatus || statusOf(t) === activeStatus) && matchesRecord(t, query));
@@ -189,7 +221,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   function download() {
-    const exported = tab === 1 || adjustmentsOnly ? rows : tickets;
+    const exported = tab === 1 || adjustmentsOnly ? rows : [...new Set([...tickets,...solved])];
     const linkedIds = new Set(exported.flatMap(t => t.tasks));
     const selectedIds = new Set(exported.map(t => t.id));
     const exportedTasks = tab === 3 ? work : tab === 1 || adjustmentsOnly ? data.tasks.filter(t => linkedIds.has(t.id)) : tasks;
@@ -235,10 +267,10 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
     filters.phase === "production"
       ? { title: "Em produção", value: summaries.length, subtitle: "Após a virada", info: "Clientes da carteira de produção selecionada.", onClick: () => setTab(5) }
       : { title: "Em implantação", value: active.length, subtitle: flagged.length ? `${flagged.length} em risco` : "Projetos ativos", info: "Projetos iniciados sem entrada efetiva em produção. Selecione para consultar os riscos.", accent: flagged.length ? colors.warning : colors.green, onClick: () => setTab(4) },
-    { title: "Em aberto", value: backlog.length, subtitle: "Saldo atual", info: "Atendimentos que continuam abertos, inclusive de meses anteriores.", accent: colors.info, onClick: () => inspect("Em aberto") },
+    { title: "Em aberto", value: backlog.length, subtitle: filters.includePrevious?"Inclui anteriores":"Do período", info: "Atendimentos do recorte que continuam abertos hoje.", accent: colors.info, onClick: () => inspect("Em aberto") },
     solvedCard,
     slaCard,
-    { title: "Críticos", value: backlog.filter(groups["Críticos"]).length, subtitle: "Ainda em aberto", info: "Atendimentos em aberto com urgência crítica.", accent: colors.error, onClick: () => inspect("Críticos") },
+    { title: "Críticos", value: backlog.filter(groups["Críticos"]).length, subtitle:"Ainda em aberto", info: "Atendimentos em aberto com urgência crítica.", accent: colors.error, onClick: () => inspect("Críticos") },
     { title: "Vencidos", value: backlog.filter(groups.Vencidos).length, subtitle: "Exclui SLA pausado", info: "Chamados abertos que ultrapassaram o prazo de solução.", accent: colors.warning, onClick: () => inspect("Vencidos") },
     { title: "Com o Suporte", value: backlog.filter(groups["Com o Suporte"]).length, subtitle: "Equipe atual", info: "Atendimentos abertos em uma equipe de Suporte.", accent: colors.cyan, onClick: () => inspect("Com o Suporte") },
     { title: "Desenvolvimento", value: backlog.filter(groups["Com Desenvolvimento"]).length, subtitle: "Com tarefa ativa", info: "Atendimentos em aberto com tarefa ativa vinculada.", accent: colors.purple, onClick: () => inspect("Com Desenvolvimento") },
@@ -246,7 +278,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
   return <Stack sx={{ minWidth: 0, width: "100%", gap: 1.75, containerType: "inline-size", "& > :first-of-type": { mb: 0 } }}>
     <ImplementationHeader localAuthor={tab===1||adjustmentsOnly} {...{ filters, options, people, data, admin, canEdit, busy, valid, update, refresh, download }}
       reset={() => update(initial)} edit={action=>{if(action==="new"){update({...initial,from:filters.from,to:filters.to});setTab(10);}setEditor(action);}} />
-    <SourceHealth data={data} />
+    <SourceHealth data={data} offline={offline} />
     {data.receivesAlerts===false && tab===10 && <Alert severity="info">Sua conta não recebe os avisos exclusivos. O administrador pode selecionar a liderança em Equipes.</Alert>}
     {busy && <LinearProgress />}
     {unavailable && <Alert severity="info" onClose={() => setUnavailable(false)}>O registro selecionado não está mais disponível na sua carteira.</Alert>}
@@ -278,7 +310,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         {panel}
         <ExecutiveSection compact title="Atendimentos por categoria e status" icon={<BarChartRounded />} accent={colors.green}
           subtitle={`${matrix.total} ${matrix.total === 1 ? "ticket único" : "tickets únicos"} · Selecione uma quantidade para abrir a lista.`}
-          action={<SectionInfo title="Inclui aberturas e soluções do período e pendências anteriores. Cada ticket conta uma vez." />}>
+          action={<SectionInfo title="Tickets pela data de abertura. Em Mais filtros, inclua também as pendências anteriores ao intervalo." />}>
           <GridTable numericSummary labels={["Categoria", ...matrix.statuses, "Total"]} rows={matrix.total ? [
             ...matrix.rows.map(r => ({ id: "cat-" + r.category, cells: [r.category,
               ...r.cells.map((n,i) => count(n, r.category, matrix.statuses[i])), count(r.total, r.category, "")] })),
@@ -298,7 +330,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
           ["Todas concluídas", "Nenhuma tarefa pendente", colors.green],
         ].map(([key, subtitle, accent]) => <KpiCard key={key} title={key} subtitle={subtitle} density="compact" accent={accent}
           value={candidates.filter(taskFilters[key]).length} active={linkFilter === key}
-          info="Cada atendimento conta uma vez, incluindo os fechados antes do período com tarefa ainda ativa. Evoluções sem natureza definida ficam em A classificar."
+          info="Cada atendimento conta uma vez. Use Mais filtros para incluir pendências anteriores. Evoluções sem natureza definida ficam em A classificar."
           onClick={() => setLinkFilter(linkFilter === key ? "Todas" : key)} />)}
       </KpiGrid>}
       {(tab === 1 || adjustmentsOnly || tab === 3) && <Paper variant="outlined" sx={{ ...row, p: 1.75, borderRadius: "var(--hub-radius-lg)",
@@ -306,7 +338,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         <TextField size="small" label="Buscar" placeholder="ID, cliente, autor, título ou versão" value={query} onChange={e => setQuery(e.target.value)} sx={{ flex: 1, minWidth: 245 }} />
         {adjustmentsOnly ? <TextField select size="small" label="Natureza" value={nature} sx={{ minWidth: 160 }} onChange={e => setNature(e.target.value)}>
           {["Todas", "Adequação", "Melhoria", "A classificar"].map(k => <MenuItem key={k} value={k}>{k}</MenuItem>)}
-        </TextField> : tab === 1 ? <TextField select size="small" label="Atendimentos" value={group} sx={{ minWidth: 190 }} onChange={e => setGroup(e.target.value)}>
+        </TextField> : tab === 1 ? <TextField select size="small" label="Atendimentos" value={group} sx={{ minWidth: 190 }} onChange={e => {setGroup(e.target.value);setCategory("");setTicketStatus("");}}>
           {Object.keys(groups).map(k => <MenuItem key={k} value={k}>{k}</MenuItem>)}
         </TextField> : <TextField select size="small" label="Tipo de tarefa" value={taskType || "*"} sx={{ minWidth: 180 }} onChange={e => setTaskType(e.target.value === "*" ? "" : e.target.value)}>
           <MenuItem value="*">Todos</MenuItem>{["Correção Clientes", "Evolução", "APOIO"].map(k => <MenuItem key={k} value={k}>{k}</MenuItem>)}
@@ -320,7 +352,7 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
         </TextField>}
         {tab === 1 && <TextField select size="small" label="Categoria" value={category || "*"} sx={{ minWidth: 150 }}
           onChange={e => setCategory(e.target.value === "*" ? "" : e.target.value)}>
-          <MenuItem value="*">Todas</MenuItem>{matrix.rows.map(r => <MenuItem key={r.category} value={r.category}>{r.category}</MenuItem>)}
+          <MenuItem value="*">Todas</MenuItem>{sourceMatrix.rows.map(r => <MenuItem key={r.category} value={r.category}>{r.category}</MenuItem>)}
         </TextField>}
         {tab !== 3 && <TextField select size="small" label="Status" value={activeStatus || "*"}
           sx={{ minWidth: 175 }} onChange={e => setTicketStatus(e.target.value === "*" ? "" : e.target.value)}>
@@ -384,13 +416,15 @@ function Workspace({ data, busy, refresh, user, admin, canEdit }: {
           <KpiCard icon={<AccessTimeRounded />} onClick={()=>inspect("Com tempo medido")} title="Tempo médio" value={score.average} subtitle={score.timed===1?"1 medição":`${score.timed} medições`} accent={colors.cyan} info="Tempo corrido entre a abertura e a solução ou o fechamento." />
           <KpiCard icon={<SpeedRounded />} accent={score.percent===null?colors.info:score.percent>=97?colors.green:colors.warning} {...slaCard} info="Selecione para investigar soluções fora do prazo. O SLA considera apenas tickets com medição." onClick={() => inspect("SLA fora do prazo")} />
         </KpiGrid>
-        <MonthlyResults rows={chart} from={chartFrom} to={chartTo} mode={mode}
-          toggle={setHistoryMode} drill={(name,from,to)=>inspect(name,{from,to})}/>
+        <ResultCharts view={view} from={filters.from} to={filters.to} rows={monthly}
+          earlier={!!filters.includePrevious} onClient={client => inspect("Em aberto", {client})}
+          drill={(name,from,to)=>inspect(name,{from,to})}
+          category={label=>{inspect("Abertos no período");setCategory(label);}}
+          status={label=>inspect(label)} />
         {panel}
-        <ResultCharts view={view} from={filters.from} to={filters.to} onClient={client => inspect("Em aberto", {client})} />
       </Stack>}
     </>}
-    {editor && <ProjectEditor config={config} recipients={data.recipients ?? []} users={users.filter(u => u.id > 0)} selected={editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
+    {draft && <ProjectEditor config={draft.data.config} recipients={draft.data.recipients ?? []} users={draft.data.users.filter(u => u.id > 0)} selected={draft.editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
     {record && <RecordDrawer key={("subject" in record?"t":"a")+record.id} record={record} select={setRecord} users={users} tasks={records} tickets={data.tickets} />}
   </Stack>;
 }

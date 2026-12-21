@@ -9,7 +9,7 @@ export function meetingSheets(data: Data, filter: Filter, view: View, report: Re
     { name:"Resumo", headers:["Carteira","Visão","Período","Aberturas","Soluções","Saldo","Em aberto","Críticos","Vencidos"],
       rows:[[filter.phase==="implementation" ? "Implantação":"Produção",filter.scope,formatDate(filter.from)+" a "+formatDate(filter.to),view.opened.length,view.solved.length,
         view.opened.length-view.solved.length,view.backlog.length,view.backlog.filter(t=>t.critical).length,view.backlog.filter(t=>t.overdue).length]] },
-    { name:"Comparativo",headers:["Janela até "+formatDate(filter.to),"Aberturas","Soluções","Saldo"],rows:report.weekly.map((w,i)=>[i?"7 dias anteriores":"Últimos 7 dias",w.opened,w.solved,w.balance]) },
+    { name:"Comparativo",headers:["Janela até "+formatDate(filter.to),"Aberturas","Soluções","Saldo"],rows:report.weekly.map(w=>[formatDate(w.from)+" a "+formatDate(w.to),w.opened,w.solved,w.balance]) },
     { name:"Projetos",headers:["Projeto","Situação","Virada","Abertos","Bloqueios","Riscos","Impedimento","Próximos passos"],
       rows:report.projects.map(r=>[short(r.p.client),r.level,formatDate(r.p.live||r.p.forecast),r.rows.length,r.blocked,r.reasons.join(", "),r.p.blocker,r.p.notes]) },
     { name:"Compromissos",headers:["Projeto","Ação ou evidência","Responsável","Prazo","Situação","Ticket","Tarefa","Versão"],

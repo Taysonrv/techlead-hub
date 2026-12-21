@@ -18,16 +18,16 @@ const flex = {display:"flex",alignItems:"center",gap:1,flexWrap:"wrap"} as const
 const wrap = {minWidth:155,maxWidth:275,whiteSpace:"normal",overflowWrap:"anywhere"} as const;
 const severity = (s:string) => s==="Crítico" ? "error" : s==="Atenção" ? "warning" : s==="Normal" ? "success" : "default";
 
-export function SourceHealth({ data }: {data: Data}) {
+export function SourceHealth({ data,offline }: {data: Data;offline:boolean}) {
   const m = data.monitoring;
   if (!m) return <Alert severity="warning">Não foi possível verificar as fontes e o plano de ação. Atualize a Central.</Alert>;
   const stale = (date:string|null) => !date || Date.parse(data.asOf)-Date.parse(date) > (m.plan?.rules.staleMinutes ?? 120)*60000;
   const old = stale(m.movidesk)||stale(m.azure);
   const format = (date:string|null) => date ? new Date(date).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"}) : "sem registro";
-  return <Box sx={{...flex, color: old?"warning.main":"text.secondary"}}>
-    <Typography variant="caption" sx={{fontWeight:700}}>{old?"Confira a sincronização":"Última sincronização concluída"}</Typography>
+  return <Box sx={{...flex, color: offline || old?"warning.main":"text.secondary"}}>
+    <Typography variant="caption" sx={{fontWeight:700}}>{offline?"Reconectando · últimos dados disponíveis":old?"Fonte sem atualização recente":"Atualização automática"}</Typography>
     <Typography variant="caption">Movidesk · {format(m.movidesk)}　 Azure · {format(m.azure)}</Typography>
-    <SectionInfo title="Horários de Brasília. Atualizar consulta o banco do Hub. Uma fonte sem registro ou acima do limite pode estar desatualizada." />
+    <SectionInfo title="Horários de Brasília. O painel acompanha cada sincronização concluída. Atualizar consulta a base do Hub. O tempo de resposta depende das APIs e dos limites configurados." />
   </Box>;
 }
 
@@ -53,7 +53,6 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
   }
   const selectList = (title:string,rows:Ticket[]) => <Button key={title} size="small" variant="outlined" disabled={!rows.length}
     onClick={()=>setList({title,rows})}>{title} · {rows.length}</Button>;
-  const [week,prior] = report.weekly;
   return <>
     {tab===0 && <ExecutiveSection compact title={implementation?"Saúde dos projetos":"Acompanhamento da produção"} icon={<FlagOutlined />}
       subtitle={implementation?"Situação atual dos projetos selecionados. Selecione o nome para ver as entregas.":"Atendimentos após a entrada em produção."}
@@ -112,17 +111,17 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
       <Box sx={{...flex,mt:1.5}}>{selectList("Sem tarefa",view.backlog.filter(t=>!t.taskLinks.length))}{selectList("Em desenvolvimento",view.backlog.filter(t=>t.development))}</Box>
     </ExecutiveSection>}
     {tab===9 && data.production && <ExecutiveSection compact title="Estabilização pós-go-live"
-      subtitle="Dias corridos desde a entrada efetiva, limitados a hoje. A janela substitui o período geral. Selecione Produção para escolher um cliente."
+      subtitle="Dias corridos após a virada, limitados ao período geral. Selecione Produção para escolher um cliente."
       action={<TextField select size="small" label="Janela" value={days} onChange={e=>setDays(Number(e.target.value))} sx={{minWidth:145}}>
         {[7,15,30,60,90].map(n=><MenuItem key={n} value={n}>{n} dias</MenuItem>)}
       </TextField>}>
-      <GridTable labels={["Cliente","Virada","Até","Abertos na janela","Ainda abertos","Críticos atuais","Dúvidas / treinamento","Correções ativas","Suporte","Recorrência por setor e categoria"]}
-        rows={stabilization(data,filters,user,days,selectPortfolio).map(r=>({id:r.p.client,cells:[short(r.p.client),formatDate(r.p.live),formatDate(r.to),r.count,r.open,r.critical,r.training,r.corrections,r.support,<Box key="top" sx={wrap}>{r.top}</Box>]}))}/>
+      <GridTable labels={["Cliente","Virada","De","Até","Abertos na janela","Ainda abertos","Críticos atuais","Dúvidas / treinamento","Correções ativas","Suporte","Recorrência por setor e categoria"]}
+        rows={stabilization(data,filters,user,days,selectPortfolio).map(r=>({id:r.p.client,cells:[short(r.p.client),formatDate(r.p.live),formatDate(r.from),formatDate(r.to),r.count,r.open,r.critical,r.training,r.corrections,r.support,<Box key="top" sx={wrap}>{r.top}</Box>]}))}/>
     </ExecutiveSection>}
     {tab===5 && <ExecutiveSection compact title="Movimento e pendências" icon={<InsightsOutlined />}
-      subtitle={"Duas janelas consecutivas de sete dias até "+formatDate(filters.to)+". O saldo é a diferença entre aberturas e soluções."}
+      subtitle={"Até 14 dias dentro do período selecionado, com término em "+formatDate(filters.to)+". O saldo é a diferença entre aberturas e soluções."}
       action={<Button variant="outlined" onClick={()=>setMeeting(true)}>Relatório da reunião</Button>}>
-      <GridTable numericSummary labels={["Período","Aberturas","Soluções","Saldo"]} rows={[week,prior].map((w,i)=>({id:i,cells:[i?"7 dias anteriores":"Últimos 7 dias",w.opened,w.solved,w.balance]}))}/>
+      <GridTable numericSummary labels={["Período","Aberturas","Soluções","Saldo"]} rows={report.weekly.map((w,i)=>({id:i,cells:[formatDate(w.from)+" a "+formatDate(w.to),w.opened,w.solved,w.balance]}))}/>
       <Stack spacing={1} sx={{mt:1.5}}>
         <Typography variant="subtitle2">Idade dos atendimentos em aberto</Typography>
         <Box sx={flex}>{["Até 7 dias","8 a 15 dias","16 a 30 dias","Mais de 30 dias"].map((label,i)=><Chip key={label} label={label+" · "+report.ages[i]} size="small"/>)}</Box>

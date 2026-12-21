@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Box, Button, Chip, Collapse, IconButton, MenuItem, Paper, Stack, TextField, Tooltip } from "@mui/material";
+import { Box, Button, Chip, Collapse, FormControlLabel, Switch, IconButton, MenuItem, Paper, Stack, TextField, Tooltip } from "@mui/material";
 import { AddRounded, DownloadOutlined, ExpandLessRounded, ExpandMoreRounded, FilterAltOffOutlined, GroupsOutlined, RefreshOutlined, TuneRounded } from "@mui/icons-material";
 import { ClientPeriodFilter } from "../../components/ClientPeriodFilter";
 import { PageHeader } from "../../components/PageHeader";
@@ -57,7 +57,7 @@ export function ImplementationHeader({ localAuthor, filters, options, people, da
           <MenuItem value="*">Todos os projetos</MenuItem>{options.map(p => <MenuItem key={p.client} value={p.client}>{short(p.client)}{p.pending && " · A confirmar"}</MenuItem>)}
         </TextField>
         <ClientPeriodFilter title="Implantação" global selected={period} general={period} reference={reference}
-          minDate="2026-01-01" hint="Filtra aberturas e soluções. As pendências atuais incluem meses anteriores."
+          minDate="2026-01-01" hint="A lista usa a abertura. Resolvidos e SLA usam a solução. Tarefas usam a criação ou conclusão."
           onApply={range => { if (range) update({ from: range.startDate, to: range.endDate }); }} />
         <Stack direction="row" sx={{ alignItems: "center", gap: .5, flexWrap: "wrap" }}>
           <Button variant="outlined" startIcon={<TuneRounded />} endIcon={expanded ? <ExpandLessRounded /> : <ExpandMoreRounded />}
@@ -65,11 +65,12 @@ export function ImplementationHeader({ localAuthor, filters, options, people, da
             {expanded ? "Menos filtros" : "Mais filtros"}
           </Button>
           <Tooltip title="Limpar filtros"><IconButton aria-label="Limpar filtros" onClick={() => { reset(); setExpanded(false); }}><FilterAltOffOutlined fontSize="small" /></IconButton></Tooltip>
-          <SectionInfo title={guidance[filters.scope] + " O período filtra aberturas e soluções. As pendências incluem meses anteriores."} />
+          <SectionInfo title={guidance[filters.scope] + " O período filtra aberturas e soluções. Em Mais filtros, escolha se deseja incluir pendências anteriores."} />
         </Stack>
       </Box>
       <Collapse in={expanded} id={advancedId}>
         <Box sx={{ display: "grid", gap: 1.5, pt: 2, gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,230px),1fr))" }}>
+          <FormControlLabel sx={{m:0}} label="Incluir chamados anteriores ainda pendentes ou resolvidos no período e tarefas anteriores ativas" control={<Switch checked={!!filters.includePrevious} onChange={e=>update({includePrevious:e.target.checked})}/>}/>
           <TextField select label="Visão" size="small" value={filters.scope} onChange={e => update({ scope: e.target.value, creator: 0, person: 0 })}>
             {scopes.map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}
           </TextField>
@@ -82,7 +83,8 @@ export function ImplementationHeader({ localAuthor, filters, options, people, da
           </TextField>
         </Box>
       </Collapse>
-      {!expanded && (activeScope || !!filters.person || (!localAuthor && !!filters.creator)) && <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", mt: 1.5 }}>
+      {!expanded && (filters.includePrevious || activeScope || !!filters.person || (!localAuthor && !!filters.creator)) && <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", mt: 1.5 }}>
+        {filters.includePrevious && <Chip label="Inclui anteriores" size="small" onDelete={()=>update({includePrevious:false})}/>}
         {activeScope && <Chip size="small" label={filters.scope} onDelete={() => update({ scope: scopes[0] })} />}
         {!localAuthor && !!filters.creator && <Chip size="small" label={"Criado por · "+(author?.name||"Consultor")} onDelete={()=>update({creator:0})} />}
         {!!filters.person && <Chip size="small" label={person?.name || "Participante indisponível"} onDelete={() => update({ creator: 0, person: 0 })} />}

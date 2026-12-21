@@ -17,13 +17,14 @@ A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Adm
 - Os perfis de Implantação utilizam uma área própria, com perfil pessoal e chat do Hub. A API restringe o acesso às rotinas gerais e à resolução de contextos de incidentes. O chat mantém as permissões de participação das conversas. Revise os grupos existentes ao mudar um usuário de área.
 - O servidor guarda a configuração no registro `implementation.simer.v1` de `SystemSetting`. O controle de revisão impede a substituição silenciosa de modificações simultâneas. Após conflito, atualize a Central e reaplique o ajuste. Outros processos consultam as alterações em até um minuto enquanto o banco está acessível.
 - A previsão não muda a carteira. A entrada efetiva separa tickets pela criação no Movidesk e tasks pela criação no Azure a partir da meia-noite de Brasília. Registros anteriores à virada permanecem na Implantação. Ajustes na data efetiva afetam também os filtros de carteira do Suporte, mantendo suas regras de responsabilidade. A virada da COMAG é fixa.
+- A Central visível acompanha os ciclos concluídos e verifica mudanças na base compartilhada a cada 20 segundos. Com os agendadores ativos e sem intervalo explícito, a cadência durante a consulta passa a um minuto, respeitando execuções em andamento e limites das APIs. Ao sair da tela, o Hub retoma os intervalos habituais. Um ciclo incremental bem-sucedido sem novos chamados também atualiza o horário do Movidesk.
 - **Atualizar** relê o banco local. Os resultados dependem das últimas sincronizações de Movidesk e Azure e do enriquecimento dos históricos. As datas apresentadas na Central seguem Brasília. As regras de importação existentes iniciam em janeiro de 2026.
 
 ## Equipe e acompanhamento
 
 - Em **Equipes → Importar equipe · JSON**, a administração pode carregar a lista privada de participantes, revisar os nomes e salvar. O arquivo contém `formato` igual a `hub-equipe-v1` e uma lista `equipe` com `name`, `email`, `owner` (nome exato no Movidesk), `client` (nome do projeto ou vazio para a carteira) e `goLive` (verdadeiro limita a participação à etapa Virada). Uma nova importação substitui a lista após confirmação. Não inclua dados pessoais no repositório.
 - Quando o campo de responsável fica vazio, o Hub procura o usuário ativo pelo e-mail e usa o nome vinculado no Movidesk ou o nome da lista. A correspondência dos atendimentos é pelo nome completo, ignorando caixa e acentos. A lista não cria usuários e não concede permissões. Os e-mails ficam restritos ao administrador na Central.
-- Na **Visão geral**, a tabela cruza a categoria e o status atual do Movidesk. A contagem inclui tickets únicos abertos ou solucionados no período e pendências anteriores. Selecione uma célula ou total para consultar os atendimentos correspondentes.
+- Na **Visão geral**, a tabela cruza a categoria e o status atual do Movidesk. A contagem padrão usa a data de abertura. Em **Mais filtros**, é possível incluir pendências e soluções de chamados anteriores. Selecione uma célula ou total para consultar os atendimentos correspondentes.
 - Em **Atendimentos** ou **Adequações e melhorias**, **CSV para Monday** gera uma tabela com uma linha por ticket filtrado. Na importação, use **Item** como nome e **ID Movidesk** como identificador para conferir duplicidades. Datas em AAAA-MM-DD. O Hub não envia dados ao Monday automaticamente.
 - A DEX SEEDS também aceita DEX como nome exato. Na primeira sincronização após a atualização, o Movidesk recupera o histórico desse cliente. Uma previsão sem ano não confirma uma entrada em produção.
 
@@ -38,7 +39,7 @@ O aviso de mapeamento parcial aparece em **Consultores**. A aba **Riscos e quali
 - **Equipe** conta cada ticket uma vez se houve vínculo da equipe atual ou anterior, ou participação de um integrante pela criação, responsabilidade ou ação. A identificação usa o responsável vinculado no Movidesk ou o nome do usuário se não houver vínculo. Acentos e caixa são ignorados. As participações individuais não devem ser somadas para obter o total.
 - **Compartilhados** exige participação da Implantação e equipe atual de Suporte ou task ativa vinculada. **Minha operação** usa o responsável atual vinculado ao projeto.
 - **Tasks** mostra Correção Clientes, Evolução e APOIO do cliente e da fase selecionada. Os vínculos usam o número da task ou os IDs de ticket, sem expor outros clientes. Fora da visão geral da carteira, entram apenas tasks vinculadas a tickets do recorte.
-- O período filtra aberturas e soluções separadamente. O saldo em aberto é atual, inclusive pendências antigas. O tempo médio considera horas corridas até solução ou fechamento, com duração válida. O SLA usa finalizados com data e resultado reconhecido do Movidesk. Um traço indica ausência de medição. A comparação anual na tabela não altera o período dos demais indicadores.
+- O período filtra aberturas e soluções separadamente. O saldo mostra quais chamados do recorte continuam em aberto. As tarefas entram pela criação ou conclusão no intervalo. A opção de incluir anteriores também considera tarefas anteriores ainda ativas. O tempo médio considera horas corridas até solução ou fechamento, com duração válida. O SLA usa finalizados com data e resultado reconhecido do Movidesk. Um traço indica ausência de medição.
 - Alertas na Central destacam impedimentos, previsão ultrapassada, chamados críticos ou vencidos e tasks bloqueadas. O vencimento considera o prazo de solução ou o prazo geral na ausência dele, exceto SLA pausado. Nenhum alerta é enviado externamente.
 - O CSV inclui resumo dos projetos, evolução do período, tickets e tasks. A busca local filtra a respectiva lista na aba ativa. O arquivo contém dados dos clientes autorizados e deve ser compartilhado apenas com destinatários autorizados.
 
@@ -54,16 +55,16 @@ A categoria explícita de Adequação ou Melhoria do Movidesk tem prioridade. Na
 
 ## Gráficos de Resultados
 
-Os filtros da Central se aplicam aos gráficos. Períodos de até 45 dias mostram cada dia. Para comparar meses, escolha **Últimos 6 meses** ou **Este ano**.
+Os filtros da Central se aplicam aos gráficos. Períodos de até 45 dias mostram cada dia. Para comparar meses, escolha **Este semestre** ou **Este ano**.
 
 - O fluxo de atendimentos usa a data de abertura e a data de solução do Movidesk separadamente. Um atendimento aberto antes do período pode contar como resolvido no período.
 - Correções contam tarefas únicas do Azure pela criação e pela conclusão registrada. Adequações e melhorias contam aberturas de tickets, mesmo sem tarefa.
 - O SLA de solução considera apenas resolvidos com medição. Lacunas indicam falta de medição.
-- Pendências atuais incluem os chamados ainda abertos de períodos anteriores. Selecione um cliente para investigar os vencidos.
+- Pendências anteriores só entram quando a opção correspondente está marcada. Selecione um cliente para investigar os vencidos.
 
 ## Alertas exclusivos da liderança
 
-1. Confirme que a conta está ativa, aprovada e usa a área **Implantação · liderança de toda a carteira SIMER**.
+1. Confirme que a conta está ativa, aprovada e não é administradora. Pesquise por nome ou e-mail. Se a pessoa ainda não usa a liderança de Implantação, confira o aviso e confirme a troca de área somente se puder substituir o acesso às rotinas gerais. A confirmação preserva acesso à produção e ao conhecimento quando já concedidos. Após a troca, faça novo login.
 2. Como administrador, abra **Gestão → Central de Implantação → Equipes → Destinatário exclusivo dos alertas**, selecione a conta e clique em **Salvar**. A escolha é única. Trocar a conta inicia uma nova janela de acompanhamento.
 3. Na conta escolhida, use o sino para consultar os avisos e ajustar as preferências. Para receber avisos do Windows, mantenha o Hub Desktop em execução, inclusive na bandeja, e permita as notificações do aplicativo.
 
@@ -81,7 +82,7 @@ Compare um cliente no Movidesk com a Central. Confira um chamado transferido de 
 - **Consultores com conta no Hub** permite à liderança vincular contas aprovadas com perfil de consultor, liberando a consulta ao projeto. **Consultores pelo nome no Movidesk** serve apenas para identificar pessoas nos indicadores. Use o nome completo. A correspondência ignora caixa, acentuação e espaços repetidos. Se duas pessoas tiverem o mesmo nome, confirme o vínculo antes de atribuir autoria.
 - **Criado por** usa o autor da abertura no Movidesk. Em **Consultores**, clique em **Criados no período** para ver apenas essas aberturas. Participações consideram também ações, atribuições e histórico do projeto. Uma alteração posterior de responsável não muda o autor.
 - A busca com **Ctrl+K** aceita cliente, título e número com ou sem #. A administração e a coordenação encontram a Implantação no menu principal. A área da liderança e dos consultores tem busca restrita aos seus próprios projetos e às carteiras permitidas. Um vínculo compartilhado dá acesso ao andamento da tarefa, preservando os detalhes do outro cliente.
-- Em **Resultados**, cada barra de **Evolução mensal** abre os registros do mês. Quando o filtro abrange apenas um mês, o gráfico compara os últimos seis meses até a data final. O seletor do gráfico permite restringir a comparação ao período do painel ou ao ano atual. Os cartões seguem sempre o período do painel. O saldo do fluxo difere do estoque em aberto.
+- Em **Resultados**, as barras de aberturas e soluções abrem os chamados do dia ou do mês selecionado. Os gráficos respeitam o período geral sem ampliar o intervalo. A diferença entre os volumes não representa o total em aberto.
 
 A carteira reconhece COOPERMUTUM e a grafia COPERMUTUM como um único cliente. Ao atualizar uma carteira anterior sem o cliente, a Central inclui o projeto e aproveita a previsão completa da escala SIMER, se disponível. A frente AGROSYS continua somente no planejamento. A inclusão não concede acesso a consultores nem confirma a entrada em produção.
 

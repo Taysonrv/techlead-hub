@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { selectPortfolio, months, results, csv } from "../src/pages/implementation/portfolio.ts";
 
-const filters = { from: "2026-11-01", to: "2026-12-17", phase: "implementation", person: 0, client: "", scope: "Carteira" };
+const filters = { includePrevious:true, from: "2026-11-01", to: "2026-12-17", phase: "implementation", person: 0, client: "", scope: "Carteira" };
 const base = { client: "CAMP", phase: "implementation", created: "2026-10-10", participants: [1], assigned: [], team: true };
 const data = {
   today: filters.to, config: { projects: [{ client: "CAMP", forecast: "2026-12-01", consultants: [1] }] },
@@ -184,4 +184,26 @@ test("Criado por filtra a carteira pelo autor, não por responsável ou particip
   assert.deepEqual(view.opened.map(t=>t.id),[10]);
   assert.deepEqual(view.tasks.map(t=>t.id),[32]);
   assert.deepEqual(view.backlog.map(t=>t.id),[10]);
+});
+
+test("período do Dashboard separa aberturas, soluções e tarefas sem trazer meses fora da seleção",async()=>{
+  const {groups,implementationSeries}=await import("../src/pages/implementation/portfolio.ts");
+  const {weekly}=await import("../src/pages/implementation/monitoring.ts");
+  const input={...data,tickets:[...data.tickets,
+    {...base,id:22,created:"2026-12-11",open:true,baseStatus:"Stopped"},
+    {...base,id:23,created:"2026-12-12",open:true,development:true,adjustment:"Melhoria"}],
+    tasks:[...data.tasks,{...base,id:21,type:"Correção Clientes",state:"Concluído",linked:[2],completed:"2026-12-11"},{...base,id:22,active:true,linked:[22],created:"2026-12-12"}]};
+  const period={...filters,from:"2026-12-11",to:"2026-12-11",includePrevious:false};
+  const view=selectPortfolio(input,period,1);
+  assert.deepEqual(view.tickets.map(t=>t.id),[22]);
+  assert.deepEqual(view.solved.map(t=>t.id),[2]);
+  assert.deepEqual(view.tasks.map(t=>t.id),[21]);
+  assert.equal(view.backlog.filter(groups.Parados).length,1);
+  const {points}=implementationSeries(period.from,period.to,view);
+  assert.deepEqual(points.map(p=>[p.opened,p.solved]),[[1,1]]);
+  assert.deepEqual(weekly(view.matching,period.to,period.from).map(w=>w.opened),[1]);
+  const extended=selectPortfolio(input,{...period,includePrevious:true},1);
+  assert.deepEqual(extended.tickets.map(t=>t.id),[1,2,22]);
+  assert.equal(extended.adjustments.length,0);
+  assert.deepEqual(extended.tasks.map(t=>t.id),[10,11,21]);
 });
