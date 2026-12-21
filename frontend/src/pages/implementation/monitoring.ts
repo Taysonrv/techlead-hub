@@ -56,11 +56,11 @@ export function monitor(data: Data, view: View, filter: Filter) {
   const now = Date.parse(data.asOf);
   const idle = view.backlog.filter(t => !t.paused && t.lastMovement && now-Date.parse(t.lastMovement) >= rules.idleHours*3600000);
   const due = view.backlog.filter(t => !t.paused && t.due && Date.parse(t.due)>now && Date.parse(t.due)-now <= rules.slaHours*3600000);
-  const ages = [0,0,0,0];
+  const ageRows: Ticket[][] = [[],[],[],[]];
   const sectors = new Map<string, number>();
   for (const t of view.backlog) {
     const age = dayDiff(data.today,t.created);
-    ages[age<8 ? 0 : age<16 ? 1 : age<31 ? 2 : 3]++;
+    ageRows[age<8 ? 0 : age<16 ? 1 : age<31 ? 2 : 3].push(t);
     const sector = t.department || "Sem setor";
     sectors.set(sector,(sectors.get(sector) ?? 0)+1);
   }
@@ -69,7 +69,7 @@ export function monitor(data: Data, view: View, filter: Filter) {
     team: data.users.filter(u=>s.p.consultants.includes(u.id) || u.rosterProjects?.includes(s.p.client)).map(u=>u.name),
     projectTasks: view.tasks.filter(t => t.client === s.p.client) }));
   const selected = filter.phase === "production" ? [] : entries.filter(e => projects.some(s => s.p.client === e.client));
-  return { projects, weekly: weekly(view.matching,filter.to,filter.from), rules, idle, due, ages, sectors, reopened, selected };
+  return { projects, weekly: weekly(view.matching,filter.to,filter.from), rules, idle, due, ageRows, ages: ageRows.map(rows=>rows.length), sectors, reopened, selected };
 }
 export type Report = ReturnType<typeof monitor>;
 
@@ -88,9 +88,10 @@ export function stabilization(data: Data, f: Filter, user: number, days: number,
       if (label) issues.set(label,(issues.get(label) ?? 0)+1);
     }
     const top = [...issues].filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1])[0];
-    const corrections = scope.tasks.filter(t => /corre/i.test(t.type) && t.active && t.created >= from && t.created <= to).length;
-    return {p, from, to, count: rows.length, open: rows.filter(t=>t.open).length, critical: rows.filter(t=>t.critical).length,
-      training: rows.filter(t=>/d[uú]vida|treinamento/i.test(t.category ?? "")).length, corrections,
+    const correctionRows = scope.tasks.filter(t => /corre/i.test(t.type) && t.active && t.created >= from && t.created <= to);
+    const trainingRows = rows.filter(t=>/d[uú]vida|treinamento/i.test(t.category ?? ""));
+    return {p, from, to, rows, trainingRows, correctionRows, count: rows.length, open: rows.filter(t=>t.open).length, critical: rows.filter(t=>t.critical).length,
+      training: trainingRows.length, corrections: correctionRows.length,
       support: rows.filter(t=>t.support && t.open).length, top: top ? top[0]+" ("+top[1]+")" : "—" };
   }).filter(s=>s.from<=s.to);
 }

@@ -8,7 +8,6 @@ import { adjustmentOf, azureNature, movideskLink } from "../domain/Implementatio
 import { AZURE_PRODUCTIVITY_TYPES } from "../domain/AzureProductivityRules";
 import { normalizeOperationalText as norm } from "../domain/OperationalLifecycleRules";
 import { hasQualityField, qualityTaskActive, qualityTaskCompleted, qualityTicketFinalized, qualityTicketOpen } from "../domain/OperationalQualityEvidence";
-import { classifyLeadershipSla } from "../domain/TechnicalLeadershipRules";
 import { coordinationDateBoundary, coordinationDayKey } from "../domain/CoordinationPeriod";
 
 const key = "implementation.simer.v1";
@@ -84,7 +83,7 @@ const ticketSelect = {
   businessArea: true, department: true, reopenedDate: true, lastUpdate: true, lastActionDate: true, createdAt: true, movideskId: true, ticketType: true, client: true, subject: true, owner: true, ownerTeam: true, createdBy: true,
   category: true, cause: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
   status: true, baseStatus: true, urgency: true, createdDate: true, resolvedDate: true, closedDate: true,
-  dueDate: true, slaSolutionDueDate: true, slaPaused: true, solutionSlaIndicator: true, taskNumber: true,
+  dueDate: true, slaSolutionDueDate: true, slaPaused: true, taskNumber: true,
   taskType: true, taskStatus: true, deliveredVersion: true,
   ownerHistories: { select: { ownerName: true, ownerTeam: true } },
   actions: { where: { isDeleted: false }, select: { createdByName: true } },
@@ -143,6 +142,18 @@ export function ticketProject(t: Pick<Row, "ticketType"|"client"|"subject"|"crea
   if (!byTitle && !/\bsimer\b/.test(product)) return null;
   return { project, phase, byTitle };
 }
+// Mesma base do Dashboard. O fechamento pode contar como solução, mas não mede SLA.
+function solutionSla(t: Row, solved: boolean, due: Date | null) {
+  if (!solved) return { sla: "unmeasured", slaReason: "Sem solução final" };
+  if (["adequacao", "solicitacao", "solicitacao de servico"].includes(norm(t.category)))
+    return { sla: "excluded", slaReason: "Categoria fora do SLA de solução" };
+  if (!t.resolvedDate || !Number.isFinite(+t.resolvedDate) || t.resolvedDate < t.createdDate)
+    return { sla: "unmeasured", slaReason: "Resolução ausente ou inválida" };
+  if (!due || !Number.isFinite(+due))
+    return { sla: "unmeasured", slaReason: "Prazo de solução ausente ou inválido" };
+  return { sla: t.resolvedDate <= due ? "within" : "outside", slaReason: "Horário da resolução comparado ao prazo" };
+}
+
 export function projectTickets(rows: Row[], config: Portfolio, users: Member[], production: boolean, now: Date) {
   const teams = new Set(config.teams.map(nameKey));
   const projects = new Map(config.projects.map(p => [p.client, p]));
@@ -165,7 +176,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
     const open = qualityTicketOpen(t);
     const solved = qualityTicketFinalized(t);
     const completed = solved ? t.resolvedDate ?? t.closedDate : null;
-    const due = t.slaSolutionDueDate ?? t.dueDate;
+    const due = t.dueDate ?? t.slaSolutionDueDate;
     const missing = [
       !t.owner?.trim() && "Responsável", !hasQualityField(t.category, "category") && "Categoria",
       solved && !hasQualityField(t.cause, "cause") && "Causa", solved && !completed && "Data da solução",
@@ -183,7 +194,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
       critical: open && /^(critic[ao]|critical)$/.test(norm(t.urgency)),
       created: coordinationDayKey(t.createdDate), completed: completed && coordinationDayKey(completed),
       hours: completed && completed >= t.createdDate ? (completed.getTime() - t.createdDate.getTime()) / 3600000 : null,
-      sla: !solved ? "unmeasured" : /\bnao (foi )?cumprid/.test(norm(t.solutionSlaIndicator)) ? "outside" : classifyLeadershipSla(t.solutionSlaIndicator),
+      ...solutionSla(t, solved, due),
       due, paused: Boolean(t.slaPaused), overdue: Boolean(open && due && !t.slaPaused && due < now),
       taskNumber: t.taskNumber, taskType: t.taskType, taskLinks, adjustment: adjustmentOf({ ...t, taskLinks }),
       tasks: [] as number[], development: taskLinks.some(link => link.active),

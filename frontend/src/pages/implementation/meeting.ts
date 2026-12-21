@@ -1,5 +1,5 @@
 import { latest, taskStage, type Report, type View } from "./monitoring.ts";
-import { formatDate, short, type Data, type Filter } from "./portfolio.ts";
+import { slaLabel, formatDate, short, type Data, type Filter } from "./portfolio.ts";
 
 type Cell = string | number | null;
 export type Sheet = { name:string; headers:string[]; rows: Cell[][] };
@@ -15,8 +15,8 @@ export function meetingSheets(data: Data, filter: Filter, view: View, report: Re
     { name:"Compromissos",headers:["Projeto","Ação ou evidência","Responsável","Prazo","Situação","Ticket","Tarefa","Versão"],
       rows:report.selected.map(e=>[short(e.client),latest(e).title,latest(e).owner,formatDate(latest(e).due),latest(e).status,e.ticket,e.task,e.version]) },
     { name:"Entregas",headers:["Projeto","Tarefa","Tipo","Azure","Etapa","Responsável","Versão","Tickets"],rows:taskRows },
-    { name:"Atendimentos",headers:["Projeto","Ticket","Categoria","Assunto","Responsável","Status","Abertura","Solução"],
-      rows:view.tickets.map(t=>[short(t.client),t.id,t.category,t.subject,t.owner,t.status,formatDate(t.created),formatDate(t.completed)]) },
+    { name:"Atendimentos",headers:["Projeto","Ticket","Categoria","Assunto","Responsável","Status","Abertura","Solução","SLA","Critério"],
+      rows:[...new Set([...view.tickets,...view.solved])].map(t=>[short(t.client),t.id,t.category,t.subject,t.owner,t.status,formatDate(t.created),formatDate(t.completed),slaLabel(t),t.slaReason ?? ""]) },
     { name:"Fontes",headers:["Consulta","Movidesk","Azure","Participante"],rows:[[data.asOf,data.monitoring?.movidesk??"Sem registro",data.monitoring?.azure??"Sem registro",data.users.find(u=>u.id===filter.person)?.name || "Todos"]] },
   ];
 }

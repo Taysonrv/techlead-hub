@@ -4,12 +4,12 @@ import { useAuth } from "../../context/AuthContext";
 import { canAccessRoutine,isImplementationWorkspace } from "../../utils/routineAccess";
 import { DetailSection,DetailFieldGrid as FieldGrid } from "../../components/DetailPanel";
 import { useEffect, useState, type ReactNode } from "react";
-import { Box, Button, Chip, Alert, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { Box, Button, Chip, TextField, Alert, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import { OpenInNewOutlined, ContentCopyOutlined, ShareOutlined, SearchOffRounded } from "@mui/icons-material";
 import { DetailDrawer } from "../../components/DetailDrawer";
-import { formatDate, short, type Member, type Task, type Ticket } from "./portfolio";
+import { matchesRecord, recordKey, slaLabel, type Entry, formatDate, short, type Member, type Task, type Ticket } from "./portfolio";
 
-export function GridTable({ labels, rows, numericSummary = false }: {numericSummary?: boolean; labels: string[]; rows: {id: string | number; cells: ReactNode[]}[]}) {
+export function GridTable({ labels, rows, numericSummary = false }: {numericSummary?: boolean; labels: string[]; rows: {id: string | number; open?: () => void; cells: ReactNode[]}[]}) {
   const [size, setSize] = useState(25);
   if (!rows.length) return <Stack role="status" spacing={.75} sx={{ py: 3.5, alignItems: "center", color: "text.secondary", textAlign: "center" }}>
     <SearchOffRounded />
@@ -27,7 +27,9 @@ export function GridTable({ labels, rows, numericSummary = false }: {numericSumm
         }),
         "& th": { bgcolor: "action.hover", color: "text.secondary", fontSize: 12, fontWeight: 750 } }}>
         <TableHead><TableRow>{labels.map((l,i) => <TableCell key={i} scope="col">{l}</TableCell>)}</TableRow></TableHead>
-        <TableBody>{rows.slice(0, size).map(r => <TableRow hover key={r.id} sx={r.id === "total" ? { "& td": { bgcolor: "action.selected", fontWeight: 800 } } : undefined}>
+        <TableBody>{rows.slice(0, size).map(r => <TableRow hover key={r.id}
+          onClick={r.open ? e => { if (!(e.target as Element).closest("button,a,input,[role=button]")) r.open?.(); } : undefined}
+          sx={r.open ? { cursor: "pointer" } : r.id === "total" ? { "& td": { bgcolor: "action.selected", fontWeight: 800 } } : undefined}>
           {r.cells.map((cell, i) => <TableCell key={i}>{cell ?? "—"}</TableCell>)}
         </TableRow>)}</TableBody>
       </Table>
@@ -55,7 +57,38 @@ type Details = { url?:string; statusHistories?:Info[]; history?:Info[] } & Recor
 const dateTime=(v:unknown)=>typeof v==="string" && v ? new Date(v).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"}):null;
 const plain=(v:unknown)=>typeof v==="string"?v.replace(/<br\s*\/?>|<\/p>/gi,"\n").replace(/<[^>]*>/g,"").replace(/&nbsp;/g," ").replace(/&amp;/g,"&").trim():null;
 const historyNames:Record<string,string>={state:"Status",blockedProcess:"Bloqueio",assignedToName:"Responsável",prioritized:"Priorizada",deliveredVersion:"Versão entregue",registeredVersion:"Versão registrada"};
-export function RecordDrawer({ record, tickets, tasks, users, select }: {
+export function SelectionDrawer({title, items, close, select, visible}: {
+  visible: boolean;
+  title: string; items: Entry[]; close: () => void; select: (row: Entry) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(40);
+  const filtered = items.filter(item => matchesRecord(item, query.trim()));
+  return <DetailDrawer open={visible} onClose={close} eyebrow="Central de Implantação" title={title}
+    subtitle={filtered.length + " de " + items.length + " registros"}>
+    <Stack spacing={1.25}>
+      {!!items.length && <TextField size="small" label="Buscar por número, cliente ou título" value={query}
+        onChange={e => { setQuery(e.target.value); setLimit(40); }} />}
+      {!filtered.length && <Alert severity="info">{items.length ? "Nenhum resultado para esta busca." : "Nenhum registro para este indicador com os filtros atuais."}</Alert>}
+      {filtered.slice(0,limit).map(item => {
+        const ticket = "subject" in item;
+        return <Button key={recordKey(item)} variant="outlined" color="inherit" onClick={() => select(item)}
+          sx={{display:"block", textAlign:"left", p:1.5, borderColor:"divider", whiteSpace:"normal", overflowWrap:"anywhere"}}>
+          <Typography variant="caption" color="text.secondary" component="span">{short(item.client)} · {ticket ? item.status : item.state}</Typography>
+          <Typography component="span" variant="body2" sx={{display:"block",fontWeight:750}}>#{item.id} · {ticket ? item.subject : item.title}</Typography>
+          <Typography variant="caption" component="span" color="text.secondary">
+            {[item.owner, "Abertura " + formatDate(item.created), item.completed && (ticket ? "Solução " : "Conclusão ") + formatDate(item.completed),
+              ticket && item.adjustment, ticket && item.solved && slaLabel(item), ticket && item.solved && !["within","outside"].includes(item.sla) && item.slaReason].filter(Boolean).join(" · ")}
+          </Typography>
+        </Button>;
+      })}
+      {filtered.length > limit && <Button onClick={() => setLimit(limit + 40)}>Mostrar mais</Button>}
+    </Stack>
+  </DetailDrawer>;
+}
+
+export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
+  back?: () => void;
   record: Task | Ticket; tickets: Ticket[]; tasks: Task[]; users: Member[]; select: (r: Task | Ticket | null) => void;
 }) {
   const ticket="subject" in record;
@@ -102,6 +135,7 @@ export function RecordDrawer({ record, tickets, tasks, users, select }: {
   const wrap={display:"flex",gap:1,flexWrap:"wrap",alignItems:"center"} as const;
   return <DetailDrawer open onClose={()=>select(null)} eyebrow={context} title={title} subtitle={record.client}
     footer={<Box sx={wrap}>
+      {back && <Button onClick={back}>Voltar à lista</Button>}
       <Button size="small" startIcon={<ContentCopyOutlined/>} onClick={()=>copy(String(record.id),"Número copiado")}>Copiar ID</Button>
       <Button size="small" onClick={()=>copy(window.location.origin+path,"Link copiado")}>Copiar link</Button>
       <Button size="small" onClick={()=>copy(summary,"Resumo copiado")}>Copiar resumo</Button>
@@ -121,10 +155,10 @@ export function RecordDrawer({ record, tickets, tasks, users, select }: {
       </Box>
       {busy&&<LinearProgress sx={{mb:1.5}}/>}
       {error&&<Alert severity="warning" sx={{mb:1.5}}>{error}</Alert>}
-      {limited&&<Alert severity="info" sx={{mb:1.5}}>Tarefa compartilhada. Apenas o andamento e os vínculos deste projeto estão disponíveis.</Alert>}
+      {limited&&<Alert severity="info" sx={{mb:1.5}}>{record.linkSource==="Movidesk" ? "Vínculo informado no Movidesk. Sem detalhes do Azure disponíveis neste projeto." : "Tarefa compartilhada. Apenas o andamento e os vínculos deste projeto estão disponíveis."}</Alert>}
       <DetailSection title={ticket?"Tarefas vinculadas":"Atendimentos vinculados"}>
         {ticket?record.taskLinks.length?record.taskLinks.map(link=>{
-          const task=tasks.find(t=>t.id===link.id && t.client===record.client);
+          const task=tasks.find(t=>t.id===link.id && t.client===record.client && t.phase===record.phase);
           return <Paper key={link.id} variant="outlined" sx={{p:1.5,mb:1}}>
             {task?<Button size="small" sx={{textAlign:"left"}} onClick={()=>select(task)}>#{link.id} · {task.title}</Button>:<Typography variant="subtitle2">#{link.id} · {link.type}</Typography>}
             <Typography variant="body2" color={link.blocked?"error.main":"text.primary"}>{[link.source,link.state,link.blocked&&"Bloqueada",link.owner,link.version&&"Versão "+link.version].filter(Boolean).join(" · ")}</Typography>
@@ -152,7 +186,7 @@ export function RecordDrawer({ record, tickets, tasks, users, select }: {
       <DetailSection title={ticket?"Prazos e SLA":"Datas"}>
         <DetailFieldGrid fields={ticket?[
           ["Abertura",dateTime(detail.createdDate)??formatDate(record.created)],["Tempo até a solução",record.hours!=null?record.hours.toLocaleString("pt-BR",{maximumFractionDigits:1})+" h":null],["Vencimento",dateTime(record.due)],
-          ["SLA de solução",record.paused?"Pausado":record.overdue?"Vencido":record.sla==="within"?"No prazo":record.sla==="outside"?"Fora do prazo":"Sem medição"],
+          ["SLA de solução",record.open&&record.paused?"Pausado":record.overdue?"Vencido":slaLabel(record)],["Critério do SLA", record.slaReason],
           ["Tempo parado útil",minutes("stoppedWorkingMinutes")],["Primeira resposta · SLA",field("responseSlaIndicator")],["Perfil",field("slaAgreement")],["Regra aplicada",field("slaAgreementRule")],
           ["Meta de resposta",minutes("slaResponseTimeMinutes")],["Meta de solução",minutes("slaSolutionTimeMinutes")],
           ["Primeira resposta",dateTime(detail.firstResponseDate)],["Prazo da resposta",dateTime(detail.slaResponseDueDate??detail.firstResponseDueDate)],

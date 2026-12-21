@@ -4,14 +4,14 @@ import { AssignmentOutlined, FlagOutlined, InsightsOutlined } from "@mui/icons-m
 import { ExecutiveSection } from "../../components/ExecutiveSection";
 import { SectionInfo } from "../../components/SectionInfo";
 import { GridTable } from "./Records";
-import { formatDate, selectPortfolio, short, type Data, type Filter, type Task, type Ticket } from "./portfolio";
+import { formatDate, selectPortfolio, short, type Explore, type Data, type Filter, type Task, type Ticket } from "./portfolio";
 import { getEntry, latest, pending, stabilization, taskStage, type Report, type View } from "./monitoring";
 import { meetingSheets, workbook } from "./meeting";
 import { PlanDialog, type Edit } from "./PlanDialog";
 
 type Props = {
   report: Report; data: Data; filters: Filter; view: View; user: number; canEdit: boolean;
-  refresh: () => void; open: (t: Ticket | Task) => void; tab: number;
+  records: Task[]; explore: Explore; refresh: () => void; open: (t: Ticket | Task) => void; tab: number;
   navigate: (tab: number, project?: string) => void;
 };
 const flex = {display:"flex",alignItems:"center",gap:1,flexWrap:"wrap"} as const;
@@ -31,13 +31,15 @@ export function SourceHealth({ data,offline }: {data: Data;offline:boolean}) {
   </Box>;
 }
 
-export function ProjectMonitor({report, data, filters, view, user, canEdit, refresh, open, tab, navigate}:Props) {
+export function ProjectMonitor({report, data, filters, view, user, canEdit, refresh, open, explore, records, tab, navigate}:Props) {
   const [edit,setEdit] = useState<Edit|null>(null);
   const [meeting,setMeeting] = useState(false);
   const [days,setDays] = useState(30);
   const [stage,setStage] = useState("");
   const [showClosed,setShowClosed] = useState(false);
-  const [list,setList] = useState<{title:string;rows:Ticket[]}|null>(null);
+  const metric = (text: string, items: (Ticket | Task)[]) =>
+    <Button key={text} size="small" disabled={!items.length} aria-label={text+" · "+items.length} onClick={()=>explore(text,items)}>{items.length}</Button>;
+
   const plan = data.monitoring?.plan;
   const implementation = filters.phase==="implementation";
   const write = canEdit && !!plan && implementation;
@@ -52,7 +54,7 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
     a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1500);
   }
   const selectList = (title:string,rows:Ticket[]) => <Button key={title} size="small" variant="outlined" disabled={!rows.length}
-    onClick={()=>setList({title,rows})}>{title} · {rows.length}</Button>;
+    onClick={()=>explore(title,rows)}>{title} · {rows.length}</Button>;
   return <>
     {tab===0 && <ExecutiveSection compact title={implementation?"Saúde dos projetos":"Acompanhamento da produção"} icon={<FlagOutlined />}
       subtitle={implementation?"Situação atual dos projetos selecionados. Selecione o nome para ver as entregas.":"Atendimentos após a entrada em produção."}
@@ -67,7 +69,9 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
           <Stack key="date"><strong>{formatDate(r.p.live||r.p.forecast)}</strong>
             {!r.p.live && r.days!==null && <Typography color={r.days<=report.rules.criticalDays?"warning.main":"text.secondary"} variant="caption">
               {r.days===0?"Hoje":r.days<0?`Atraso de ${-r.days} dia(s)`:`Em ${r.days} dia(s)`}</Typography>}</Stack>,
-          r.rows.length,r.critical,r.blocked,
+          metric("Abertos · "+short(r.p.client),r.rows),
+          metric("Críticos · "+short(r.p.client),r.rows.filter(t=>t.critical)),
+          metric("Bloqueios · "+short(r.p.client),r.pending.filter(t=>t.active&&t.blocked)),
           <Stack key="risks" sx={wrap}><Typography variant="body2">{r.reasons.join(" · ")||"—"}</Typography>
             {r.p.blocker && <Typography variant="caption" color="warning.main">{r.p.blocker}</Typography>}
             {!!r.commitments.length && plan && <Button size="small" onClick={()=>navigate(7,r.p.client)}>{r.commitments.length} compromissos</Button>}</Stack>,
@@ -90,9 +94,15 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
         <GridTable labels={["Projeto","Ação ou validação","Responsável","Prazo","Situação","Vínculo","Histórico"]} rows={entries.map(e=>{
           const last=latest(e);
           const overdue=pending(e)&&last.due<data.today;
+          const ticket = e.ticket && data.tickets.find(t=>t.client===e.client && t.id===e.ticket);
+          const task = e.task && records.find(t=>t.client===e.client && t.id===e.task);
           return {id:e.id,cells:[short(e.client),<Typography key="title" variant="body2" sx={wrap}>{last.title}</Typography>,
             last.owner,<Stack key="due" sx={{color:overdue?"error.main":"text.primary"}}>{formatDate(last.due)}{overdue&&<small>Vencido</small>}</Stack>,
-            last.status,[e.ticket && "#"+e.ticket,e.task && "Tarefa "+e.task,e.version].filter(Boolean).join(" · ")||"—",
+            last.status,<Stack key="refs" sx={{alignItems:"start"}}>
+              {ticket ? <Button size="small" onClick={()=>open(ticket)}>#{ticket.id}</Button> : e.ticket ? "#"+e.ticket : null}
+              {task ? <Button size="small" onClick={()=>open(task)}>Tarefa {task.id}</Button> : e.task ? "Tarefa "+e.task : null}
+              {e.version}
+            </Stack>,
             <Button key="edit" size="small" onClick={()=>setEdit({kind:e.kind,entry:e})}>Abrir ({e.changes.length})</Button>]};
         })}/>}
     </ExecutiveSection>}
@@ -103,8 +113,11 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
       </TextField>}>
       <GridTable labels={["Projeto","Tarefa","Tickets","Status","Versão","Etapa","Responsável","Validação"]} rows={tasks.map(t=>{
         const entry=getEntry(report.selected,t);
-        return {id:t.client+":"+t.id,cells:[short(t.client),<Button key="item" onClick={()=>open(t)}>#{t.id}</Button>,
-          <Box key="tickets" sx={wrap}>{t.linked.map(id=>"#"+id).join(", ")||"—"}</Box>,t.state,t.version||"—",taskStage(t,report.selected),
+        return {id:t.client+":"+t.id,open:()=>open(t),cells:[short(t.client),<Button key="item" onClick={()=>open(t)}>#{t.id}</Button>,
+          <Box key="tickets" sx={wrap}>{t.linked.length ? t.linked.map(id=>{
+            const ticket = data.tickets.find(row=>row.id===id && row.client===t.client);
+            return ticket ? <Button size="small" key={id} onClick={()=>open(ticket)}>#{id}</Button> : "#"+id;
+          }) : "—"}</Box>,t.state,t.version||"—",taskStage(t,report.selected),
           entry?latest(entry).owner:t.owner,
           t.version && (entry || write) ? <Button key="validation" onClick={()=>setEdit({kind:"delivery",task:t,entry})}>{entry?"Histórico":"Registrar"}</Button>:"—"]};
       })}/>
@@ -116,26 +129,23 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
         {[7,15,30,60,90].map(n=><MenuItem key={n} value={n}>{n} dias</MenuItem>)}
       </TextField>}>
       <GridTable labels={["Cliente","Virada","De","Até","Abertos na janela","Ainda abertos","Críticos atuais","Dúvidas / treinamento","Correções ativas","Suporte","Recorrência por setor e categoria"]}
-        rows={stabilization(data,filters,user,days,selectPortfolio).map(r=>({id:r.p.client,cells:[short(r.p.client),formatDate(r.p.live),formatDate(r.from),formatDate(r.to),r.count,r.open,r.critical,r.training,r.corrections,r.support,<Box key="top" sx={wrap}>{r.top}</Box>]}))}/>
+        rows={stabilization(data,filters,user,days,selectPortfolio).map(r=>({id:r.p.client,cells:[short(r.p.client),formatDate(r.p.live),formatDate(r.from),formatDate(r.to),metric("Aberturas",r.rows),metric("Em aberto",r.rows.filter(t=>t.open)),metric("Críticos",r.rows.filter(t=>t.critical)),
+          metric("Treinamento",r.trainingRows),metric("Correções",r.correctionRows),metric("Suporte",r.rows.filter(t=>t.support&&t.open)),<Box key="top" sx={wrap}>{r.top}</Box>]}))}/>
     </ExecutiveSection>}
     {tab===5 && <ExecutiveSection compact title="Movimento e pendências" icon={<InsightsOutlined />}
       subtitle={"Até 14 dias dentro do período selecionado, com término em "+formatDate(filters.to)+". O saldo é a diferença entre aberturas e soluções."}
       action={<Button variant="outlined" onClick={()=>setMeeting(true)}>Relatório da reunião</Button>}>
-      <GridTable numericSummary labels={["Período","Aberturas","Soluções","Saldo"]} rows={report.weekly.map((w,i)=>({id:i,cells:[formatDate(w.from)+" a "+formatDate(w.to),w.opened,w.solved,w.balance]}))}/>
+      <GridTable numericSummary labels={["Período","Aberturas","Soluções","Saldo"]} rows={report.weekly.map((w,i)=>({id:i,cells:[formatDate(w.from)+" a "+formatDate(w.to),metric("Aberturas até "+formatDate(w.to),view.opened.filter(t=>t.created>=w.from && t.created<=w.to)),
+          metric("Soluções até "+formatDate(w.to),view.solved.filter(t=>t.completed && t.completed>=w.from && t.completed<=w.to)),w.balance]}))}/>
       <Stack spacing={1} sx={{mt:1.5}}>
         <Typography variant="subtitle2">Idade dos atendimentos em aberto</Typography>
-        <Box sx={flex}>{["Até 7 dias","8 a 15 dias","16 a 30 dias","Mais de 30 dias"].map((label,i)=><Chip key={label} label={label+" · "+report.ages[i]} size="small"/>)}</Box>
+        <Box sx={flex}>{["Até 7 dias","8 a 15 dias","16 a 30 dias","Mais de 30 dias"].map((label,i)=><Chip key={label} disabled={!report.ages[i]} onClick={()=>explore(label,report.ageRows[i])} label={label+" · "+report.ages[i]} size="small"/>)}</Box>
         <Typography variant="subtitle2">Pendências por setor</Typography>
-        <Box sx={flex}>{[...report.sectors].sort((a,b)=>b[1]-a[1]).map(([s,n])=><Chip key={s} label={s+" · "+n} variant="outlined" size="small"/>)}
+        <Box sx={flex}>{[...report.sectors].sort((a,b)=>b[1]-a[1]).map(([s,n])=><Chip key={s} onClick={()=>explore(s,view.backlog.filter(t=>(t.department || "Sem setor")===s))} label={s+" · "+n} variant="outlined" size="small"/>)}
           {!report.sectors.size && "Nenhuma pendência"}</Box>
       </Stack>
     </ExecutiveSection>}
     {edit && plan && <PlanDialog edit={edit} data={data} canEdit={write} close={()=>setEdit(null)} refresh={refresh}/>}
-    <Dialog open={!!list} onClose={()=>setList(null)} fullWidth maxWidth="md">
-      <DialogTitle>{list?.title}</DialogTitle>
-      <DialogContent dividers><Stack>{list?.rows.map(t=><Button key={t.id} sx={{justifyContent:"start",textAlign:"left"}} onClick={()=>{setList(null);open(t);}}>#{t.id} · {short(t.client)} · {t.subject}</Button>)}</Stack></DialogContent>
-      <DialogActions><Button onClick={()=>setList(null)}>Fechar</Button></DialogActions>
-    </Dialog>
     {meeting && <Dialog open maxWidth="lg" fullWidth onClose={()=>setMeeting(false)} className="project-meeting">
       <GlobalStyles styles={{"@media print":{
         "body > :not(.project-meeting), .project-meeting .MuiBackdrop-root, .project-meeting .MuiDialogActions-root":{display:"none !important"},

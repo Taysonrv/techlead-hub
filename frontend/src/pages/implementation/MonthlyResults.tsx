@@ -2,15 +2,15 @@ import { useState } from "react";
 import { Box, Button, Chip, Stack, Typography, useTheme } from "@mui/material";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CardBase, CardPeriodHeader } from "../../components/DashboardCards";
-import { formatDate, type months,type implementationSeries } from "./portfolio";
+import { type Explore, formatDate, type months,type implementationSeries } from "./portfolio";
 import { GridTable } from "./Records";
 
 type Props = {
   rows:ReturnType<typeof months>; from:string; to:string;
   series:ReturnType<typeof implementationSeries>;
-  drill:(group:string,from:string,to:string)=>void;
+  explore:Explore;
 };
-export function MonthlyResults({rows,from,to,series,drill}:Props){
+export function MonthlyResults({rows,from,to,series,explore}:Props){
   const theme=useTheme();
   const [table,setTable]=useState(false);
   const blue=theme.palette.mode==="dark"?"#77baff":"#175fac";
@@ -18,21 +18,19 @@ export function MonthlyResults({rows,from,to,series,drill}:Props){
   const {daily,points:chart}=series;
   const balance=chart.reduce((total,m)=>total+m.opened-m.solved,0);
   function show(key:string,kind:"opened"|"solved"){
-    const group=kind==="opened"?"Abertos no período":"Resolvidos";
-    if(key.length===10)return drill(group,key,key);
-    const last=new Date(key+"-01T00:00:00Z");
-    last.setUTCMonth(last.getUTCMonth()+1,0);
-    const end=last.toISOString().slice(0,10);
-    drill(group,from.slice(0,7)===key?from:key+"-01",end>to?to:end);
+    const label = kind==="opened" ? "Aberturas" : "Soluções";
+    explore(label+" · "+formatDate(key),series.records(kind,key));
   }
   return <CardBase>
     <CardPeriodHeader title={daily?"Aberturas e soluções por dia":"Evolução mensal de atendimentos"}
       subtitle={formatDate(from)+" a "+formatDate(to)+" · Cada evento conta na data em que ocorreu."}/>
     <Stack spacing={1.5}>
       <Stack direction="row" sx={{gap:1.5,justifyContent:"center",my:1.5,alignItems:"center",flexWrap:"wrap"}}>
-        {[[blue,"Aberturas"],[green,"Soluções"]].map(([color,label])=><Typography key={label} variant="body2" sx={{fontWeight:750}}>
-          <Box component="span" sx={{display:"inline-block",bgcolor:color,width:10,height:10,borderRadius:.6,mr:.75}}/>{label} · {chart.reduce((sum,r)=>sum+(label==="Aberturas"?r.opened:r.solved),0)}
-        </Typography>)}
+        {([[blue,"Aberturas","opened"],[green,"Soluções","solved"]] as const).map(([color,label,metric])=>
+          <Button key={label} size="small" sx={{fontWeight:750,color:"text.primary"}} disabled={!series.sets[metric].length}
+            onClick={()=>explore(label,series.sets[metric])}>
+          <Box component="span" sx={{display:"inline-block",bgcolor:color,width:10,height:10,borderRadius:.6,mr:.75}}/>{label} · {series.sets[metric].length}
+        </Button>)}
         <Chip size="small" variant="outlined" color={balance>0?"warning":balance<0?"success":"default"}
           label={balance===0?"Mesmo número de aberturas e soluções":Math.abs(balance)+(balance>0?" a mais em aberturas":" a mais em soluções")}/>
       </Stack>
@@ -54,7 +52,11 @@ export function MonthlyResults({rows,from,to,series,drill}:Props){
       </Box>
       {table&&<GridTable numericSummary labels={["Mês","Aberturas","Soluções","Diferença","SLA","Cobertura","Tempo médio"]} rows={rows.map(m=>({
         id:m.month,cells:[m.month.split("-").reverse().join("/"),...(["opened","solved"] as const).map(k=><Button key={k} disabled={!m[k]} onClick={()=>show(m.month,k)}>{m[k]}</Button>),
-          m.opened-m.solved,m.sla,m.coverage,m.average]}))}/>}
+          m.opened-m.solved,
+          <Button key="sla" disabled={!m.measured} onClick={()=>explore("SLA · "+formatDate(m.month),series.records("measured",m.month))}>{m.sla}</Button>,
+          <Button key="coverage" disabled={!m.solved} onClick={()=>show(m.month,"solved")}>{m.measured} de {m.solved}</Button>,
+          <Button key="avg" disabled={!m.timed} onClick={()=>explore("Tempo médio · "+formatDate(m.month),
+            series.sets.solved.filter(t=>t.completed?.startsWith(m.month)&&Number.isFinite(t.hours)))}>{m.average}</Button>]}))}/>}
     </Stack>
   </CardBase>;
 }

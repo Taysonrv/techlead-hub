@@ -638,3 +638,34 @@ test("a troca de área exige confirmação do administrador para a mesma conta e
   await assert.rejects(savePortfolio({...lead,role:"ADMIN"},{...draft,enableLead:{id:7,version:"antiga"}}),/perfil alterado/);
   await assert.rejects(savePortfolio({...lead,role:"ADMIN"},{...draft,enableLead:{id:3,version:updatedAt.toISOString()}}),/perfil alterado/);
 });
+
+test("SLA da Implantação compara os instantes, separa exclusões e não usa fechamento como resolução", () => {
+  const due = new Date("2026-12-19T02:59:59Z");
+  const base = { ...ticket, category: "Problema", status: "Fechado", baseStatus: "Closed",
+    resolvedDate: due, dueDate: due, slaSolutionDueDate: null, closedDate: new Date("2026-12-20T14:00Z") };
+  const rows = [
+    base, { ...base, resolvedDate: new Date(+due + 1000), solutionSlaIndicator: "No prazo" },
+    { ...base, dueDate: null, slaSolutionDueDate: due },
+    { ...base, dueDate: null }, { ...base, resolvedDate: null }, { ...base, resolvedDate: new Date(+now-100) },
+    ...["Adequação", " SOLICITAÇÃO ", "Solicitação de serviço"].map(category => ({ ...base, category })),
+    { ...base, status: "Cancelado", baseStatus: "Canceled" },
+  ].map((r,i) => ({ ...r, movideskId: 5000+i }));
+  const tickets = projectTickets(rows as unknown as Parameters<typeof projectTickets>[0], setup(), users, false, now);
+  assert.deepEqual(tickets.map(t => t.sla), ["within","outside","within","unmeasured","unmeasured","unmeasured",
+    "excluded","excluded","excluded","unmeasured"]);
+  assert.deepEqual(tickets.slice(0,2).map(t => t.completed), ["2026-12-18", "2026-12-19"]);
+  assert.equal(tickets[4]?.completed, "2026-12-20");
+  assert.equal(tickets[9]?.completed, null);
+  assert.match(tickets[3]!.slaReason, /Prazo/);
+  assert.match(tickets[4]!.slaReason, /Resolução/);
+});
+
+test("rótulo combinado não transforma evolução sem natureza em adequação ou melhoria", async () => {
+  const {adjustmentOf, azureNature} = await import("../src/domain/ImplementationAdjustments");
+  const base = {category:"Adequação/Melhoria",taskType:null,taskLinks:[]};
+  for (const subject of ["Adequação/Melhoria - alterar relatório","[SIMER] Melhoria / Adequação - teste"]) {
+    assert.equal(adjustmentOf({...base,subject}), "A classificar");
+    assert.equal(azureNature({title:subject,workItemType:"Evolução",tags:null}), "evolution");
+  }
+  assert.equal(adjustmentOf({...base,subject:"[Melhoria] Relatório"}), "Melhoria");
+});

@@ -69,6 +69,7 @@ export function DonutAnalysisCard({
   data,
   colors,
   onItemClick,
+  inspectLegend = false,
   period,
   onPeriodChange,
 }: {
@@ -76,6 +77,7 @@ export function DonutAnalysisCard({
   subtitle: string;
   data: RankingItem[];
   colors: readonly string[];
+  inspectLegend?: boolean;
   onItemClick?: (label: string) => void;
   period?: CardPeriod;
   onPeriodChange?: (period: CardPeriod) => void;
@@ -155,7 +157,7 @@ export function DonutAnalysisCard({
             return (
               <Box
                 key={`${item.label}-${index}`}
-                component="button" type="button" aria-pressed={active} onClick={() => toggleItem(item.label)}
+                component="button" type="button" aria-pressed={inspectLegend ? undefined : active} onClick={() => inspectLegend ? onItemClick?.(item.label) : toggleItem(item.label)}
                 sx={{
                   display: "grid",
                   gridTemplateColumns: "10px minmax(0,1fr) auto",

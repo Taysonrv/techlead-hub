@@ -22,14 +22,20 @@ export type Ticket = RecordBase & {
   adjustment: "Adequação" | "Melhoria" | "A classificar" | null; taskLinks: TaskLink[]; taskType: string | null;
   sourceClient?: string | null; subject: string; squad: string | null; status: string; category: string | null; urgency: string | null;
   team: boolean; currentTeam: boolean; support: boolean; development: boolean; critical: boolean;
-  open: boolean; solved: boolean; completed: string | null; hours: number | null; sla: string;
+  open: boolean; solved: boolean; completed: string | null; hours: number | null; sla: string; slaReason?: string;
   due: string | null; overdue: boolean; paused: boolean; missing: string[]; participants: number[];
   assigned: number[]; tasks: number[]; taskNumber: number | null;
 };
 export type Task = RecordBase & {
   completed: string | null;
-  viaTicket?: number; title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
+  viaTicket?: number; linkSource?: TaskLink["source"]; title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
 };
+export type Entry = Task | Ticket;
+export type Explore = (title: string, items: Entry[]) => void;
+export const recordKey = (item: Entry) => JSON.stringify(["subject" in item, item.id, item.client, item.phase]);
+export const measuredSla = (t: Ticket) => t.sla === "within" || t.sla === "outside";
+export const slaLabel = (t: Ticket) => t.sla === "within" ? "No prazo" : t.sla === "outside" ? "Fora do prazo"
+  : t.sla === "excluded" ? "Fora da regra" : t.solved ? "Sem medição" : "—";
 export type Recipient = {id:number; name:string; email:string|null; lead:boolean; version:string};
 export type Data = { receivesAlerts?: boolean; monitoring?: Monitoring; recipients: Recipient[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
 export const formatDate = (day?: string | null) => day ? day.split("-").reverse().join("/") : "—";
@@ -41,7 +47,7 @@ export const openDev = (t: Ticket) => t.open && t.development;
 export const scopes = ["Carteira", "Equipe", "Compartilhados", "Minha operação"];
 export const backlogLabel=(t:Ticket)=>t.baseStatus==="New"?"Novos":t.baseStatus==="Stopped"?"Parados":t.baseStatus==="InAttendance"?"Em atendimento":"Outros";
 export const groups: Record<string, (t: Ticket) => boolean> = {
-  "Todos": () => true, "Abertos no período": () => true, "Com tempo medido": t => t.hours !== null, "Em aberto": t => t.open, "Críticos": t => t.critical, "Vencidos": t => t.overdue,
+  "Todos": () => true, "Abertos no período": () => true, "Com tempo medido": t => Number.isFinite(t.hours), "Em aberto": t => t.open, "Críticos": t => t.critical, "Vencidos": t => t.overdue,
   "Novos": t=>t.open&&backlogLabel(t)==="Novos", "Parados":t=>t.open&&backlogLabel(t)==="Parados",
   "Em atendimento":t=>t.open&&backlogLabel(t)==="Em atendimento","Outros":t=>t.open&&backlogLabel(t)==="Outros",
   "Com o Suporte": openSupport, "Com Desenvolvimento": openDev, "Resolvidos": t => t.solved,
@@ -53,6 +59,30 @@ export const includesPerson = (p: Project, person: Member) =>
 export function projectOptions(data: Data, phase: string) {
   return phase === "production" ? data.config.projects.filter(p => !!p.live).concat(data.productionProjects ?? []) : data.config.projects;
 }
+function sharedTask(t: Ticket, link: TaskLink): Task {
+  return { id: link.id, client: t.client, phase: t.phase, viaTicket: t.id, linkSource: link.source, linked: [t.id],
+      title: "Andamento pelo ticket #" + t.id, owner: link.owner, state: link.state || "Sem status",
+      active: link.active, blocked: link.blocked, version: link.version, type: link.type || "Sem tipo",
+      created: link.created || "", completed: link.completed ?? null };
+}
+
+// O detalhe de um chamado pode remeter a uma tarefa criada fora do período.
+export function detailTasks(data: Data) {
+  const indexed = new Map(data.tasks.map(item => [recordKey(item), item]));
+  for (const ticket of data.tickets) for (const link of ticket.taskLinks ?? []) {
+    const item = sharedTask(ticket, link);
+    const key = recordKey(item);
+    const current = indexed.get(key);
+    if (!current) indexed.set(key, item);
+    else if (current.linkSource === "Movidesk" && link.source === "Azure DevOps") {
+      item.linked = [...new Set([...current.linked, ticket.id])];
+      indexed.set(key, item);
+    }
+    else if (current.viaTicket && !current.linked.includes(ticket.id)) current.linked.push(ticket.id);
+  }
+  return [...indexed.values()];
+}
+
 export function selectPortfolio(data: Data, f: Filter, user: number) {
   const person = data.users?.find(u => u.id === f.person) ?? { id: f.person, name: "", movideskOwnerName: null };
   const projects = projectOptions(data, f.phase).filter(p => (f.client ? f.client === p.client : !p.pending) &&
@@ -88,10 +118,7 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
       if (prior.viaTicket && !prior.linked.includes(t.id)) prior.linked.push(t.id);
       continue;
     }
-    authorized.set(key, { id: link.id, client: t.client, phase: t.phase, viaTicket: t.id, linked: [t.id],
-      title: "Andamento pelo ticket #" + t.id, owner: link.owner, state: link.state || "Sem status",
-      active: link.active, blocked: link.blocked, version: link.version, type: link.type || "Sem tipo",
-      created: link.created || "", completed: link.completed ?? null });
+    authorized.set(key, sharedTask(t, link));
   }
   const tasks = [...authorized.values()];
   const summaries = projects.map(p => {
@@ -102,21 +129,15 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
       rows.some(t => t.overdue) && "Prazo vencido", pending.some(t => t.blocked) && "Task bloqueada"].filter(Boolean);
     return { p, rows, pending, reasons, atRisk: !p.productionOnly && !p.live && !!reasons.length };
   });
-  // Inclui vínculos autorizados cujo ticket já foi fechado antes do período.
-  const linkedCorrections = matching.flatMap(ticket => (ticket.taskLinks ?? []).flatMap(link =>
-    link.source === "Azure DevOps" && link.created && norm(link.type ?? "") === "correcao clientes" &&
-    (inside(link.created) || inside(link.completed ?? null)) ? [{
-      id: link.id, created: link.created, completed: link.completed, state: link.state || "",
-    }] : []));
-  return { summaries, tickets, opened, solved, backlog, tasks, adjustments, linkedCorrections, matching };
+  return { summaries, tickets, opened, solved, backlog, tasks, adjustments, matching };
 }
 export function results(rows: Ticket[]) {
-  const measured = rows.filter(t => t.sla === "within" || t.sla === "outside");
+  const measured = rows.filter(measuredSla);
   const within = measured.filter(t => t.sla === "within").length;
-  const timed = rows.flatMap(t => t.hours === null ? [] : [t.hours]);
+  const timed = rows.flatMap(t => t.hours === null || !Number.isFinite(t.hours) ? [] : [t.hours]);
   const percent = measured.length ? 100 * within / measured.length : null;
   return {
-    percent,
+    percent, measured: measured.length,
     sla: percent !== null ? percent.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%" : "—",
     coverage: measured.length ? `${within} de ${measured.length} no prazo` : "Sem medição no período",
     average: timed.length ? (timed.reduce((sum, n) => sum + n, 0) / timed.length).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " h" : "—",
@@ -237,33 +258,43 @@ export function implementationSeries(from: string, to: string, view: ReturnType<
     if (daily) start.setUTCDate(start.getUTCDate() + 1);
     else start.setUTCMonth(start.getUTCMonth() + 1);
   }
-  const find = (date?: string | null) => date && date >= from && date <= to ? buckets.get(date.slice(0,width)) : undefined;
-  for (const t of view.opened) {
-    const point = find(t.created);
-    if (!point) continue;
-    point.opened++;
-    if (t.adjustment === "Adequação") point.adaptations++;
-    if (t.adjustment === "Melhoria") point.improvements++;
-    if (t.adjustment === "A classificar") point.unclassified++;
+  const inside = (date?: string | null) => !!date && date >= from && date <= to;
+  const opened = view.opened.filter(t => inside(t.created));
+  const solved = view.solved.filter(t => inside(t.completed));
+  // A mesma tarefa pode aparecer em mais de um projeto. Prefira o registro integral autorizado.
+  const corrections = new Map<number, Task>();
+  for (const task of view.tasks) {
+    if (norm(task.type) !== "correcao clientes") continue;
+    if (!corrections.has(task.id) || !task.viaTicket) corrections.set(task.id, task);
   }
-  for (const t of view.solved) {
-    const point = find(t.completed);
-    if (!point) continue;
-    point.solved++;
-    if (t.sla === "within") point.within++;
-    if (t.sla === "within" || t.sla === "outside") point.measured++;
+  const tasks = [...corrections.values()];
+  const undated = tasks.filter(t => inside(t.created) && !t.completed &&
+    /^(concluid[oa]|closed|done|resolved|completed)$/.test(norm(t.state))).length;
+  const sets = {
+    opened, solved,
+    adaptations: opened.filter(t => t.adjustment === "Adequação"),
+    improvements: opened.filter(t => t.adjustment === "Melhoria"),
+    unclassified: opened.filter(t => t.adjustment === "A classificar"),
+    corrections: tasks.filter(t => inside(t.created)),
+    completed: tasks.filter(t => inside(t.completed)),
+    measured: solved.filter(measuredSla),
+    within: solved.filter(t => t.sla === "within"),
+  };
+  type Metric = keyof typeof sets;
+  const event = (metric: Metric, row: Entry) =>
+    metric === "opened" || metric === "corrections" || metric === "adaptations" ||
+    metric === "improvements" || metric === "unclassified" ? row.created : row.completed;
+  // A lista lateral e a contagem usam exatamente as mesmas linhas e datas.
+  function records(metric: Metric, key = ""): Entry[] {
+    return sets[metric].filter(row => event(metric, row)?.startsWith(key));
   }
-  const correctionRows = [...view.tasks.filter(t => norm(t.type) === "correcao clientes"), ...view.linkedCorrections];
-  const corrections = [...new Map(correctionRows.map(t => [t.id,t])).values()];
-  let undated = 0;
-  for (const task of corrections) {
-    const opened = find(task.created);
-    const completed = find(task.completed);
-    if (opened) opened.corrections++;
-    if (completed) completed.completed++;
-    if (!task.completed && /^(concluid[oa]|closed|done|resolved|completed)$/.test(norm(task.state))) undated++;
+  for (const metric of Object.keys(sets) as Metric[]) {
+    for (const row of sets[metric]) {
+      const point = buckets.get(event(metric, row)!.slice(0, width));
+      if (point) point[metric]++;
+    }
   }
   const points = [...buckets.values()];
   for (const p of points) if (p.measured) p.sla = Math.round(p.within * 1000 / p.measured) / 10;
-  return { daily, points, undated };
+  return { daily, points, undated, records, sets };
 }

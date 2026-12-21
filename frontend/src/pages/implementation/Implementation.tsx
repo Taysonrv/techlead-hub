@@ -1,5 +1,5 @@
 import { useLocation } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
 import { BarChartRounded, DownloadOutlined, FolderOpenRounded, GroupsOutlined, AccessTimeRounded, CheckCircleOutlineRounded, SpeedRounded, ConfirmationNumberOutlined, WarningAmberRounded } from "@mui/icons-material";
 import { KpiCard } from "../../components/KpiCard";
@@ -14,8 +14,8 @@ import { ProjectMonitor, SourceHealth } from "./ProjectMonitor";
 import { monitor, type Monitoring } from "./monitoring";
 import { ResultCharts } from "./ResultCharts";
 import { ProjectEditor } from "./ProjectEditor";
-import { GridTable, RecordDrawer, TaskProgress, TitleCell } from "./Records";
-import { categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
+import { GridTable, RecordDrawer, SelectionDrawer, TaskProgress, TitleCell } from "./Records";
+import { detailTasks, recordKey, measuredSla, slaLabel, type Explore, categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
 
 const adjustmentTab = 6;
 const tabs = [[0, "Visão geral"], [10,"Projetos"], [5,"Resultados"], [7, "Plano de ação"], [8, "Entregas"], [1, "Atendimentos"], [adjustmentTab, "Adequações e melhorias"],
@@ -119,14 +119,16 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
   const [taskType, setTaskType] = useState("");
   const [draft, setDraft] = useState<{editor: Project | "new" | "teams"; data:Data} | null>(null);
   const setEditor=(editor:Project | "new" | "teams" | null)=>setDraft(editor?{editor,data}:null);
+  const [batch,setBatch] = useState<{title: string; keys: string[]} | null>(null);
   const [selection, setRecord] = useState<Ticket | Task | null>(null);
+  const records = useMemo(() => detailTasks(data), [data]);
   const [unavailable, setUnavailable] = useState(false);
   const [openedAlert, setOpenedAlert] = useState("");
   useEffect(() => {
     if (busy || openedAlert === location.key) return;
     const query = new URLSearchParams(location.search);
     if (query.has("resumo")) {
-      setTab(0); setRecord(null); setOpenedAlert(location.key);
+      setTab(0); setBatch(null); setRecord(null); setOpenedAlert(location.key);
       return;
     }
     const client = query.get("cliente");
@@ -142,15 +144,15 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
     const type = query.has("ticket") ? "ticket" : "task";
     const id = Number(query.get(type));
     if (!Number.isSafeInteger(id) || id <= 0) return;
-    const target = (type === "ticket" ? data.tickets : data.tasks).find(r => r.id === id && (!client || r.client===client) && (!query.has("fase") || r.phase===phase));
+    const target = (type === "ticket" ? data.tickets : records).find(r => r.id === id && (!client || r.client===client) && (!query.has("fase") || r.phase===phase));
     setOpenedAlert(location.key);
     setUnavailable(!target);
-    setRecord(target || null);
+    setBatch(null); setRecord(target || null);
     if (target) {
-      setFilters(f=>({...f,client:target.client,phase:target.phase,from:target.created < f.from?target.created:f.from}));
+      setFilters(f=>({...f,client:target.client,phase:target.phase,from:target.created && target.created < f.from?target.created:f.from}));
       setTab(type==="ticket"?1:3);
     }
-  }, [data, busy, location.key, location.search, openedAlert]);
+  }, [data, busy, location.key, location.search, openedAlert, records]);
 
   const { config, today, users } = data;
   const options = projectOptions(data, filters.phase);
@@ -177,15 +179,21 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
   const { tickets, tasks, backlog, solved, opened } = view;
   const report = monitor(data,view,filters);
   const summaries = report.projects.map(s=>({...s,atRisk:s.level==="Crítico" || s.level==="Atenção"}));
-  const records = [...data.tasks,...tasks.filter(t=>t.viaTicket)];
-  const openTask = (t:Ticket,id:number)=>{
-    const task=records.find(item=>item.id===id && item.client===t.client);
-    setRecord(task??t);
+  const index = useMemo(() => new Map([...data.tickets, ...records].map(item => [recordKey(item), item])), [data, records]);
+  const explore: Explore = (title, items) => {
+    setBatch(items.length === 1 ? null : { title, keys: items.map(recordKey) });
+    setRecord(items.length === 1 ? items[0] : null);
   };
-  const record = selection && ("subject" in selection ? data.tickets : records).find(r=>r.id===selection.id && r.client===selection.client);
+  const openTask = (t:Ticket,id:number)=>{
+    const linked = records.filter(item=>item.client===t.client && item.phase===t.phase &&
+      (item.id===id || t.taskLinks.some(link=>link.id===item.id)));
+    if (linked.length) explore("Tarefas do atendimento #"+t.id,linked);
+    else setRecord(t);
+  };
+  const record = selection && index.get(recordKey(selection));
   const openRecord = (r: Task | Ticket) => setRecord(r);
   const panel = <ProjectMonitor key={JSON.stringify([tab,filters.includePrevious,filters.phase,filters.client,filters.person,filters.creator,filters.scope,filters.from,filters.to])}
-    {...{report,data,view,user,canEdit,refresh,tab,filters}} open={openRecord}
+    {...{report,data,view,user,canEdit,refresh,tab,filters,records}} open={openRecord} explore={explore}
     navigate={(value,client)=>{update({client:client || ""});setTab(value);}} />;
   const score = results(solved);
   const active = summaries.filter(s => !s.p.pending && !s.p.live && (!s.p.start || s.p.start <= today));
@@ -200,15 +208,15 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
     && (!category || categoryOf(t) === category) && (!activeStatus || statusOf(t) === activeStatus) && matchesRecord(t, query));
   const rows = candidates.filter(t => groups[group](t) && taskFilters[linkFilter](t));
   const work = tasks.filter(t => (!activeOnly || t.active) && (!taskType || t.type === taskType) && matchesRecord(t, query));
-  const inspect = (name: string, patch?: Partial<Filter>) => {
-    update(patch || {});
-    setGroup(name);
-    setTab(1);
+  const inspect = (name: string, patch?: Pick<Filter, "client">) => {
+    const base = name === "Abertos no período" ? opened :
+      ["Resolvidos", "Com tempo medido"].includes(name) ? solved : tickets;
+    explore(patch ? name + " · " + short(patch.client) : name,
+      base.filter(t => (!patch || t.client === patch.client) && groups[name](t)));
   };
   function drill(category: string, status: string) {
-    inspect("Todos");
-    setCategory(category);
-    setTicketStatus(status);
+    explore([category, status].filter(Boolean).join(" · ") || "Todos os atendimentos",
+      tickets.filter(t => (!category || categoryOf(t) === category) && (!status || statusOf(t) === status)));
   }
   const count = (n: number, category: string, status: string) => n ?
     <Button key={status || "total"} size="small" aria-label={`${category || "Todas as categorias"} · ${status || "Todos os status"} · ${n} ${n === 1 ? "atendimento" : "atendimentos"}`}
@@ -234,8 +242,8 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
       ["Total", ...matrix.totals, matrix.total],
       [], ["Mês", "Abertos no mês", "Resolvidos", "SLA", "Cobertura", "Média"],
       ...monthly.map(m => [m.month, m.opened, m.solved, m.sla, m.coverage, m.average]),
-      [], ["Ticket", "Cliente", "Organização de origem", "Assunto", "Criado por", "Responsável", "Equipe", "Status", "Categoria", "Natureza", "Abertura", "Solução", "SLA", "Vencido", "Dados incompletos"],
-      ...exported.map(t => [t.id, t.client, t.sourceClient || t.client, t.subject, t.createdBy, t.owner, t.squad, t.status, t.category, t.adjustment, t.created, t.completed, t.sla === "within" ? "No prazo" : t.sla === "outside" ? "Fora" : "", t.overdue ? "Sim" : "", t.missing.join(", ")]),
+      [], ["Ticket", "Cliente", "Organização de origem", "Assunto", "Criado por", "Responsável", "Equipe", "Status", "Categoria", "Natureza", "Abertura", "Solução", "SLA", "Critério do SLA", "Vencido", "Dados incompletos"],
+      ...exported.map(t => [t.id, t.client, t.sourceClient || t.client, t.subject, t.createdBy, t.owner, t.squad, t.status, t.category, t.adjustment, t.created, t.completed, slaLabel(t), t.slaReason, t.overdue ? "Sim" : "", t.missing.join(", ")]),
       [], ...taskLinkRows(exported),
       [], ["Task", "Tipo", "Cliente", "Título", "Responsável", "Situação", "Versão", "Tickets"],
       ...exportedTasks.map(t => [t.id, t.type, t.client, t.title, t.owner, t.state, t.version, t.linked.filter(id => tab === 3 || selectedIds.has(id)).join(", ")]),
@@ -250,7 +258,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
         <LinearProgress sx={{ width: 64 }} variant="determinate" value={p.progress} /> <span>{p.progress}%</span>
       </Stack>,
       <Button key="open" size="small" onClick={() => inspect("Em aberto", { client: p.client })}>{pending.length}</Button>,
-      <Button key="tasks" size="small" onClick={() => { update({ client: p.client }); setActiveOnly(true); setTab(3); }}>{items.length}</Button>,
+      <Button key="tasks" size="small" onClick={() => explore("Tarefas ativas · " + short(p.client), items)}>{items.length}</Button>,
       <Chip key="risk" sx={{ maxWidth: 215, height: "auto", "& .MuiChip-label": { py: .5, whiteSpace: "normal" } }} size="small" variant="outlined" color={atRisk ? "warning" : "default"} label={p.productionOnly ? "Produção" : p.pending ? "A confirmar" : p.live ? (filters.phase === "production" ? "Produção" : "Histórico") : reasons.join(" · ") || (p.forecast ? "Sem alerta" : "Sem previsão")} />,
       <Stack key="team" sx={{ maxWidth: 320, whiteSpace: "normal", minWidth: 160 }}>
         {canEdit && !p.productionOnly && <Button size="small" disabled={busy} sx={{ alignSelf: "start" }} onClick={() => setEditor(p)}>Editar projeto</Button>}
@@ -262,7 +270,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
   const partial = !people.length;
   const mapping = "Mapeamento parcial. Confira as equipes do Movidesk e os usuários vinculados antes de avaliar a participação individual.";
   const solvedCard = { accent:colors.green, title: "Resolvidos", value: solved.length, subtitle: "No período", info: "Atendimentos com solução no período, independentemente da abertura.", onClick: () => inspect("Resolvidos") };
-  const slaCard = { title: "SLA de solução", value: score.sla, subtitle: score.coverage, info: "Percentual de soluções no prazo entre os tickets com medição no Movidesk.", progress: score.percent ?? undefined, onClick: () => setTab(5) };
+  const slaCard = { title: "SLA de solução", value: score.sla, subtitle: score.coverage, info: "Soluções no prazo entre as que têm resolução e vencimento. Adequação, Solicitação e Solicitação de serviço ficam fora do cálculo.", progress: score.percent ?? undefined, onClick: () => explore(score.measured ? "SLA de solução · medições" : "Soluções sem medição", score.measured ? solved.filter(measuredSla) : solved) };
   const cards = [
     filters.phase === "production"
       ? { title: "Em produção", value: summaries.length, subtitle: "Após a virada", info: "Clientes da carteira de produção selecionada.", onClick: () => setTab(5) }
@@ -331,7 +339,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
         ].map(([key, subtitle, accent]) => <KpiCard key={key} title={key} subtitle={subtitle} density="compact" accent={accent}
           value={candidates.filter(taskFilters[key]).length} active={linkFilter === key}
           info="Cada atendimento conta uma vez. Use Mais filtros para incluir pendências anteriores. Evoluções sem natureza definida ficam em A classificar."
-          onClick={() => setLinkFilter(linkFilter === key ? "Todas" : key)} />)}
+          onClick={() => explore(key, candidates.filter(taskFilters[key]))} />)}
       </KpiGrid>}
       {(tab === 1 || adjustmentsOnly || tab === 3) && <Paper variant="outlined" sx={{ ...row, p: 1.75, borderRadius: "var(--hub-radius-lg)",
         "& .MuiTextField-root": { minWidth: 0, flex: "1 1 160px" }, "& .MuiTextField-root:first-of-type": { flex: "2 1 260px" } }}>
@@ -366,34 +374,44 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
         <Chip label={`${tab === 3 ? work.length : rows.length} registros`} />
       </Paper>}
       {(tab === 1 || adjustmentsOnly) && <GridTable labels={["Ticket e assunto", "Movidesk", "Tarefa e status", "Responsável / Criado por", "Abertura", "Prazo"]}
-        rows={rows.map(t => ({ id: t.id, cells: [<TitleCell key="ticket" record={t} select={setRecord} />,
+        rows={rows.map(t => ({ id: t.id, open: () => openRecord(t), cells: [<TitleCell key="ticket" record={t} select={setRecord} />,
           <Stack key="status" spacing={.4} sx={{ alignItems: "start" }}>
             <Chip size="small" variant="outlined" color={t.solved ? "success" : t.paused ? "warning" : t.open ? "info" : "default"} label={t.status || "Sem status"} />
             <Typography variant="caption" color={t.critical ? "error.main" : "text.secondary"}>{[t.adjustment || t.category, t.urgency].filter(Boolean).join(" · ")}</Typography></Stack>,
           <TaskProgress key="task" ticket={t} select={openTask} />,
           <Stack key="owner" sx={{ minWidth: 140, maxWidth: 220, whiteSpace: "normal" }}><Typography variant="body2">{t.owner || "—"}</Typography>
             <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 220, whiteSpace: "normal" }}>{t.createdBy ? "Por "+t.createdBy : t.squad}</Typography></Stack>,
-          formatDate(t.created), t.overdue ? <Chip key="due" size="small" color="error" label="Vencido" /> : t.paused ? "Pausado" : t.due ? new Date(t.due).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—",
+          formatDate(t.created), t.overdue ? <Chip key="due" size="small" color="error" label="Vencido" /> : t.solved ? slaLabel(t) : t.open && t.paused ? "Pausado" : t.due ? new Date(t.due).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—",
         ] }))} />}
       {tab === 2 && <ExecutiveSection compact title="Participação dos consultores" icon={<GroupsOutlined />}
         subtitle="Selecione a quantidade criada para ver os chamados abertos pelo consultor. Participações incluem também ações e atribuições.">
         {partial && <Alert severity="info" sx={{ mb: 1 }} action={admin ? <Button disabled={busy} onClick={() => setEditor("teams")}>Equipes</Button> : undefined}>{mapping}</Alert>}
         <GridTable numericSummary labels={["Consultor", "Criados no período", "Participações", "Em aberto como responsável", "Críticos", "Resolvidos", "SLA", "Média de solução"]}
           rows={people.filter(m => summaries.some(({ p }) => includesPerson(p, m)) || tickets.some(t=>t.creators?.includes(m.id))).map(m => {
-            const authored=opened.filter(t=>t.creators?.includes(m.id)).length;
+            const authored=opened.filter(t=>t.creators?.includes(m.id));
             const involved = (t: Ticket) => t.participants.includes(m.id);
             const done = solved.filter(involved);
             const stats = results(done);
-            return { id: m.id, cells: [<Button key="person" sx={{ maxWidth: 260, textAlign: "left", whiteSpace: "normal", minWidth: 175 }} onClick={() => tickets.some(involved)?inspect("Todos", { person: m.id,creator:0 }):inspect("Todos",{creator:m.id,person:0})}>{m.name}</Button>,
-              <Button key="creator" aria-label={"Atendimentos criados por "+m.name} disabled={!authored} onClick={()=>inspect("Abertos no período",{creator:m.id,person:0})}>{authored}</Button>, tickets.filter(involved).length,
-              backlog.filter(t => t.assigned.includes(m.id)).length, backlog.filter(t => t.critical && involved(t)).length, done.length, stats.sla, stats.average] };
+            const contributions = tickets.filter(involved);
+            const cell = (label: string, items: Ticket[], value: string | number = items.length) =>
+              <Button key={label} aria-label={label + " · " + m.name + " · " + value} disabled={!items.length}
+                onClick={() => explore(label + " · " + m.name, items)}>{value}</Button>;
+            return { id: m.id, cells: [<Button key="person" sx={{ maxWidth: 260, textAlign: "left", whiteSpace: "normal", minWidth: 175 }}
+              onClick={() => explore(m.name, [...new Set([...authored, ...contributions, ...done])])}>{m.name}</Button>,
+              cell("Criados", authored), cell("Participações", contributions),
+              cell("Em aberto como responsável", backlog.filter(t => t.assigned.includes(m.id))),
+              cell("Críticos", backlog.filter(t => t.critical && involved(t))), cell("Resolvidos", done),
+              cell("SLA", stats.measured ? done.filter(measuredSla) : done, stats.sla),
+              cell("Tempo médio", done.filter(groups["Com tempo medido"]), stats.average)] };
           })} />
       </ExecutiveSection>}
       {tab === 3 && <GridTable labels={["Tarefa e título", "Tipo", "Status", "Responsável", "Abertura", "Versão", "Tickets"]}
-        rows={work.map(t => ({ id: t.client+":"+t.id, cells: [<TitleCell key="task" record={t} select={openRecord} />, t.type,
+        rows={work.map(t => ({ id: t.client+":"+t.id, open: () => openRecord(t), cells: [<TitleCell key="task" record={t} select={openRecord} />, t.type,
           <Chip key="state" size="small" variant="outlined" color={t.blocked ? "error" : t.active ? "info" : t.completed ? "success" : "default"} label={t.state || "Sem status"} />,
           <Typography key="owner" variant="body2" sx={{ minWidth: 130, maxWidth: 220, whiteSpace: "normal" }}>{t.owner || "—"}</Typography>,
-          formatDate(t.created), t.version, t.linked.length] }))} />}
+          formatDate(t.created), t.version, t.linked.length ?
+            <Button key="links" onClick={()=>explore("Atendimentos · #"+t.id,
+              data.tickets.filter(ticket=>ticket.client===t.client && t.linked.includes(ticket.id)))}>{t.linked.length}</Button> : 0] }))} />}
       {tab === 4 && <ExecutiveSection compact title="Projetos em risco" accent={colors.warning} icon={<WarningAmberRounded />}
         action={<Chip size="small" label={flagged.length} color={flagged.length ? "warning" : "default"} />}
         subtitle="Alertas de prazo, chamados críticos, impedimentos e tarefas bloqueadas.">
@@ -414,17 +432,18 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
           <KpiCard icon={<ConfirmationNumberOutlined />} onClick={()=>inspect("Abertos no período")} title="Aberturas" value={opened.length} subtitle="No período" accent={colors.info} info="Tickets criados no período selecionado." />
           <KpiCard icon={<CheckCircleOutlineRounded />} {...solvedCard} />
           <KpiCard icon={<AccessTimeRounded />} onClick={()=>inspect("Com tempo medido")} title="Tempo médio" value={score.average} subtitle={score.timed===1?"1 medição":`${score.timed} medições`} accent={colors.cyan} info="Tempo corrido entre a abertura e a solução ou o fechamento." />
-          <KpiCard icon={<SpeedRounded />} accent={score.percent===null?colors.info:score.percent>=97?colors.green:colors.warning} {...slaCard} info="Selecione para investigar soluções fora do prazo. O SLA considera apenas tickets com medição." onClick={() => inspect("SLA fora do prazo")} />
+          <KpiCard icon={<SpeedRounded />} accent={score.percent===null?colors.info:score.percent>=97?colors.green:colors.warning} {...slaCard} />
         </KpiGrid>
         <ResultCharts view={view} from={filters.from} to={filters.to} rows={monthly}
-          earlier={!!filters.includePrevious} onClient={client => inspect("Em aberto", {client})}
-          drill={(name,from,to)=>inspect(name,{from,to})}
-          category={label=>{inspect("Abertos no período");setCategory(label);}}
-          status={label=>inspect(label)} />
+          earlier={!!filters.includePrevious} explore={explore} />
+
         {panel}
       </Stack>}
     </>}
     {draft && <ProjectEditor config={draft.data.config} recipients={draft.data.recipients ?? []} users={draft.data.users.filter(u => u.id > 0)} selected={draft.editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
-    {record && <RecordDrawer key={("subject" in record?"t":"a")+record.id} record={record} select={setRecord} users={users} tasks={records} tickets={data.tickets} />}
+    {batch && <SelectionDrawer title={batch.title} visible={!record}
+      items={batch.keys.flatMap(key => index.get(key) ?? [])} close={() => setBatch(null)} select={setRecord} />}
+    {record && <RecordDrawer key={recordKey(record)} record={record} back={batch ? () => setRecord(null) : undefined}
+      select={next => { if (!next) setBatch(null); setRecord(next); }} users={users} tasks={records} tickets={data.tickets} />}
   </Stack>;
 }

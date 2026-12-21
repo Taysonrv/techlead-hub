@@ -207,3 +207,35 @@ test("período do Dashboard separa aberturas, soluções e tarefas sem trazer me
   assert.equal(extended.adjustments.length,0);
   assert.deepEqual(extended.tasks.map(t=>t.id),[10,11,21]);
 });
+
+test("Este mês · cada número do gráfico abre exatamente os registros do evento, incluindo soluções de meses anteriores", async () => {
+  const {implementationSeries,detailTasks,recordKey} = await import("../src/pages/implementation/portfolio.ts");
+  const filter = {...filters,includePrevious:false,from:"2026-12-01",to:"2026-12-21"};
+  const link = {id:50,type:"Correção Clientes",source:"Azure DevOps",created:"2026-11-02",completed:"2026-12-21",state:"Concluído"};
+  const tickets = Array.from({length:40},(_,i)=>({...base,id:i+1,taskLinks:i<2?[link]:[],
+    created:i<2?"2026-11-10":i===39?"2026-12-21":"2026-12-01",
+    completed:i<23 ? (i===0?"2026-12-01":"2026-12-21") : null,
+    adjustment:i<14?"Adequação":i===14?"A classificar":null,
+    sla:i===0?"outside":i<5?"within":i<20?"excluded":"unmeasured"}));
+  const scope={...data,tickets,tasks:[]};
+  const view=selectPortfolio(scope,filter,1);
+  const daily=implementationSeries(filter.from,filter.to,view);
+  assert.deepEqual([daily.sets.opened.length,daily.sets.solved.length,daily.sets.measured.length],[38,23,5]);
+  assert.deepEqual(daily.points.slice(0,2).map(p=>p.sla),[0,null]);
+  assert.deepEqual(daily.records("measured","2026-12-01").map(t=>t.id),[1]);
+  assert.equal(daily.records("adaptations").length,12);
+  assert.equal(daily.records("improvements").length,0);
+  assert.equal(daily.records("unclassified")[0].id,15);
+  assert.equal(daily.records("completed").length,1);
+  assert.equal(daily.records("corrections").length,0);
+  assert.equal(daily.records("completed")[0].viaTicket,1);
+  assert.equal(recordKey(detailTasks(scope)[0]),recordKey(daily.records("completed")[0]));
+  for(const chart of [daily,implementationSeries("2026-11-01",filter.to,selectPortfolio(scope,{...filters,to:filter.to},1))]){
+    for(const point of chart.points)for(const metric of Object.keys(chart.sets)){
+      assert.equal(chart.records(metric,point.key).length,point[metric]);
+    }
+  }
+  assert.equal(results(view.solved).timed,0);
+  assert.equal(results(view.solved).percent,80);
+  assert.equal(results(view.solved.slice(5)).percent,null);
+});

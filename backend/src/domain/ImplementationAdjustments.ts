@@ -16,9 +16,16 @@ function label(value?: string | null): Nature {
   return reportAdjustmentType(text);
 }
 
+function titleNature(value: string): Nature {
+  // Um rótulo combinado não distingue as duas naturezas.
+  const title = norm(value).replace(/^\d+\s*[-–.:]\s*/, "").replace(/^(?:\[[^\]]+\]\s*)+(?=\[?(?:adequacao|melhoria))/, "");
+  if (/^\[?(?:adequacao\s*[/&-]\s*melhoria|melhoria\s*[/&-]\s*adequacao)\b/.test(title)) return "evolution";
+  return adjustmentTitleType(value);
+}
+
 export function azureNature(item: {workItemType: string; tags: string | null; title: string}): Nature {
   if (norm(item.workItemType) !== "evolucao") return null;
-  const signals = [...(item.tags ?? "").split(/[;,|\r\n]+/).map(label), adjustmentTitleType(item.title)];
+  const signals = [...(item.tags ?? "").split(/[;,|\r\n]+/).map(label), titleNature(item.title)];
   const kinds = new Set(signals.filter(n => n === "adaptation" || n === "improvement"));
   return kinds.size === 1 ? [...kinds][0]! : "evolution";
 }
@@ -42,7 +49,7 @@ export function adjustmentOf(ticket: {
   if (category === "improvement") return "Melhoria";
   if (!category && (isBug(ticket.category, ticket.taskType) ||
       ticket.taskLinks.some(link => norm(link.type) === "correcao clientes"))) return null;
-  const signals = [category, label(ticket.taskType), adjustmentTitleType(ticket.subject), ...ticket.taskLinks.map(l => l.nature)];
+  const signals = [category, label(ticket.taskType), titleNature(ticket.subject), ...ticket.taskLinks.map(l => l.nature)];
   const kinds = new Set(signals.filter(n => n === "adaptation" || n === "improvement"));
   if (kinds.size === 1) return kinds.has("adaptation") ? "Adequação" : "Melhoria";
   return signals.some(Boolean) ? "A classificar" : null;
