@@ -345,7 +345,7 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) auto" }, alignItems: "center", gap: { xs: 1, md: 2 } }}>
         <Box ref={searchContainerRef} sx={{ position: "relative", width: "100%", maxWidth: 740, minWidth: 0 }}>
           <TextField id="global-search" inputRef={searchInputRef} fullWidth size="small" value={query}
-            onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Buscar no Hub"
+            onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Buscar no Hub por cliente, ticket, tarefa ou rotina"
             slotProps={{
               htmlInput: { "aria-label": "Busca global do Hub" },
               input: {

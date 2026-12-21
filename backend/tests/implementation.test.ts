@@ -191,6 +191,7 @@ test("o administrador e a coordenação do Suporte veem a Central mesmo com perm
 test("busca global encontra Implantação apenas para administração e coordenação do Suporte", async t => {
   const { GlobalController } = await import("../src/controllers/GlobalController");
   const controller = new GlobalController();
+  mock(t, prisma.systemSetting, "findUnique", {value:JSON.stringify(setup())});
   mock(t, prisma.ticket, "findMany", []);
   mock(t, prisma.azureWorkItem, "findMany", []);
   for (const role of ["COORDENADOR", "ADMIN", "ANALISTA"]) {
@@ -443,6 +444,7 @@ test("somente a administração escolhe uma liderança elegível e a troca reini
 });
 
 test("alertas isolam a liderança, ignoram histórico anterior e agrupam mudanças e versões por cliente", async t => {
+  mock(t, prisma.user, "findMany", users);
   const { implementationAlerts } = await import("../src/services/ImplementationAlertService");
   const since = new Date(Date.now()-3600000);
   const before = new Date(+since-3600000);
@@ -548,4 +550,54 @@ test("mudança na previsão conserva o horário até a próxima mudança",()=>{
   const next=editPortfolio(config,{...config,projects:config.projects.map((p,i)=>i?p:{...p,forecast:"2027-01-01"})},false,[7],now);
   assert.equal(next.projects[0]!.forecastChange?.at,now.toISOString());
   assert.deepEqual(editPortfolio(next,next,false,[7]).projects[0]!.forecastChange,next.projects[0]!.forecastChange);
+});
+
+test("liderança cria projeto, associa conta elegível e registra nome do Movidesk sem conceder acesso",async t=>{
+  const config=setup();
+  const item={...config.projects[0]!,client:"Carteira de Teste",consultants:[8],consultantNames:["Érica Lima"],live:"2026-12-01",lead:7};
+  const input={...config,projects:[...config.projects,item]};
+  assert.throws(()=>editPortfolio(config,input,false,[7,8],now,[]),/perfil de consultor/);
+  const saved=editPortfolio(config,input,false,[7,8],now,[8]);
+  assert.equal(saved.projects.at(-1)?.lead,null);
+  assert.equal(saved.projects.at(-1)?.live,"");
+  assert.equal(visibleProjects(saved,{...consultant,userId:8}).length,1);
+  assert.equal(visibleProjects(saved,{...consultant,userId:9}).length,0);
+  mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(saved)});
+  mock(t,prisma.user,"findMany",[...users,{id:8,name:"Alberto",permissions:["implementation-consultant"]}]);
+  mock(t,prisma.ticket,"findMany",[{...ticket,client:item.client,createdBy:" ERICA  LIMA "},{...ticket,client:item.client,movideskId:102,owner:"Érica Lima",createdBy:"Outro"}]);
+  mock(t,prisma.azureWorkItem,"findMany",[]);
+  try{
+    const view=await implementationView(lead);
+    const author=view.users.find(u=>u.name==="Érica Lima")!;
+    assert.deepEqual(view.tickets[0]!.creators,[author.id]);
+    assert.deepEqual(view.tickets[1]!.creators,[]);
+    assert.ok(view.tickets[1]!.assigned.includes(author.id));
+  }finally{applyProjectScope(config.projects);}
+});
+
+test("busca e painel lateral respeitam projetos, grafias, origem pública e corte de produção",async t=>{
+  const {implementationDetail,implementationSearch}=await import("../src/services/ImplementationLookup");
+  const config=setup();
+  mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(config)});
+  const sample={...ticket,ticketType:2,subject:"Dados CooperMutum",client:"SIAGRI SISTEMAS"};
+  mock(t,prisma.ticket,"findMany",[sample]);
+  mock(t,prisma.azureWorkItem,"findMany",[]);
+  mock(t,prisma.ticket,"findFirst",sample);
+  const hits=await implementationSearch(lead,"copermutum");
+  assert.ok(hits.some(h=>h.path.includes("cliente=COOPERMUTUM")));
+  assert.ok(hits.some(h=>h.path.includes("ticket=912345")));
+  assert.deepEqual(await implementationSearch(consultant,"#912345"),[]);
+  await assert.rejects(implementationDetail(consultant,"ticket",912345),/indisponível/);
+  await assert.rejects(implementationDetail({...lead,permissions:null,role:"ANALISTA"},"ticket",912345),/Sem acesso/);
+  assert.ok((await implementationDetail(lead,"ticket",912345)).url?.endsWith("/912345"));
+});
+
+test("avisos de produção dependem da permissão e da autoria, sem confundir o responsável",async t=>{
+  const {productionOpenings}=await import("../src/services/ImplementationService");
+  const sample={...ticket,ticketType:2,client:"COAP",owner:"Ana Lima",createdBy:"Outro"};
+  mock(t,prisma.user,"findMany",users);
+  mock(t,prisma.ticket,"findMany",[sample,{...sample,movideskId:233,createdBy:"Ana Lima"}]);
+  assert.deepEqual(await productionOpenings(lead,setup(),new Date(0)),[]);
+  const hits=await productionOpenings({...lead,permissions:["implementation-lead","implementation-production"]},setup(),new Date(0));
+  assert.deepEqual(hits.map(t=>t.id),[233]);
 });

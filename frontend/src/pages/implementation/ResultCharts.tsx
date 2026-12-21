@@ -62,7 +62,7 @@ export function ResultCharts({ view, from, to, onClient }: Props) {
       <SectionInfo title="Até 45 dias, os gráficos mostram cada dia. Para comparar meses, amplie o período." />
     </Stack>
     <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 440px), 1fr))", gap: 2 }}>
-      {panel("Fluxo de atendimentos", "Abertura e solução pela data de cada evento no Movidesk.",
+      {daily && panel("Fluxo diário de atendimentos", "Abertura e solução pela data de cada evento no Movidesk.",
         [["opened","Abertos",blue],["solved","Resolvidos",green]])}
       {panel("Correções no Azure", "Tarefas únicas pela criação e pela conclusão registrada." + (undated ? ` Sem data de conclusão no recorte · ${undated}.` : ""),
         [["corrections","Criadas",violet],["completed","Concluídas",green]], true)}

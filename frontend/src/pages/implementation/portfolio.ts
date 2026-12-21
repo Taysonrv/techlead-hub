@@ -1,13 +1,14 @@
 import type { Monitoring } from "./monitoring";
 import type { Allocation } from "./goLive";
 export type Project = {
+  consultantNames?: string[];
   pending?: boolean; productionOnly?: boolean;
   client: string; lead: number | null; consultants: number[]; start: string; forecast: string;
   live: string; stage: string; progress: number | null; blocker: string; notes: string;
 };
 export type RosterEntry = { name: string; email: string; owner: string; client: string; goLive: boolean };
 export type Config = { recipientId?: number | null; roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: Allocation[] };
-export type Member = { rosterProjects?: string[]; id: number; name: string; movideskOwnerName: string | null };
+export type Member = { assignable?: boolean; rosterProjects?: string[]; id: number; name: string; movideskOwnerName: string | null };
 type RecordBase = { id: number; client: string; owner: string | null; created: string; phase: string };
 export type TaskLink = {
   created?: string; completed?: string | null;
@@ -15,6 +16,7 @@ export type TaskLink = {
   version: string | null; owner: string | null; changed: string | null; blocked: boolean; active: boolean; done: boolean;
 };
 export type Ticket = RecordBase & {
+  creators?: number[]; createdBy?: string|null;
   lastMovement?: string; department?: string | null; reopened?: string | null;
   adjustment: "Adequação" | "Melhoria" | "A classificar" | null; taskLinks: TaskLink[]; taskType: string | null;
   sourceClient?: string | null; subject: string; squad: string | null; status: string; category: string | null; urgency: string | null;
@@ -27,7 +29,7 @@ export type Task = RecordBase & {
   completed: string | null;
   viaTicket?: number; title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
 };
-export type Data = { monitoring?: Monitoring; recipients: {id:number; name:string}[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
+export type Data = { receivesAlerts?: boolean; monitoring?: Monitoring; recipients: {id:number; name:string}[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
 export const formatDate = (day?: string | null) => day ? day.split("-").reverse().join("/") : "—";
 export const short = (client: string) => client.includes("COOPERATIVA AGROPECUARIA COMAG") ? "COMAG" : client.split(" - ")[0];
 export const norm = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
@@ -36,11 +38,11 @@ export const openSupport = (t: Ticket) => t.open && t.support;
 export const openDev = (t: Ticket) => t.open && t.development;
 export const scopes = ["Carteira", "Equipe", "Compartilhados", "Minha operação"];
 export const groups: Record<string, (t: Ticket) => boolean> = {
-  "Todos": () => true, "Em aberto": t => t.open, "Críticos": t => t.critical, "Vencidos": t => t.overdue,
+  "Todos": () => true, "Abertos no período": () => true, "Com tempo medido": t => t.hours !== null, "Em aberto": t => t.open, "Críticos": t => t.critical, "Vencidos": t => t.overdue,
   "Com o Suporte": openSupport, "Com Desenvolvimento": openDev, "Resolvidos": t => t.solved,
   "Dados incompletos": t => !!t.missing.length, "SLA fora do prazo": t => t.sla === "outside",
 };
-export type Filter = { client: string; person: number; scope: string; phase: string; from: string; to: string };
+export type Filter = { creator?: number; client: string; person: number; scope: string; phase: string; from: string; to: string };
 export const includesPerson = (p: Project, person: Member) =>
   p.consultants.includes(person.id) || p.lead === person.id || !!person.rosterProjects?.includes(p.client);
 export function projectOptions(data: Data, phase: string) {
@@ -52,7 +54,7 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
     (!f.person || includesPerson(p, person)));
   const clients = new Set(projects.map(p => p.client));
   const visible = (row: RecordBase) => clients.has(row.client) && row.phase === f.phase;
-  const matching = data.tickets.filter(t => visible(t) && (!f.person || t.participants.includes(f.person))
+  const matching = data.tickets.filter(t => visible(t) && (!f.creator || t.creators?.includes(f.creator)) && (!f.person || t.participants.includes(f.person))
     && (f.scope === "Minha operação" ? t.assigned.includes(user) : f.scope === "Equipe" ? t.team
       : f.scope === "Compartilhados" ? shared(t) : true));
   const inside = (date: string | null) => !!date && date >= f.from && date <= f.to;
@@ -67,7 +69,7 @@ export function selectPortfolio(data: Data, f: Filter, user: number) {
   const taskKey = (client: string,id: number) => JSON.stringify([client,id]);
   for (const task of data.tasks) {
     if (visible(task) && (task.linked.some(id => ids.has(id)) ||
-      (f.scope === "Carteira" && !f.person && (task.active || inside(task.created) || inside(task.completed)))))
+      (f.scope === "Carteira" && !f.person && !f.creator && (task.active || inside(task.created) || inside(task.completed)))))
       authorized.set(taskKey(task.client,task.id), task);
   }
   for (const t of matching) for (const link of t.taskLinks ?? []) {
@@ -108,7 +110,7 @@ export function results(rows: Ticket[]) {
   return {
     percent,
     sla: percent !== null ? percent.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%" : "—",
-    coverage: `${within} no prazo de ${measured.length} medidos`,
+    coverage: measured.length ? `${within} de ${measured.length} no prazo` : "Sem medição no período",
     average: timed.length ? (timed.reduce((sum, n) => sum + n, 0) / timed.length).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " h" : "—",
     timed: timed.length,
   };
@@ -145,7 +147,7 @@ const searchKey = (value: string) => norm(value).replace(/\bcopermutum\b/g, "coo
 export function matchesRecord(record: Ticket | Task, query: string) {
   if (!query) return true;
   const fields = "subject" in record
-    ? [record.subject, record.sourceClient, record.status, record.category, record.adjustment,
+    ? [record.subject, record.createdBy, record.sourceClient, record.status, record.category, record.adjustment,
       ...record.taskLinks.flatMap(l => [l.id, l.owner, l.state, l.version, l.type])]
     : [record.title, record.state, record.version];
   return searchKey([record.id, record.client, record.owner, ...fields].join(" ")).includes(searchKey(query).replace(/^#/, ""));

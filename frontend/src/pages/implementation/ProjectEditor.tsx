@@ -16,12 +16,15 @@ export function ProjectEditor({ selected, config, users, recipients, admin, clos
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const editingTeams = selected === "teams";
+  const [pendingName,setPendingName] = useState("");
   const add = selected === "new";
   const update = (changes: Partial<Project>) => setProject({ ...project, ...changes });
   async function save() {
     if (!editingTeams && project.live !== (typeof selected === "string" ? "" : selected.live)
       && !window.confirm("Alterar a entrada efetiva reclassifica tickets e tasks entre Implantação e Produção pela data de criação. Confirmar?")) return;
-    const projects = add ? [...config.projects, project] : config.projects.map(p => p === selected ? project : p);
+    const names = Array.from(new Set([...(project.consultantNames??[]),pendingName.trim()].filter(Boolean)));
+    const draft={...project,consultantNames:names};
+    const projects = add ? [...config.projects, draft] : config.projects.map(p => typeof selected!=="string" && p.client===selected.client ? draft : p);
     setBusy(true);
     try {
       await api.put("/implementation", { revision: config.revision, projects, ...(editingTeams ? { recipientId: recipientId || null } : {}), ...(editingTeams && roster ? { roster } : {}), teams: teams.split("\n").filter(t => t.trim()) });
@@ -66,7 +69,7 @@ export function ProjectEditor({ selected, config, users, recipients, admin, clos
           <TextField label="Nomes das equipes no Movidesk" multiline minRows={5} value={teams}
           helperText="Um nome exato por linha. A equipe atual e o histórico de responsáveis serão considerados."
           onChange={e => setTeams(e.target.value)} /></> : <>
-          {add && <TextField required label="Organização no Movidesk" helperText="Use o nome exato. O cadastro amplia a sincronização do SIMER. Para trazer registros antigos, faça uma sincronização completa."
+          {add && <TextField required label="Organização no Movidesk" helperText="Use o nome exato. A próxima sincronização do Movidesk buscará também o histórico deste cliente desde 2026."
             value={project.client} onChange={e => update({ client: e.target.value })} />}
           {admin && <>
             {project.pending !== undefined && !project.live && <TextField select label="Participação na carteira" value={project.pending ? "pending" : "active"}
@@ -78,11 +81,18 @@ export function ProjectEditor({ selected, config, users, recipients, admin, clos
               <MenuItem value="">Sem vínculo</MenuItem>
               {users.map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
             </TextField>
-            <Autocomplete multiple options={users} getOptionKey={u => u.id} getOptionLabel={u => u.name}
-              value={users.filter(u => project.consultants.includes(u.id))}
-              onChange={(_, items) => update({ consultants: items.map(u => u.id) })}
-              renderInput={params => <TextField {...params} label="Consultores" helperText="O acesso depende do perfil definido em Permissões por usuário. Confira o vínculo do Movidesk em Usuários." />} />
           </>}
+          <Autocomplete multiple options={users.filter(u=>admin || u.assignable || project.consultants.includes(u.id))} getOptionKey={u => u.id} getOptionLabel={u => u.name}
+              value={users.filter(u => project.consultants.includes(u.id))}
+              onChange={(_, items) => update({ consultants: [...items.map(u => u.id),...project.consultants.filter(id=>!users.some(u=>u.id===id))] })}
+              renderInput={params => <TextField {...params} label="Consultores com conta no Hub" helperText="O vínculo libera este projeto para usuários com perfil de consultor." />} />
+          <Autocomplete multiple freeSolo options={users.map(u=>u.movideskOwnerName||u.name).filter((name,i,all)=>all.indexOf(name)===i)}
+            value={project.consultantNames??[]} inputValue={pendingName}
+            onInputChange={(_,v,reason)=>{if(reason!=="reset" && reason!=="blur")setPendingName(v);}}
+            onChange={(_,v)=>{update({consultantNames:v});setPendingName("");}}
+            renderInput={params=><TextField {...params} label="Consultores pelo nome no Movidesk"
+              helperText="Digite o nome completo e pressione Enter. Esses nomes identificam autores e participantes sem conceder acesso."/>}/>
+
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
             <TextField fullWidth select label="Etapa" value={project.stage} onChange={e => update({ stage: e.target.value })}>
               {stages.map(stage => <MenuItem key={stage} value={stage}>{stage}</MenuItem>)}
@@ -93,7 +103,7 @@ export function ProjectEditor({ selected, config, users, recipients, admin, clos
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
             {(["start", "forecast", "live"] as const).map((key, i) => <TextField key={key} type="date" fullWidth
               label={["Início", "Previsão", "Entrada efetiva"][i]} slotProps={{ inputLabel: { shrink: true } }}
-              disabled={(key !== "forecast" && !admin) || (key === "live" && project.client === "COOPERATIVA AGROPECUARIA COMAG - CURITIBA-PR")}
+              disabled={(key === "live" && !admin) || (key === "live" && project.client === "COOPERATIVA AGROPECUARIA COMAG - CURITIBA-PR")}
               value={project[key]} onChange={e => update({ [key]: e.target.value })} />)}
           </Stack>
           <TextField label="Impedimento atual" multiline minRows={2} value={project.blocker} onChange={e => update({ blocker: e.target.value })}

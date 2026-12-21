@@ -1,3 +1,5 @@
+import { implementationSearch } from "../services/ImplementationLookup";
+import { portfolioNames, PRODUCTION_CLIENTS } from "../domain/OperationalScope";
 import { canBrowseImplementation } from "../domain/Implementation";
 import { filterKnownProblemsToScope } from "../services/KnownProblemScopeService";
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
@@ -63,9 +65,9 @@ export class GlobalController {
       ...(canReadEvolutions ? ["evolu"] : []),
       ...(canReadSupport ? ["apoio"] : []),
     ].map((term) => ({ workItemType: { contains: term, mode: "insensitive" as const } }));
-    const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    const query = typeof req.query.q === "string" ? req.query.q.trim().replace(/^#(?=\d)/,"").slice(0,120) : "";
     if (query.length < 2) return res.json({ items: [] });
-    const numeric = Number(query);
+    const numeric = /^\d{1,9}$/.test(query) ? Number(query) : NaN;
     const normalizedQuery = normalizeSearch(query);
     const client = typeof req.query.client === "string" ? req.query.client.trim() : "";
     const clientScope = req.query.clientScope === "predominant" || req.query.clientScope === "others" ? req.query.clientScope : "all";
@@ -95,7 +97,9 @@ export class GlobalController {
         : false;
       return allowed && normalizeSearch([item.title, item.subtitle, ...item.keywords].join(" ")).includes(normalizedQuery);
     }).slice(0, 10);
-    const [tickets, workItems, versions] = await Promise.all([
+    const [central,tickets, workItems, versions] = await Promise.all([
+      authenticatedRequest.auth && canBrowseImplementation(authenticatedRequest.auth) && clientScope==="all"
+        ? implementationSearch(authenticatedRequest.auth,query,true) : [],
       canReadTickets ? prisma.ticket.findMany({
         where: scopedTicketWhere({ AND: [ticketOperationalScope(), clientFilter, { OR: [
           { subject: { contains: query, mode: "insensitive" } },
@@ -160,13 +164,18 @@ export class GlobalController {
       ] }] }), select: { client: true }, distinct: ["client"], take: 100 }),
     ]) : null;
 
+    const matches = new Set(central.map(item=>item.id));
+    const clients = can("clients") && clientScope==="all" ? PRODUCTION_CLIENTS.filter(name=>
+      portfolioNames(name).some(alias=>normalizeSearch(alias).includes(normalizedQuery))).slice(0,5).map(name=>({
+        id:"client-"+name,type:"Cliente",title:name,subtitle:"Carteira SIMER · Produção",path:"/clientes?cliente="+encodeURIComponent(name),
+      })) : [];
     return res.json({ comparison: comparison ? {
       predominantTickets: comparison[0],
       otherTickets: comparison[1],
       otherClients: comparison[2].filter((item) => Boolean(item.client)).length,
     } : null, items: [
-      ...navigation,
-      ...tickets.map((item) => {
+      ...clients, ...central, ...navigation,
+      ...tickets.filter(item=>!matches.has("ticket-"+item.movideskId)).map((item) => {
         const linkedTask = item.taskNumber ? linkedTaskById.get(item.taskNumber) : undefined;
         const taskState = linkedTask?.state ?? item.taskStatus;
         const deliveredVersion = isCompletedTask(taskState) ? linkedTask?.deliveredVersion ?? item.deliveredVersion : null;
@@ -185,7 +194,7 @@ export class GlobalController {
           path: `/tickets?movidesk=${item.movideskId}`,
         };
       }),
-      ...visibleWorkItems.map((item) => ({ id: `task-${item.id}`, type: item.workItemType, title: `#${item.id} · ${item.title}`, subtitle: [item.client, item.state].filter(Boolean).join(" · "), path: `${workItemPath(item.workItemType)}?task=${item.id}` })),
+      ...visibleWorkItems.filter(item=>!matches.has("task-"+item.id)).map((item) => ({ id: `task-${item.id}`, type: item.workItemType, title: `#${item.id} · ${item.title}`, subtitle: [item.client, item.state].filter(Boolean).join(" · "), path: `${workItemPath(item.workItemType)}?task=${item.id}` })),
       ...versions.filter((item) => item.deliveredVersion).map((item) => ({ id: `version-${item.deliveredVersion}`, type: "Versão", title: item.deliveredVersion!, subtitle: "Versão entregue em Work Items", path: `/versoes?search=${encodeURIComponent(item.deliveredVersion!)}` })),
     ] });
   };

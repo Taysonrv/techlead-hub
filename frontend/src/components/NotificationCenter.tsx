@@ -704,7 +704,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
         open={Boolean(toast)}
         autoHideDuration={5000}
         onClose={(_, reason) => { if (reason !== "clickaway") setToastQueue((current) => current.slice(1)); }}
-        anchorOrigin={{vertical:"bottom",horizontal:"right"}}
+        anchorOrigin={{vertical:implementation?"top":"bottom",horizontal:"right"}}
       >
         <Alert
           severity={toast?.kind === "OPERATION_ALERT" || toast?.kind === "KNOWN_PROBLEM" ? "warning" : toast?.kind === "AZURE_COMPLETED" ? "success" : "info"}

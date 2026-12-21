@@ -24,7 +24,7 @@ test("backlog permanece, abertura e solução usam a data de cada evento", () =>
   const series = months(filters.from, filters.to, v.opened, v.solved);
   assert.deepEqual(series.map(m => m.sla), ["—", "100%"]);
   assert.equal(results(v.solved).average, "5 h");
-  assert.equal(results(v.solved).coverage, "1 no prazo de 1 medidos");
+  assert.equal(results(v.solved).coverage, "1 de 1 no prazo");
 });
 test("participação, responsabilidade e compartilhamento têm filtros independentes", () => {
   const view = (scope, id = 1) => selectPortfolio(data, { ...filters, scope }, id);
@@ -173,4 +173,15 @@ test("exportação da reunião mantém texto literal e não gera fórmulas",asyn
   const text=workbook([{name:"Teste",headers:["Cliente","Tickets"],rows:[["=A1&B1<item>",3]]}]);
   assert.match(text,/ss:Type="String">=A1&amp;B1&lt;item&gt;/);
   assert.doesNotMatch(text,/ss:Formula/);
+});
+
+test("Criado por filtra a carteira pelo autor, não por responsável ou participante, inclusive nas tarefas",()=>{
+  const input={...data,users:[{id:8,name:"Autora"}],tickets:[
+    {...base,id:10,created:"2026-12-01",open:true,creators:[8]},
+    {...base,id:11,created:"2026-12-01",open:true,creators:[],assigned:[8],participants:[8]}
+  ],tasks:[{...base,id:32,linked:[10],active:true},{...base,id:33,linked:[11],active:true}]};
+  const view=selectPortfolio(input,{...filters,creator:8},1);
+  assert.deepEqual(view.opened.map(t=>t.id),[10]);
+  assert.deepEqual(view.tasks.map(t=>t.id),[32]);
+  assert.deepEqual(view.backlog.map(t=>t.id),[10]);
 });

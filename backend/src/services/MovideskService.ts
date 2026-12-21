@@ -1,4 +1,4 @@
-import { DEX_SEEDS, portfolioNames, scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
+import { additionalProjectClients, DEX_SEEDS, portfolioNames, scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
 import axios from "axios";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -53,6 +53,7 @@ type RemoteTicket = Record<string, unknown>;
 type ScopedRead = {
   since?: Date | null; cursor?: TicketCursor | null; past?: boolean; descending?: boolean;
   select?: string; expand?: string; size?: number;
+  projectBackfill?: string[];
   titleBackfill?: boolean; dexBackfill?: boolean; backfillOnly?: boolean;
 };
 
@@ -184,12 +185,12 @@ export class MovideskService {
     return `clients/any(c: ${names.join(" or ")})`;
   }
 
-  private remoteClientScopes() {
+  private remoteClientScopes(exclude: string[] = []) {
     // Limita o número de comparações OData inclusive quando há data mínima e cursor.
     const batchSize = 5;
     const filters: string[] = [];
     const dex = new Set(portfolioNames(DEX_SEEDS));
-    const clients = SIMER_CLIENT_SCOPE_NAMES.filter(n => !dex.has(n));
+    const clients = SIMER_CLIENT_SCOPE_NAMES.filter(n => !dex.has(n) && !exclude.includes(n));
     for (let i = 0; i < clients.length; i += batchSize) {
       const names = clients.slice(i, i + batchSize);
       const matches = names.map(name => `c/organization/businessName eq ${this.odataString(name)}`);
@@ -235,7 +236,15 @@ export class MovideskService {
     const backfill = new Set<string>();
     if (options.titleBackfill) backfill.add(titleScope);
     if (options.dexBackfill) backfill.add(dexScope);
-    const filters = options.backfillOnly ? [...backfill] : [...this.remoteClientScopes(), titleScope, dexScope];
+    // Recuperar somente as organizações novas, sem reiniciar o histórico de toda a carteira.
+    const added = options.projectBackfill ?? [];
+    const chunks: string[] = [];
+    for (let i = 0; i < added.length; i += 5) {
+      const terms=added.slice(i,i+5).map(name=>`c/organization/businessName eq ${this.odataString(name)}`);
+      chunks.push(`clients/any(c: ${terms.join(" or ")})`);
+    }
+    for(const clause of chunks) backfill.add(clause);
+    const filters = options.backfillOnly ? [...backfill] : [...this.remoteClientScopes(added), ...chunks, titleScope, dexScope];
     const streams = filters.map(scope => ({
       scope, cursor: options.cursor ?? null, buffer: [] as { row: RemoteTicket; cursor: TicketCursor }[], done: false,
     }));
@@ -1456,8 +1465,10 @@ export class MovideskService {
     const reconciliation = movideskReconciliationDue(movideskSyncAnchor(lastReconciliation), now);
     const incrementalSince = computeMovideskIncrementalSince(movideskSyncAnchor(lastIncremental), now);
     const recoverySince = new Date(Math.max(SYNC_SCOPE_START.getTime(), now.getTime() - MOVIDESK_RECONCILIATION_DAYS * 24 * 60 * 60_000));
-    const previous = lastIncremental?.metadata as { coopermutumTitles?: boolean; dexSeeds?: boolean } | null;
-    return { since: reconciliation && recoverySince < incrementalSince ? recoverySince : incrementalSince,
+    const previous = lastIncremental?.metadata as { coopermutumTitles?: boolean; dexSeeds?: boolean; additionalProjects?: string[] } | null;
+    const additionalProjects = additionalProjectClients();
+    const projectBackfill = additionalProjects.filter(c=>!previous?.additionalProjects?.includes(c));
+    return { additionalProjects, projectBackfill, since: reconciliation && recoverySince < incrementalSince ? recoverySince : incrementalSince,
       reconciliation, titleBackfill: !previous?.coopermutumTitles, dexBackfill: !previous?.dexSeeds };
   }
 
@@ -1531,7 +1542,7 @@ export class MovideskService {
     }
 
     let skip = initialSkip;
-    for await (const rows of this.scopedPages({ since, cursor: fullCursor, titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill })) {
+    for await (const rows of this.scopedPages({ since, cursor: fullCursor, titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill, projectBackfill:window?.projectBackfill })) {
       summary.queriedPages = (summary.queriedPages ?? 0) + 1;
       if (!rows.length) break;
 
@@ -1575,12 +1586,12 @@ export class MovideskService {
       if (rows.length < PAGE_SIZE) break;
     }
 
-    if (mode === "FULL" || window?.titleBackfill || window?.dexBackfill) {
+    if (mode === "FULL" || window?.titleBackfill || window?.dexBackfill || window?.projectBackfill.length) {
       // /tickets contém somente tickets com lastUpdate recente. A rota
       // /tickets/past completa o baseline com tickets cuja atualização
       // ultrapassou a janela de 90 dias documentada pelo Movidesk.
       let pastSkip = 0;
-      for await (const rows of this.scopedPages({ past: true, backfillOnly: mode === "INCREMENTAL", titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill })) {
+      for await (const rows of this.scopedPages({ past: true, backfillOnly: mode === "INCREMENTAL", titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill, projectBackfill:window?.projectBackfill })) {
         summary.queriedPages = (summary.queriedPages ?? 0) + 1;
         if (!rows.length) break;
         const scopedRows = rows.filter(row => this.ticketClientName(row) !== null);
@@ -1621,7 +1632,7 @@ export class MovideskService {
           metadata: {
             startedAt: startedAt.toISOString(),
             reconciliation: summary.reconciliation ?? false,
-            coopermutumTitles: true, dexSeeds: true,
+            coopermutumTitles: true, dexSeeds: true, additionalProjects: window?.additionalProjects ?? [],
             queriedPages: summary.queriedPages ?? 0,
             since: summary.since,
             pages: summary.pages,

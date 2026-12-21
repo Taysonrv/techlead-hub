@@ -1,3 +1,4 @@
+import { ImplementationSearch } from "./components/ImplementationSearch";
 import {
   Alert,
   Button,
@@ -215,7 +216,7 @@ function AuthenticatedLayout({
           >
             <Box sx={{ px: workspacePadding, pt: isChat ? { xs: 1.5, sm: 2 } : 0, mb: { xs: 1.5, md: 2 }, minWidth: 0, flexShrink: 0 }}>
               <GlobalTopBar controlsRef={setControlsContainer} />
-              {!fixedWorkspace && <SyncStatus />}
+              {!fixedWorkspace && location.pathname !== "/implantacao" && <SyncStatus />}
             </Box>
             {backendUnavailable && (
               <Alert severity="error" variant="outlined"
@@ -455,6 +456,7 @@ function HubRoutes() {
       <Box component="nav" aria-label="Implantação" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, px: 2, py: 1,
         borderBottom: 1, borderColor: "divider", bgcolor: "background.paper", displayPrint: "none" }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 900, mr: 2 }}>HUB SIMER</Typography>
+        <ImplementationSearch key={user.id} />
         <Button component={Link} to="/implantacao">Central de Implantação</Button>
         <Button component={Link} to="/chat">Chat</Button>
         {user.permissions?.includes("knowledge") && <Button component={Link} to="/conhecimento">Conhecimento</Button>}

@@ -5,7 +5,7 @@ import { deliveryVersions } from "../domain/AzureDeliveryVersion";
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
 import { type Access, type Portfolio } from "../domain/Implementation";
 import { qualityTaskCompleted } from "../domain/OperationalQualityEvidence";
-import { portfolioData, readPortfolio } from "./ImplementationService";
+import { portfolioData, readPortfolio, productionOpenings } from "./ImplementationService";
 import { NotificationService, type AppNotification } from "./NotificationService";
 
 type Data = Awaited<ReturnType<typeof portfolioData>>;
@@ -48,9 +48,9 @@ export function implementationEvents(data: Data, history: History[], userId: num
   for (const t of data.view.tickets) {
     const raw = rows.get(t.id)!;
     const key = `ticket:${t.id}`;
-    const message = `${t.client} · #${t.id} · ${t.subject}`;
+    const message = [t.client, "#"+t.id, t.subject, t.createdBy && "Aberto por "+t.createdBy].filter(Boolean).join(" · ");
     if (raw.createdDate >= since) add(key, "open", "OPERATION_ALERT",
-      t.critical ? "Implantação · Novo atendimento crítico" : "Implantação · Novo atendimento", message,
+      t.critical ? "Implantação · Novo atendimento crítico" : t.creators?.length ? "Implantação · Atendimento aberto por consultor" : "Implantação · Novo atendimento", message,
       raw.createdAt > raw.createdDate ? raw.createdAt : raw.createdDate);
     if (t.open) {
       const activity = +t.lastMovement;
@@ -67,6 +67,15 @@ export function implementationEvents(data: Data, history: History[], userId: num
     if (t.solved && resolved) add(key, `solved:${resolved.getTime()}`, "OPERATION_ALERT", "Implantação · Atendimento resolvido", message, resolved);
   }
 
+  const ticketRefs = new Map<string,number[]>();
+  for (const t of data.view.tickets) for(const link of t.taskLinks){
+    const key=JSON.stringify([t.client,link.id]);
+    ticketRefs.set(key,[...(ticketRefs.get(key)??[]),t.id]);
+  }
+  const related=(client:string,id:number)=>{
+    const refs=ticketRefs.get(JSON.stringify([client,id]))??[];
+    return refs.length ? " · Ticket "+refs.slice(0,3).map(n=>"#"+n).join(", ")+(refs.length>3?" +"+(refs.length-3):"") : "";
+  };
   const byTask = targets(data);
   const changes = new Map<number, History[]>();
   for (const change of history) {
@@ -80,7 +89,7 @@ export function implementationEvents(data: Data, history: History[], userId: num
   for (const item of data.items) for (const target of byTask.get(item.id)?.values() ?? []) {
     if (!item.azureCreatedAt) continue;
     const { client, record } = target;
-    const prefix = `${client} · Tarefa #${item.id}`;
+    const prefix = `${client} · Tarefa #${item.id}${related(client,item.id)}`;
     const created = item.azureCreatedAt;
     const changed = item.azureChangedAt ?? created;
     const historyRows = (changes.get(item.id) ?? []).sort((a,b) => a.id - b.id);
@@ -98,7 +107,8 @@ export function implementationEvents(data: Data, history: History[], userId: num
     const firstSeen = imported >= since && changed >= since ? imported : created;
     observe(firstVersion ? firstVersion.oldValue : item.deliveredVersion, firstVersion ? created : firstSeen);
     if (changed < since) continue;
-    if (created >= since) add(record, `new:${item.id}`, "AZURE_UPDATED", "Implantação · Nova tarefa",
+    const initialDone = qualityTaskCompleted(item.state) && !historyRows.some(h=>h.field==="state") && changed.getTime()===created.getTime();
+    if (created >= since) add(record, `new:${item.id}`, initialDone?"AZURE_COMPLETED":"AZURE_UPDATED", initialDone?"Implantação · Tarefa concluída":"Implantação · Nova tarefa",
       `${prefix} · ${item.workItemType} · ${item.state}`, item.createdAt > created ? item.createdAt : created);
 
     if (openLinks.has(JSON.stringify([client,item.id])) && /^(cancelad[oa]|cancelled|canceled)\b/i.test(item.state))
@@ -127,12 +137,13 @@ export function implementationEvents(data: Data, history: History[], userId: num
         `${prefix} · ${detail.join(" · ")}`, new Date(time));
     }
     // Revisão que alterou apenas campos não rastreados no histórico.
+    const closedNow = qualityTaskCompleted(item.state) && +(item.azureClosedAt ?? item.stateChangedAt ?? 0) === +changed;
     if (changed > created && (!historyRows.length || historyRows.at(-1)!.changedAt < changed))
-      add(record, `rev:${item.id}:${item.revision ?? changed.getTime()}`, "AZURE_UPDATED",
-        "Implantação · Tarefa atualizada", `${prefix} · ${item.state}`, changed);
+      add(record, `rev:${item.id}:${item.revision ?? changed.getTime()}`, closedNow ? "AZURE_COMPLETED" : "AZURE_UPDATED",
+        closedNow ? "Implantação · Tarefa concluída" : "Implantação · Tarefa atualizada", `${prefix} · ${item.state}`, changed);
   }
   for (const { target: { client, record }, item, version, at } of releases.values()) {
-    add(record, `release:${version}`, "SIMER_VERSION", `Implantação · Versão ${version}`, `${client} · Versão informada na tarefa #${item}`, at);
+    add(record, `release:${version}`, "SIMER_VERSION", `Implantação · Versão ${version}`, `${client} · Versão informada na tarefa #${item}${related(client,item)}`, at);
   }
   const day = coordinationDayKey(now);
   const morning = new Date(day + "T08:00:00-03:00");
@@ -185,16 +196,23 @@ export async function implementationAlerts(user: Access) {
   const now = new Date();
   const since = new Date(Math.max(Date.parse(config.alertsSince!), now.getTime() - 45 * 86400000));
   const projects = config.projects.filter(p => !p.pending && !p.live && (!p.start || p.start <= coordinationDayKey(now)));
-  const data = await portfolioData(user, { revision: config.revision, teams: [], projects }, [], true);
+  const data = await portfolioData(user, { revision: config.revision, teams: config.teams, projects }, config.roster, true);
   const ids = [...targets(data).keys()];
   const history = ids.length ? await prisma.$queryRaw<History[]>(Prisma.sql`
     SELECT "id", "workItemId", "field", "oldValue", "newValue", "changedAt" FROM "AzureWorkItemHistory"
     WHERE "workItemId" IN (${Prisma.join(ids)}) AND "changedAt" >= ${since}
       AND "field" IN ('state','assignedToName','prioritized','blockedProcess','registeredVersion','deliveredVersion')
   `) : [];
-  const { plan } = await readPlan();
-  const alerts = implementationEvents(data, history, user.userId, since, now, plan).filter(item =>
+  const [{plan}, production] = await Promise.all([readPlan(), productionOpenings(user,config,since)]);
+  const alerts = implementationEvents(data, history, user.userId, since, now, plan);
+  for(const t of production) if(t.date>=since && t.date<=now) alerts.push({
+    key:`impl:${user.userId}:ticket:${t.id}:open`,kind:"OPERATION_ALERT",occurredAt:t.date,
+    title:"Produção · Atendimento aberto por consultor",
+    message:`${t.client} · #${t.id} · ${t.subject} · Aberto por ${t.author}`,
+    path:`/implantacao?ticket=${t.id}&fase=production`,
+  });
+  const visible = alerts.sort((a,b)=>+b.occurredAt-+a.occurredAt).filter(item =>
     item.kind === "SIMER_VERSION" ? preferences.simerVersion : item.kind === "AZURE_COMPLETED" ? preferences.azureCompleted
       : item.kind === "AZURE_UPDATED" ? preferences.azureUpdated : true).slice(0, 100);
-  return { enabled: true, notifications: await service.withReadState(user.userId, alerts), preferences };
+  return { enabled: true, notifications: await service.withReadState(user.userId, visible), preferences };
 }

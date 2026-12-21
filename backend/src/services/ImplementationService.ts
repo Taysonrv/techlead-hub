@@ -27,6 +27,8 @@ const members = () => prisma.user.findMany({
   where: { active: true, approvalStatus: "APPROVED" }, select: { id: true, name: true, email: true, movideskOwnerName: true, permissions: true, role: true },
   orderBy: { name: "asc" },
 });
+const eligibleConsultant = (m: Awaited<ReturnType<typeof members>>[number]) =>
+  m.role !== "ADMIN" && Array.isArray(m.permissions) && m.permissions.includes("implementation-consultant") && !m.permissions.includes("implementation-lead");
 const eligibleLead = (user: Awaited<ReturnType<typeof members>>[number]) => user.role !== "ADMIN"
   && Array.isArray(user.permissions) && user.permissions.includes("implementation-lead") && !user.permissions.includes("implementation-consultant");
 
@@ -35,7 +37,8 @@ export async function savePortfolio(user: Access, input: Portfolio) {
   if (!admin && !user.permissions?.includes("implementation-lead")) reject("Acesso somente para leitura.", 403);
   const { config, row } = await readPortfolio();
   const all = await members();
-  const next = editPortfolio(config, input, admin, all.map(m => m.id));
+  const assignable = all.filter(eligibleConsultant).map(m => m.id);
+  const next = editPortfolio(config, input, admin, all.map(m => m.id), new Date(), assignable);
   if (next.recipientId && next.recipientId !== config.recipientId && !all.some(m => m.id === next.recipientId && eligibleLead(m)))
     reject("O destinatário deve ter o perfil de liderança de Implantação ativo e aprovado.");
   const data = { value: JSON.stringify(next), encrypted: false, updatedById: user.userId };
@@ -63,14 +66,16 @@ const ticketSelect = {
   actions: { where: { isDeleted: false }, select: { createdByName: true } },
 } satisfies Prisma.TicketSelect;
 type Row = Prisma.TicketGetPayload<{select: typeof ticketSelect}>;
-type Member = { id: number; name: string; movideskOwnerName: string | null; rosterProjects?: string[] };
+type Member = { assignable?: boolean; id: number; name: string; movideskOwnerName: string | null; rosterProjects?: string[] };
 
 // O elenco serve para os indicadores. Somente os vínculos cadastrados no projeto concedem acesso.
-function reportingMembers(all: Awaited<ReturnType<typeof members>>, config: Portfolio, roster: Portfolio["roster"], admin: boolean) {
+function reportingMembers(all: Awaited<ReturnType<typeof members>>, config: Portfolio, roster: Portfolio["roster"], admin: boolean, manager = false) {
   const result = new Map<number, Member>();
-  for (const { id, name, movideskOwnerName } of all) {
-    if (admin || config.projects.some(p => p.lead === id || p.consultants.includes(id)))
-      result.set(id, { id, name, movideskOwnerName });
+  for (const account of all) {
+    const {id, name, movideskOwnerName} = account;
+    const assignable = admin || (manager && eligibleConsultant(account));
+    if (assignable || config.projects.some(p => p.lead === id || p.consultants.includes(id)))
+      result.set(id, { id, name, movideskOwnerName, ...(assignable ? {assignable} : {}) });
   }
   roster?.forEach((entry, index) => {
     const rosterProjects = config.projects.filter(p => (!entry.client || entry.client === p.client)
@@ -79,30 +84,59 @@ function reportingMembers(all: Awaited<ReturnType<typeof members>>, config: Port
     const found = all.filter(m => entry.email ? m.email?.toLowerCase() === entry.email : nameKey(m.name) === nameKey(entry.name));
     const user = found.length === 1 ? found[0] : undefined;
     const id = user?.id ?? -(index + 1);
-    result.set(id, { id, name: user?.name || entry.name, movideskOwnerName: entry.owner || user?.movideskOwnerName || entry.name, rosterProjects });
+    result.set(id, { ...result.get(id), id, name: user?.name || entry.name, movideskOwnerName: entry.owner || user?.movideskOwnerName || entry.name, rosterProjects });
   });
+  // Um nome no Movidesk serve apenas para atribuição. Nunca cria conta ou acesso.
+  const identities = new Map<string, Member[]>();
+  for (const member of result.values()) for (const key of memberKeys(member))
+    identities.set(key, [...(identities.get(key) ?? []), member]);
+  let virtual = -1000;
+  for (const p of config.projects) for (const name of p.consultantNames ?? []) {
+    const key = nameKey(name);
+    const matches = identities.get(key) ?? [];
+    const member: Member = matches.length === 1 ? matches[0]! : { id: virtual--, name, movideskOwnerName: name };
+    member.rosterProjects = [...new Set([...(member.rosterProjects ?? []), p.client])];
+    result.set(member.id, member);
+    identities.set(key,[member]);
+  }
   return [...result.values()];
 }
 const nameKey = (v?: string | null) => norm(v).replace(/\s+/g, " ");
+function memberKeys(m: Member) {
+  return [...new Set([m.movideskOwnerName, m.name].map(nameKey).filter(Boolean))];
+}
+export function ticketProject(t: Pick<Row, "ticketType"|"client"|"subject"|"createdDate"|"service"|"serviceFirstLevel"|"serviceSecondLevel"|"serviceThirdLevel"|"ownerTeam">,
+  projects: Map<string,Portfolio["projects"][number]>, production:boolean) {
+  if (t.createdDate < OPERATIONAL_SCOPE_START) return null;
+  const byTitle = t.ticketType === 2 && isCoopermutumSubject(t.client, t.subject);
+  const project = projects.get(byTitle ? COOPERMUTUM : resolveSimerClient(t.client) ?? "");
+  if (!project) return null;
+  const phase = phaseAt(project, t.createdDate);
+  if (!phase || (phase === "production" && !production)) return null;
+  const product = [t.service, t.serviceFirstLevel, t.serviceSecondLevel, t.serviceThirdLevel, t.ownerTeam].map(nameKey).join(" ");
+  const evidence = byTitle ? product + " " + nameKey(t.subject) : product;
+  if (/\bagrosys\b/.test(evidence) || SIMER_EXCLUDED_PRODUCTS.some(p => evidence.includes(norm(p)))) return null;
+  if (!byTitle && !/\bsimer\b/.test(product)) return null;
+  return { project, phase, byTitle };
+}
 export function projectTickets(rows: Row[], config: Portfolio, users: Member[], production: boolean, now: Date) {
   const teams = new Set(config.teams.map(nameKey));
   const projects = new Map(config.projects.map(p => [p.client, p]));
+  const consultantIds = new Set(config.projects.flatMap(p=>p.consultants));
   const names = users.filter(m => m.rosterProjects || config.projects.some(p => p.consultants.includes(m.id) || p.lead === m.id))
-    .map(m => ({ id: m.id, rosterProjects: m.rosterProjects, key: nameKey(m.movideskOwnerName || m.name) }));
+    .map(m => ({ id: m.id, rosterProjects: m.rosterProjects, keys: memberKeys(m) }));
   return rows.flatMap(t => {
-    const byTitle = t.ticketType === 2 && isCoopermutumSubject(t.client, t.subject);
-    const project = projects.get(byTitle ? COOPERMUTUM : resolveSimerClient(t.client) ?? "");
-    if (!project) return [];
-    const phase = phaseAt(project, t.createdDate);
-    if (!phase || (phase === "production" && !production)) return [];
-    const product = [t.service, t.serviceFirstLevel, t.serviceSecondLevel, t.serviceThirdLevel, t.ownerTeam].map(nameKey).join(" ");
-    const evidence = byTitle ? product + " " + nameKey(t.subject) : product;
-    if (/\bagrosys\b/.test(evidence) || SIMER_EXCLUDED_PRODUCTS.some(p => evidence.includes(norm(p)))) return [];
-    if (!byTitle && !/\bsimer\b/.test(product)) return [];
+    const match = ticketProject(t, projects, production);
+    if (!match) return [];
+    const { project, phase, byTitle } = match;
     const participants = new Set([t.owner, t.createdBy, ...t.ownerHistories.map(o => o.ownerName), ...t.actions.map(a => a.createdByName)].map(nameKey));
-    const people = names.filter(m => (project.consultants.includes(m.id) || project.lead === m.id || m.rosterProjects?.includes(project.client)) && m.key && participants.has(m.key));
+    const people = names.filter(m => (project.consultants.includes(m.id) || project.lead === m.id || m.rosterProjects?.includes(project.client)) && m.keys.some(k=>participants.has(k)));
+    const creator = nameKey(t.createdBy);
+    // A autoria na carteira SIMER é independente de quem atua no projeto.
+    const authors = names.filter(m => m.keys.includes(creator) && (m.rosterProjects?.length || consultantIds.has(m.id)));
+    const creators = authors.length === 1 ? [authors[0]!.id] : [];
     const currentTeam = teams.has(nameKey(t.ownerTeam));
-    const team = currentTeam || people.length > 0 || t.ownerHistories.some(o => teams.has(nameKey(o.ownerTeam)));
+    const team = currentTeam || !!creators.length || people.length > 0 || t.ownerHistories.some(o => teams.has(nameKey(o.ownerTeam)));
     const support = !currentTeam && (isSimerOperationalTeam(t.ownerTeam) || /\bsuporte\b/.test(norm(t.ownerTeam)));
     const open = qualityTicketOpen(t);
     const solved = qualityTicketFinalized(t);
@@ -115,8 +149,9 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
     const taskLinks = movideskLink(t);
     return [{
       id: t.movideskId, client: project.client, sourceClient: byTitle ? t.client : null, subject: t.subject, owner: t.owner, squad: t.ownerTeam,
-      phase, team, currentTeam, support, participants: people.map(m => m.id),
-      assigned: people.filter(m => m.key === nameKey(t.owner)).map(m => m.id),
+      phase, team, currentTeam, support, participants: people.map(m=>m.id),
+      creators, createdBy: creators.length ? t.createdBy : null,
+      assigned: people.filter(m => m.keys.includes(nameKey(t.owner))).map(m => m.id),
       department: identifyTicketSector({ ...t, actions: [] }).area?.label ?? null,
       lastMovement: new Date(Math.max(+t.createdDate, +(t.lastActionDate ?? 0), +(t.lastUpdate ?? 0), +(t.reopenedDate ?? 0))),
       reopened: t.reopenedDate ? coordinationDayKey(t.reopenedDate) : null,
@@ -196,7 +231,9 @@ export async function implementationView(user: Access) {
   if (!canBrowseImplementation(user) && !scoped(user)) reject("Perfil sem acesso à Central de Implantação.", 403);
   const { config } = await readPortfolio();
   const allowed = visiblePortfolio(config, user);
-  return (await portfolioData(user, allowed, config.roster)).view;
+  const result = await portfolioData(user, allowed, config.roster);
+  return { ...result.view, ...(user.permissions?.includes("implementation-lead") ?
+    { receivesAlerts: config.recipientId === user.userId && !!config.alertsSince } : {}) };
 }
 
 // A caixa da liderança usa os mesmos vínculos e limites da Central, sem carregar ações e históricos de pessoas.
@@ -235,9 +272,9 @@ export async function portfolioData(user: Access, allowed: Portfolio, roster: Po
     });
     return rows.map(row => ({ ...row, actions: [], ownerHistories: [] }));
   }
-  const [all, rows] = await Promise.all([alerts ? [] : members(), fetchTickets()]);
+  const [all, rows] = await Promise.all([members(), fetchTickets()]);
   const now = new Date();
-  const users = reportingMembers(all, reporting, roster, admin);
+  const users = reportingMembers(all, reporting, roster, admin, !!user.permissions?.includes("implementation-lead"));
   const tickets = projectTickets(rows, reporting, users, production, now);
   // Sem cliente no Azure, exigir um vínculo explícito com a carteira antes de devolver qualquer dado.
   if (tickets.length) taskScopes.push({
@@ -256,4 +293,26 @@ export async function portfolioData(user: Access, allowed: Portfolio, roster: Po
   const recipients = admin ? all.filter(eligibleLead).map(({ id, name }) => ({ id, name })) : [];
   const view = { config: allowed, productionProjects, users, tickets, tasks, production, recipients, today: coordinationDayKey(now), asOf: now };
   return { view, rows, items };
+}
+
+// Aberturas por consultor na carteira de produção são opcionais. Não incluir as tarefas ou o
+// backlog de produção nos indicadores, avisos de versão e resumos dos projetos em implantação.
+export async function productionOpenings(user:Access, config:Portfolio, since:Date) {
+  if(!user.permissions?.includes("implementation-production"))return [];
+  const projects = [...config.projects,...productionPortfolio(config,user)];
+  const active = projects.filter(p=>p.live||p.productionOnly);
+  if(!active.length)return [];
+  const [all,rows]=await Promise.all([members(),prisma.ticket.findMany({
+    where:{ticketType:2,isDeleted:false,createdDate:{gte:since},createdBy:{not:null},OR:[
+      {client:{in:active.flatMap(p=>portfolioNames(p.client)),mode:"insensitive"}},
+      ...(active.some(p=>p.client===COOPERMUTUM)?[coopermutumSubjectScope()]:[]),
+    ]},
+    select:{...ticketSelect,actions:false,ownerHistories:false},orderBy:{createdDate:"desc"},
+  })]);
+  const portfolio={...config,projects};
+  const users=reportingMembers(all,portfolio,config.roster,false,true);
+  const dates=new Map(rows.map(r=>[r.movideskId,r.createdDate]));
+  return projectTickets(rows.map(t=>({...t,actions:[],ownerHistories:[]})),portfolio,users,true,new Date())
+    .filter(t=>t.phase==="production" && t.creators.length)
+    .map(t=>({id:t.id,client:t.client,subject:t.subject,author:t.createdBy,date:dates.get(t.id)!}));
 }

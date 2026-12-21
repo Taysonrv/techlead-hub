@@ -166,3 +166,21 @@ test("após a atualização apenas a DEX precisa recuperar o histórico se a mat
   assert.equal(dex,2);
   assert.ok(saved[0].metadata.dexSeeds);
 });
+
+test("uma organização nova recebe histórico atual e arquivado na próxima incremental",async t=>{
+  const {applyProjectScope}=await import("../src/domain/OperationalScope");
+  const {initialPortfolio}=await import("../src/domain/Implementation");
+  const {saved}=setup(t,true);
+  const projects=initialPortfolio().projects;
+  const client="Histórico QA";
+  applyProjectScope([...projects,{client,live:""}]);
+  t.after(()=>applyProjectScope(projects));
+  const calls:{past?:boolean;projectBackfill?:string[]}[]=[];
+  const service=new MovideskService();
+  t.mock.method(service as any,"scopedPages",async function* (opts:{past?:boolean;projectBackfill?:string[]}){
+    calls.push(opts); yield [];
+  });
+  await service.syncTickets(null,false,false);
+  assert.deepEqual(calls.map(c=>[!!c.past,c.projectBackfill]),[[false,[client]],[true,[client]]]);
+  assert.deepEqual(saved[0].metadata.additionalProjects,[client]);
+});

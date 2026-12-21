@@ -25,6 +25,9 @@ const originalClients = [
 ] as const;
 
 export const SIMER_CLIENTS: string[] = [...originalClients];
+export function additionalProjectClients() {
+  return SIMER_CLIENTS.filter(name => !originalClients.some(c=>c===name));
+}
 const SIMER_CLIENT_ALIASES: ReadonlyArray<{
   canonical: (typeof SIMER_CLIENTS)[number];
   aliases: readonly string[];

@@ -23,6 +23,7 @@ export function validProfile(p: string[]) {
 }
 export const stages = ["Não informada", "Planejamento", "Parametrização", "Treinamento", "Homologação", "Virada", "Acompanhamento"];
 export type Project = {
+  consultantNames?: string[];
   forecastChange?: { at: string; previous: string }; pending?: boolean; productionOnly?: boolean;
   client: string; lead: number | null; consultants: number[]; start: string; forecast: string;
   live: string; stage: string; progress: number | null; blocker: string; notes: string;
@@ -155,7 +156,7 @@ function cleanRoster(rows: RosterEntry[], projects: Project[]) {
   });
 }
 
-export function editPortfolio(previous: Portfolio, input: Portfolio, admin: boolean, users: number[], now = new Date()): Portfolio {
+export function editPortfolio(previous: Portfolio, input: Portfolio, admin: boolean, users: number[], now = new Date(), assignable?: number[]): Portfolio {
   if (input?.revision !== previous.revision) reject("A carteira mudou. Atualize a página antes de salvar.", 409);
   if (!Array.isArray(input.projects) || input.projects.length > 100 || !Array.isArray(input.teams) || input.teams.length > 80)
     reject("Confira a lista de projetos e equipes.");
@@ -164,12 +165,22 @@ export function editPortfolio(previous: Portfolio, input: Portfolio, admin: bool
   const projects = input.projects.map(raw => {
     const client = clean(raw?.client, 200);
     const prior = byClient.get(client);
-    if (!admin && !prior) reject("Somente a administração pode alterar a carteira.", 403);
+    if (!admin && !prior && !assignable) reject("Somente a administração pode alterar a carteira.", 403);
     const identity = client.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (identity.length < 3 || seen.has(identity) || (!prior && (resolveSimerClient(client) || /^SIAGRI SISTEMAS/i.test(client))))
       reject("Organização inválida, duplicada ou já cadastrada no SIMER.");
     seen.add(identity);
-    const { lead, consultants, live, start } = admin ? raw : prior!;
+    const lead = admin ? raw.lead : prior?.lead ?? null;
+    const live = admin ? raw.live : prior?.live ?? "";
+    const start = admin || assignable ? raw.start : prior!.start;
+    const consultants = admin || assignable ? raw.consultants : prior!.consultants;
+    if (!admin && assignable && Array.isArray(consultants) && consultants.some(id =>
+      !assignable.includes(id) && !prior?.consultants.includes(id)))
+      reject("Selecione contas com o perfil de consultor de Implantação.", 403);
+    const aliases = (admin || assignable ? raw.consultantNames : undefined) ?? prior?.consultantNames ?? [];
+    if (!Array.isArray(aliases) || aliases.length > 100) reject("Confira a lista de consultores do Movidesk.");
+    const consultantNames = [...new Set(aliases.map(v => clean(v, 160)).filter(Boolean))];
+    if (consultantNames.some(name => name.length < 3 || name.includes("@"))) reject("Informe o nome completo do Movidesk, sem e-mail.");
     if (!Array.isArray(consultants) || consultants.some(id => !users.includes(id) && !prior?.consultants.includes(id))
       || (lead !== null && !users.includes(lead) && prior?.lead !== lead)) reject("Selecione usuários válidos.");
     const { forecast, stage, progress } = raw;
@@ -180,7 +191,7 @@ export function editPortfolio(previous: Portfolio, input: Portfolio, admin: bool
       reject("Confira a etapa e o percentual de conclusão.");
     const pending = admin && typeof raw.pending === "boolean" ? raw.pending : prior?.pending;
     const forecastChange = prior && prior.forecast !== forecast ? { at: now.toISOString(), previous: prior.forecast } : prior?.forecastChange;
-    return { ...(forecastChange ? { forecastChange } : {}), ...(pending === undefined ? {} : { pending: !live && pending }), client, lead, consultants: [...new Set(consultants)], start, forecast, live, stage, progress,
+    return { ...(consultantNames.length ? { consultantNames } : {}), ...(forecastChange ? { forecastChange } : {}), ...(pending === undefined ? {} : { pending: !live && pending }), client, lead, consultants: [...new Set(consultants)], start, forecast, live, stage, progress,
       blocker: clean(raw.blocker, 500), notes: clean(raw.notes, 1500) };
   });
   if (previous.projects.some(p => !projects.some(item => item.client === p.client))) reject("Projetos históricos devem ser preservados.");

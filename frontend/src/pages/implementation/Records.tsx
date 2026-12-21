@@ -1,6 +1,11 @@
-import { useState, type ReactNode } from "react";
-import { Box, Button, Chip, Divider, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
-import { SearchOffRounded } from "@mui/icons-material";
+import { api,getApiErrorMessage } from "../../services/api";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
+import { canAccessRoutine,isImplementationWorkspace } from "../../utils/routineAccess";
+import { DetailSection,DetailFieldGrid as FieldGrid } from "../../components/DetailPanel";
+import { useEffect, useState, type ReactNode } from "react";
+import { Box, Button, Chip, Alert, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { OpenInNewOutlined, ContentCopyOutlined, ShareOutlined, SearchOffRounded } from "@mui/icons-material";
 import { DetailDrawer } from "../../components/DetailDrawer";
 import { formatDate, short, type Member, type Task, type Ticket } from "./portfolio";
 
@@ -36,69 +41,143 @@ export function TitleCell({ record, select }: {record: Task | Ticket; select: (r
       <Box component="span" sx={{ whiteSpace: "nowrap", flexShrink: 0 }}>#{record.id}</Box>
       <Typography component="span" variant="inherit" noWrap sx={{ ml: .75, maxWidth: 200 }} title={record.client}>· {short(record.client)}</Typography>
     </Button>
-    <Typography variant="body2" title={"subject" in record ? record.subject : record.title} sx={{ whiteSpace: "normal", overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+    <Typography component="button" type="button" onClick={()=>select(record)} variant="body2" title={"subject" in record ? record.subject : record.title} sx={{ background:"none",border:0,p:0,color:"inherit",textAlign:"left",cursor:"pointer","&:hover":{textDecoration:"underline"}, whiteSpace: "normal", overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
       {"subject" in record ? record.subject : record.title}
     </Typography>
   </Stack>;
 }
+function DetailFieldGrid({fields}:{fields:[string,ReactNode][]}){
+  const known=fields.filter(([,v])=>v!=null && v!=="" && v!=="—");
+  return known.length?<FieldGrid fields={known}/>:<Typography variant="body2" color="text.secondary">Sem dados adicionais.</Typography>;
+}
+type Info = Record<string, string|number|boolean|null|undefined>;
+type Details = { url?:string; statusHistories?:Info[]; history?:Info[] } & Record<string,unknown>;
+const dateTime=(v:unknown)=>typeof v==="string" && v ? new Date(v).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"}):null;
+const plain=(v:unknown)=>typeof v==="string"?v.replace(/<br\s*\/?>|<\/p>/gi,"\n").replace(/<[^>]*>/g,"").replace(/&nbsp;/g," ").replace(/&amp;/g,"&").trim():null;
+const historyNames:Record<string,string>={state:"Status",blockedProcess:"Bloqueio",assignedToName:"Responsável",prioritized:"Priorizada",deliveredVersion:"Versão entregue",registeredVersion:"Versão registrada"};
 export function RecordDrawer({ record, tickets, tasks, users, select }: {
   record: Task | Ticket; tickets: Ticket[]; tasks: Task[]; users: Member[]; select: (r: Task | Ticket | null) => void;
 }) {
-  const ticket = "subject" in record;
-  const others = ticket ? [] : tickets.filter(t => record.linked.includes(t.id));
-  const fields = ticket ? [
-    ...(record.sourceClient ? [["Organização no Movidesk", record.sourceClient], ["Vínculo com o projeto", "Palavra identificada no título"]] : []),
-    ...(record.adjustment ? [["Natureza", record.adjustment]] : []),
-    ["Situação", record.status], ["Equipe atual", record.squad], ["Urgência", record.urgency], ["Categoria", record.category],
-    ["Prazo de solução", record.due && new Date(record.due).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })],
-    ["Solução", formatDate(record.completed)], ["SLA", record.paused ? "Pausado" : record.sla === "within" ? "No prazo" : record.sla === "outside" ? "Fora do prazo" : "Sem medição"],
-    ["Participação", users.filter(u => record.participants.includes(u.id)).map(u => u.name).join(", ")],
-    ["Dados a completar", record.missing.join(", ")],
-  ] : [["Tipo", record.type], ["Situação", record.state], ["Versão", record.version]];
-  return <DetailDrawer open compact onClose={() => select(null)}
-    eyebrow={`${ticket ? "Ticket" : "Task"} #${record.id}`}
-    title={ticket ? record.subject : record.title} subtitle={record.client}>
-    <Stack spacing={2} sx={{ overflowWrap: "anywhere" }}>
-      {[["Abertura", formatDate(record.created)], ["Responsável", record.owner], ...fields].map(([key, value]) => <Box key={key}>
-        <Typography variant="caption" color="text.secondary">{key}</Typography>
-        <Typography variant="body2">{value || "—"}</Typography>
-      </Box>)}
-      <Divider />
-      {ticket ? <>
-        <Typography variant="subtitle2">Tarefas vinculadas · {record.taskLinks.length}</Typography>
-        {!record.taskLinks.length && <Typography variant="body2">Sem tarefa vinculada.</Typography>}
-        {record.taskLinks.map(link => {
-          const task = record.tasks.includes(link.id) && tasks.find(item => item.id === link.id);
-          return <Paper variant="outlined" key={link.id} sx={{ p: 1.5 }}>
-            <Stack spacing={0.5}>
-              <Typography variant="caption" color="text.secondary">{link.source} · {link.type || "Tipo não informado"}</Typography>
-              {task ? <Button sx={{ justifyContent: "start", textAlign: "left", px: 0 }} onClick={() => select(task)}>
-                #{link.id} · {task.title}
-              </Button> : <Typography sx={{ fontWeight: 700 }}>#{link.id}</Typography>}
-              <Typography variant="body2" color={link.blocked ? "error.main" : "text.primary"}>{link.state || "Sem status informado"}{link.blocked && " · Bloqueada"}</Typography>
-              {link.owner && <Typography variant="body2">Responsável · {link.owner}</Typography>}
-              <Typography variant="body2">Versão entregue · {link.version || "Não informada"}</Typography>
-              {link.changed && <Typography variant="caption">Alteração no Azure · {formatDate(link.changed)}</Typography>}
-              {link.source === "Movidesk" && <Typography variant="caption" color="text.secondary">Sem correspondência do Azure disponível nesta carteira.</Typography>}
-            </Stack>
+  const ticket="subject" in record;
+  const kind=ticket?"ticket":"task";
+  const limited=!ticket && !!record.viaTicket;
+  const [detail,setDetail]=useState<Details>({});
+  const [busy,setBusy]=useState(!limited);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const {user}=useAuth();
+  const navigate=useNavigate();
+  useEffect(()=>{
+    if(limited)return;
+    const ctrl=new AbortController();
+    api.get<Details>("/implementation/details/"+kind+"/"+record.id,{signal:ctrl.signal})
+      .then(r=>{if(!ctrl.signal.aborted)setDetail(r.data);})
+      .catch(e=>{if(!ctrl.signal.aborted)setError(getApiErrorMessage(e,"Detalhes indisponíveis. Atualize a Central."));})
+      .finally(()=>{if(!ctrl.signal.aborted)setBusy(false);});
+    return ()=>ctrl.abort();
+  },[record.id,kind,limited]);
+  const field=(key:string)=>detail[key]==null||detail[key]===""?null:String(detail[key]);
+  const minutes=(key:string)=>field(key)===null?null:field(key)+" min";
+  const label=ticket?"Ticket":"Tarefa";
+  const title=ticket?record.subject:record.title;
+  const status=ticket?record.status:record.state;
+  const version=ticket?record.taskLinks.map(l=>l.version).filter(Boolean).join(", "):record.version;
+  const context=label+" #"+record.id;
+  const path="/implantacao?"+new URLSearchParams({[kind]:String(record.id),cliente:record.client,fase:record.phase}).toString();
+  const origin=ticket?"https://suporte.aliare.co/Ticket/Edit/"+record.id:detail.url;
+  const others=ticket?[]:tickets.filter(t=>record.linked.includes(t.id)&&t.client===record.client);
+  const summary=[context+" · "+title,record.client,status,record.owner&&"Responsável · "+record.owner,
+    "Abertura · "+formatDate(record.created),version&&"Versão · "+version,
+    ticket?record.taskLinks.map(l=>"#"+l.id+" · "+l.state).join("\n"):others.map(t=>"#"+t.id+" · "+t.subject).join("\n")].filter(Boolean).join("\n");
+  async function copy(value:string,message:string){
+    try{await navigator.clipboard.writeText(value);setNotice(message);}catch{setNotice("Não foi possível acessar a área de transferência.");}
+  }
+  function share(){
+    const info={label,recordId:record.id,title,client:record.client,status,path};
+    if(isImplementationWorkspace(user))navigate("/chat?share="+encodeURIComponent(JSON.stringify(info)));
+    else window.dispatchEvent(new CustomEvent("techlead-hub:share-chat",{detail:info}));
+  }
+  const general=user&&!isImplementationWorkspace(user);
+  const history=detail.statusHistories??detail.history??[];
+  const wrap={display:"flex",gap:1,flexWrap:"wrap",alignItems:"center"} as const;
+  return <DetailDrawer open onClose={()=>select(null)} eyebrow={context} title={title} subtitle={record.client}
+    footer={<Box sx={wrap}>
+      <Button size="small" startIcon={<ContentCopyOutlined/>} onClick={()=>copy(String(record.id),"Número copiado")}>Copiar ID</Button>
+      <Button size="small" onClick={()=>copy(window.location.origin+path,"Link copiado")}>Copiar link</Button>
+      <Button size="small" onClick={()=>copy(summary,"Resumo copiado")}>Copiar resumo</Button>
+      <Button size="small" variant="contained" startIcon={<ShareOutlined/>} onClick={share}>Compartilhar</Button>
+      <Typography role="status" variant="caption">{notice}</Typography>
+    </Box>}>
+    <Stack sx={{overflowWrap:"anywhere"}}>
+      <Box sx={{...wrap,mb:2}}>
+        <Chip size="small" label={status} color={ticket?(record.solved?"success":record.overdue?"error":"info"):(record.blocked?"error":record.completed?"success":"info")}/>
+        {ticket&&record.urgency&&<Chip size="small" label={record.urgency} color={record.critical?"error":"default"}/>}
+        {!ticket&&record.blocked&&<Chip size="small" label="Bloqueada" color="error"/>}
+        {origin&&<Button variant="outlined" size="small" endIcon={<OpenInNewOutlined/>} onClick={()=>window.open(origin,"_blank","noopener,noreferrer")}>Abrir {ticket?"Movidesk":"Azure"}</Button>}
+        {general && <Button size="small" variant="outlined" onClick={()=>navigate("/chat?"+new URLSearchParams({[ticket?"contextTicket":"contextTask"]:String(record.id),contextTitle:title,contextClient:record.client}))}>Abrir sala</Button>}
+        {general && (canAccessRoutine(user,"tickets")||canAccessRoutine(user,"corrections")) && <Button size="small" onClick={()=>navigate("/investigacao?q="+record.id)}>Investigar</Button>}
+        {general && ticket && canAccessRoutine(user,"tickets") && <Button size="small" onClick={()=>navigate("/investigacao?q="+encodeURIComponent(title)+"&ticket="+record.id)}>Investigar no Mapa</Button>}
+        {version && general && canAccessRoutine(user,"versions") && <Button size="small" onClick={()=>navigate("/versoes?search="+encodeURIComponent(version.split(",")[0]))}>Ver versão</Button>}
+      </Box>
+      {busy&&<LinearProgress sx={{mb:1.5}}/>}
+      {error&&<Alert severity="warning" sx={{mb:1.5}}>{error}</Alert>}
+      {limited&&<Alert severity="info" sx={{mb:1.5}}>Tarefa compartilhada. Apenas o andamento e os vínculos deste projeto estão disponíveis.</Alert>}
+      <DetailSection title={ticket?"Tarefas vinculadas":"Atendimentos vinculados"}>
+        {ticket?record.taskLinks.length?record.taskLinks.map(link=>{
+          const task=tasks.find(t=>t.id===link.id && t.client===record.client);
+          return <Paper key={link.id} variant="outlined" sx={{p:1.5,mb:1}}>
+            {task?<Button size="small" sx={{textAlign:"left"}} onClick={()=>select(task)}>#{link.id} · {task.title}</Button>:<Typography variant="subtitle2">#{link.id} · {link.type}</Typography>}
+            <Typography variant="body2" color={link.blocked?"error.main":"text.primary"}>{[link.source,link.state,link.blocked&&"Bloqueada",link.owner,link.version&&"Versão "+link.version].filter(Boolean).join(" · ")}</Typography>
+            {link.changed&&<Typography variant="caption" color="text.secondary">Última alteração · {formatDate(link.changed)}</Typography>}
           </Paper>;
-        })}
-      </> : <>
-        <Typography variant="subtitle2">Atendimentos vinculados</Typography>
-        {others.map(row => <Button key={row.id} sx={{ justifyContent: "start", textAlign: "left" }} onClick={() => select(row)}>
-          #{row.id} · {row.subject}
-        </Button>)}
-        {!others.length && <Typography variant="body2">Sem vínculos disponíveis.</Typography>}
-      </>}
+        }):"Sem tarefa vinculada.":others.length?others.map(t=><Button key={t.id} sx={{textAlign:"left"}} onClick={()=>select(t)}>#{t.id} · {t.subject}</Button>):"Sem atendimentos vinculados."}
+      </DetailSection>
+      <DetailSection title={ticket?"Atendimento":"Desenvolvimento"}>
+        <DetailFieldGrid fields={ticket?[
+          ["Responsável",record.owner],["Equipe",record.squad],["Criado por",field("createdBy")||record.createdBy],["Solicitante",field("contact")],
+          ["Protocolo",field("protocol")!==String(record.id)?field("protocol"):null],
+          ["Categoria",record.category],["Natureza",record.adjustment??record.taskType],["Setor",record.department],["Origem",field("origin")],
+          ["Causa",field("cause")],["Detalhe da causa",field("causeDetail")],
+          ["Serviço",[field("serviceFirstLevel"),field("serviceSecondLevel"),field("serviceThirdLevel")].filter(Boolean).join(" › ")||field("service")],
+          ["Participantes",users.filter(u=>record.participants.includes(u.id)).map(u=>u.name).join(", ")||"—"],
+          ...(record.sourceClient?[["Organização de origem",record.sourceClient],["Vínculo","Nome do projeto no título"]] as [string,string][]:[]),
+        ]:[
+          ["Tipo",record.type],["Responsável",record.owner],["Versão entregue",record.version],["Situação",record.blocked?"Bloqueada":record.active?"Em andamento":record.state],
+          ...(!limited?([["Criado por",field("createdByName")],["Última alteração por",field("changedByName")],["Módulo",field("module")],
+            ["Processo",field("process")],["Etapa",field("boardColumn")],["Motivo",field("reason")],["Criticidade",field("criticality")],
+            ["Priorizada",detail.prioritized==null?null:detail.prioritized?"Sim":"Não"],["Versão registrada",field("registeredVersion")],["Revisão",field("revision")],["Impacto",field("impactScale")],["Tipo de defeito",field("defectType")],["Iteração",field("iterationPath")],
+            ["Correção",field("correctionType")],["Origem",field("origin")]] as [string,ReactNode][]):[])
+        ]}/>
+      </DetailSection>
+      <DetailSection title={ticket?"Prazos e SLA":"Datas"}>
+        <DetailFieldGrid fields={ticket?[
+          ["Abertura",dateTime(detail.createdDate)??formatDate(record.created)],["Tempo até a solução",record.hours!=null?record.hours.toLocaleString("pt-BR",{maximumFractionDigits:1})+" h":null],["Vencimento",dateTime(record.due)],
+          ["SLA de solução",record.paused?"Pausado":record.overdue?"Vencido":record.sla==="within"?"No prazo":record.sla==="outside"?"Fora do prazo":"Sem medição"],
+          ["Tempo parado útil",minutes("stoppedWorkingMinutes")],["Primeira resposta · SLA",field("responseSlaIndicator")],["Perfil",field("slaAgreement")],["Regra aplicada",field("slaAgreementRule")],
+          ["Meta de resposta",minutes("slaResponseTimeMinutes")],["Meta de solução",minutes("slaSolutionTimeMinutes")],
+          ["Primeira resposta",dateTime(detail.firstResponseDate)],["Prazo da resposta",dateTime(detail.slaResponseDueDate??detail.firstResponseDueDate)],
+          ["Resolução",dateTime(detail.resolvedDate)],["Fechamento",dateTime(detail.closedDate)],["Reabertura",dateTime(detail.reopenedDate)],["Cancelamento",dateTime(detail.canceledDate)],
+          ["Última ação",dateTime(detail.lastActionDate)],["Atualização",dateTime(detail.lastUpdate??record.lastMovement)]
+        ]:[["Criação",dateTime(detail.azureCreatedAt)??formatDate(record.created)],["Conclusão",dateTime(detail.azureClosedAt)??formatDate(record.completed)],
+          ["Última mudança",dateTime(detail.azureChangedAt)],["Limite de SLA",field("slaLimit")]]}/>
+      </DetailSection>
+      {([["justification","Justificativa"],["description","Descrição"],["workaround","Contorno"],["technicalSolution","Solução técnica"]] as const).map(([key,label])=>
+        plain(detail[key])&&<DetailSection key={key} title={label}><Typography variant="body2" sx={{whiteSpace:"pre-wrap"}}>{plain(detail[key])}</Typography></DetailSection>)}
+      {!!history.length&&<DetailSection title="Histórico recente">
+        {history.map((entry,i)=><Box key={i} sx={{borderLeft:2,borderColor:"divider",pl:1.5,pb:1.25}}>
+          <Typography variant="body2">{ticket?entry.status:[historyNames[String(entry.field)],entry.newValue==="true"?"Sim":entry.newValue==="false"?"Não":entry.newValue||"Removido"].join(" · ")}</Typography>
+          <Typography variant="caption" color="text.secondary">{[dateTime(entry.changedDate??entry.changedAt),entry.changedByName].filter(Boolean).join(" · ")}</Typography>
+        </Box>)}
+      </DetailSection>}
+      {ticket&&!!record.missing.length&&<Alert severity="warning">Dados a completar · {record.missing.join(", ")}</Alert>}
     </Stack>
   </DetailDrawer>;
 }
-
-export function TaskProgress({ ticket, select }: { ticket: Ticket; select: (r: Ticket) => void }) {
+export function TaskProgress({ ticket, select }: { ticket: Ticket; select: (r: Ticket, taskId:number) => void }) {
   const link = ticket.taskLinks.find(l => l.blocked) ?? ticket.taskLinks.find(l => l.active) ?? ticket.taskLinks[0];
   if (!link) return <Typography variant="body2" color="text.secondary">Sem tarefa</Typography>;
   return <Stack sx={{ alignItems: "start" }} spacing={0.25}>
-    <Chip size="small" variant="outlined" onClick={() => select(ticket)}
+    <Chip size="small" variant="outlined" onClick={() => select(ticket,link.id)}
       color={link.blocked ? "error" : link.done ? "success" : link.active ? "primary" : "default"}
       label={`#${link.id} · ${link.blocked ? "Bloqueada" : link.state || "Sem status"}${ticket.taskLinks.length > 1 ? " +" + (ticket.taskLinks.length - 1) : ""}`} />
     <Typography variant="caption" color="text.secondary">{[link.source, link.blocked && link.state, link.version].filter(Boolean).join(" · ")}</Typography>
