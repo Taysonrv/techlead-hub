@@ -761,3 +761,70 @@ test("nomes ambíguos e datas anteriores à abertura não geram atribuição, at
   assert.equal(closed!.completed,null);
   assert.equal(closed!.sla,"unmeasured");
 });
+
+test("Clientes e Relatórios respeitam o perfil de implantação e a permissão específica de produção",async()=>{
+  const {canReadAnalytics}=await import("../src/services/ImplementationAnalytics");
+  for (const routine of ["clients","reports"] as const) {
+    assert.ok(canReadAnalytics(lead,"implementation",routine));
+    assert.ok(!canReadAnalytics(lead,"production",routine));
+    assert.ok(!canReadAnalytics(lead,"all",routine));
+    assert.ok(canReadAnalytics({...lead,role:"ANALISTA",permissions:[...lead.permissions,"implementation-production"]},"production",routine));
+    assert.ok(canReadAnalytics({...lead,role:"ADMIN",permissions:null},"implementation",routine));
+    assert.ok(!canReadAnalytics(consultant,"implementation",routine));
+    assert.ok(!canReadAnalytics({...lead,permissions:["dashboard"]},"implementation",routine));
+  }
+});
+
+test("análises reconciliam a virada, o título da Coopermutum, o SLA e o Azure sem expor outro cliente",async t=>{
+  const {loadAnalytics,analyticsOptions,analyticsReport,sectorData,clientSnapshot}=await import("../src/services/ImplementationAnalytics");
+  const config=setup();
+  const camp=resolveSimerClient("CAMP")!;
+  config.projects.find(p=>p.client===camp)!.live="2026-12-18";
+  mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(config)});
+  const base={...ticket,ticketType:2,subject:"Erro na cobrança",category:"Problema",department:"Financeiro",status:"Resolvido",
+    baseStatus:"Resolved",resolvedDate:new Date(+now+2000),dueDate:new Date(+now+1000),taskNumber:100};
+  mock(t,prisma.ticket,"findMany",[base,
+    {...base,movideskId:2,createdDate:new Date("2026-12-18T03:00:00Z"),subject:"Apenas produção"},
+    {...base,movideskId:3,client:"SIAGRI SISTEMAS",subject:"CooperMutum - Financeiro",taskNumber:188},
+    {...base,movideskId:4,client:"SIAGRI SISTEMAS",subject:"Outra carteira"},
+    {...base,movideskId:5,client:"SIAGRI SISTEMAS",subject:"CooperMutum AGROSYS"},
+  ]);
+  mock(t,prisma.azureWorkItem,"findMany",[{...evolution,workItemType:"Correção Clientes"},
+    {...evolution,id:188,title:"SEGREDO EXTERNO",client:"SIAGRI SISTEMAS",movideskTicket:99,participantMovideskTickets:"3,99"}]);
+  mock(t,prisma.movideskSurveyResponse,"findMany",[]);
+  const data=await loadAnalytics(lead,"implementation","reports");
+  const snapshot=await clientSnapshot(data);
+  assert.deepEqual(snapshot.tickets.map(t=>t.client),[camp,COOPERMUTUM]);
+  assert.ok(snapshot.clients.includes(resolveSimerClient("COAGRO")!));
+  assert.equal(snapshot.tickets[0]!.projectSla,"outside");
+  assert.deepEqual(analyticsOptions(data).versions,["1.2.3"]);
+  const period={from:new Date("2026-12-01T03:00Z"),to:new Date("2026-12-22T02:59Z")};
+  const report=analyticsReport(data,{...period,scope:"clients",filters:{client:COOPERMUTUM}});
+  assert.equal(report.records,1);
+  assert.equal(report.details[0]!.rows[0]![0],3);
+  const versions=analyticsReport(data,{...period,scope:"versions",filters:{client:COOPERMUTUM}});
+  assert.equal(versions.records,1);
+  assert.equal(versions.details[0]!.rows[0]![8],3);
+  assert.doesNotMatch(JSON.stringify([snapshot,report,versions]),/SEGREDO EXTERNO|Outra carteira|Apenas produção|AGROSYS/);
+  const sectors=sectorData(data,camp);
+  assert.ok(sectors.sectors.length);
+  assert.ok(sectors.report({client:camp,sector:sectors.sectors[0]!.key,from:"2026-12-01",to:"2026-12-21"}));
+  const prod=await loadAnalytics({...lead,permissions:[...lead.permissions,"implementation-production"]},"production","clients");
+  assert.deepEqual(prod.tickets.map(t=>t.movideskId),[2]);
+});
+
+test("Clientes mantém múltiplas avaliações, aceita a ausência da tabela de CSAT e propaga outros erros", async t=>{
+  const {clientSnapshot}=await import("../src/services/ImplementationAnalytics");
+  const source={clients:["CAMP"],tickets:[{movideskId:1,client:"CAMP"}],tasks:[],phase:"implementation"} as unknown as Parameters<typeof clientSnapshot>[0];
+  const survey=mock(t,prisma.movideskSurveyResponse,"findMany",[
+    {ticketId:1,value:5,responseDate:now},{ticketId:1,value:3,responseDate:new Date(+now-1000)}]);
+  const result=await clientSnapshot(source);
+  assert.equal(result.tickets[0]!.satisfactionScore,5);
+  assert.equal(result.tickets[0]!.surveyResponses.length,2);
+  survey.mock.mockImplementation(async()=>{throw Object.assign(new Error("ausente"),{code:"P2021"});});
+  const fallback=await clientSnapshot(source);
+  assert.equal(fallback.surveysAvailable,false);
+  assert.equal(fallback.tickets.length,1);
+  survey.mock.mockImplementation(async()=>{throw new Error("falha na consulta");});
+  await assert.rejects(clientSnapshot(source),/falha na consulta/);
+});

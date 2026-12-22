@@ -450,9 +450,10 @@ function HubRoutes() {
   const { user, logout } = useAuth();
   const location = useLocation();
   const restricted = user && isImplementationWorkspace(user);
+  const leadAnalytics = restricted && canConfigureImplementation(user);
   useEffect(() => {
-    if (restricted) document.title = "Implantação | HUB SUPORTE SIMER";
-  }, [restricted]);
+    if (restricted) document.title = (location.pathname==="/clientes" ? "Clientes" : location.pathname==="/relatorios" ? "Relatórios" : "Implantação")+" | HUB SUPORTE SIMER";
+  }, [restricted,location.pathname]);
   if (restricted) return <ProtectedRoute><FiltersProvider>
     <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100dvh", height: location.pathname === "/chat" ? "100dvh" : "auto" }}>
       <Box component="nav" aria-label="Implantação" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, px: 2, py: 1,
@@ -460,6 +461,10 @@ function HubRoutes() {
         <Typography variant="subtitle2" sx={{ fontWeight: 900, mr: 2 }}>HUB SIMER</Typography>
         <ImplementationSearch key={user.id} />
         <Button component={Link} to="/implantacao">Central de Implantação</Button>
+        {leadAnalytics && <>
+          <Button component={Link} to="/clientes" variant={location.pathname==="/clientes"?"outlined":"text"}>Clientes</Button>
+          <Button component={Link} to="/relatorios" variant={location.pathname==="/relatorios"?"outlined":"text"}>Relatórios</Button>
+        </>}
         {canConfigureImplementation(user) && <Button component={Link} to="/configuracoes#implantacao">Configurações</Button>}
         <Button component={Link} to="/chat">Chat</Button>
         {user.permissions?.includes("knowledge") && <Button component={Link} to="/conhecimento">Conhecimento</Button>}
@@ -474,6 +479,8 @@ function HubRoutes() {
             <Typography variant="h5" sx={{fontWeight:800}}>Configurações da Central de Implantação</Typography>
             <ImplementationSettings key={user.id} />
           </Stack>} />}
+          {leadAnalytics && <Route path="/clientes" element={<Clients />} />}
+          {leadAnalytics && <Route path="/relatorios" element={<Reports />} />}
           <Route path="/implantacao" element={<Implementation key={JSON.stringify([user.id, user.permissions])} />} />
           <Route path="/chat" element={<Chat />} />
           <Route path="/perfil" element={<Profile />} />

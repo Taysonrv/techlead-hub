@@ -122,7 +122,8 @@ test("Clientes separa ações e filtros no mesmo cabeçalho e mantém o período
  assert.ok(summary.includes("Exportar PDF"));
  assert.ok(summary.includes('displayPrint: "inline"'));
  assert.ok(!summary.includes("periods.generalControl"));
- assert.match(filters, /<Autocomplete\s+id="clients-client-selector"[\s\S]*?label="Cliente em produção"/);
+ assert.match(filters, /<Autocomplete\s+id="clients-client-selector"[\s\S]*?label=\{source\.phase==="implementation"\?"Cliente em implantação":"Cliente em produção"\}/);
+ assert.ok(summary.includes("source.picker"));
  assert.ok(filters.includes("periods.generalControl"));
  assert.ok(filters.includes("Mais filtros"));
  assert.equal(occurs(header, "periods.generalControl"), 1);

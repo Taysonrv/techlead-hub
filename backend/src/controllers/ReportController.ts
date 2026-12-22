@@ -1,3 +1,4 @@
+import { analyticsOptions, analyticsReport, type Analytics } from "../services/ImplementationAnalytics";
 import type { Response } from "express";
 import { prisma } from "../database/prisma";
 import { deliveryVersions } from "../domain/AzureDeliveryVersion";
@@ -21,6 +22,7 @@ function groupedTypeOptions(values: string[]) {
 export class ReportController {
   public filters = async (_request: AuthenticatedRequest, response: Response) => {
     try {
+      if (response.locals.analytics) return response.json(analyticsOptions(response.locals.analytics));
       const [categories, statuses, workItems, states, versions] = await Promise.all([
         prisma.ticket.findMany({ where: scopedTicketWhere({ category: { not: null } }), select: { category: true }, distinct: ["category"], orderBy: { category: "asc" } }),
         prisma.ticket.findMany({ where: scopedTicketWhere(), select: { status: true }, distinct: ["status"], orderBy: { status: "asc" } }),
@@ -74,7 +76,9 @@ export class ReportController {
     })) as ReportFilters;
 
     try {
-      const report = await managementReport({ scope: scope as ReportScope, from, to, filters });
+      const source: Analytics | undefined = response.locals.analytics;
+      const selection = {scope:scope as ReportScope,from,to,filters};
+      const report = source ? analyticsReport(source,selection) : await managementReport(selection);
       response.setHeader("Cache-Control", "no-store");
       if (format === "json") return response.json({
         ...report,
@@ -83,7 +87,7 @@ export class ReportController {
       });
 
       const file = format === "xlsx" ? await exportManagementWorkbook(report) : exportManagementPdf(report);
-      const fileName = "techlead-hub-" + scope + "-" + report.from + "-" + report.to + "." + format;
+      const fileName = "techlead-hub-" + (source ? source.phase + "-" : "") + scope + "-" + report.from + "-" + report.to + "." + format;
       response.setHeader("Content-Type", format === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/pdf");
       response.setHeader("Content-Disposition", 'attachment; filename="' + fileName + '"');
       return response.send(file);

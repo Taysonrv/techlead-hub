@@ -281,3 +281,16 @@ test("a busca da lateral e a exportação combinam a mesma seleção de status, 
   assert.deepEqual(drilldownRows(rows,{status:"closed",query:"consulta"},r=>r.open,matchesRecord),[rows[1]]);
   assert.ok(matchesRecord({...data.tasks[0],linked:[912345]},"#912345"));
 });
+
+test("Clientes e Relatórios iniciam em Implantação para a líder e respeitam a opção de produção",async()=>{
+  const {analysisPortfolio,canConfigureImplementation}=await import("../src/utils/routineAccess.ts");
+  const lead={role:"ANALISTA",permissions:["implementation-lead"]};
+  assert.equal(analysisPortfolio(lead,null).phase,"implementation");
+  assert.equal(analysisPortfolio(lead,"producao").endpoint,"/implementation/analytics/implementation");
+  const both={...lead,permissions:[...lead.permissions,"implementation-production"]};
+  assert.equal(analysisPortfolio(both,null).phase,"implementation");
+  assert.equal(analysisPortfolio(both,"producao").endpoint,"/implementation/analytics/production");
+  assert.equal(analysisPortfolio({role:"ADMIN"},null).endpoint,"");
+  assert.equal(analysisPortfolio({role:"COORDENADOR"},"implantacao").endpoint,"/implementation/analytics/implementation");
+  assert.equal(canConfigureImplementation({role:"COORDENADOR",permissions:["implementation-consultant"]}),false);
+});

@@ -1,3 +1,5 @@
+import { reportEndpoints } from "./report.routes";
+import { loadAnalytics, clientSnapshot } from "../services/ImplementationAnalytics";
 import { implementationSettings, saveImplementationSettings } from "../services/ImplementationSettings";
 import { implementationSearch, implementationDetail } from "../services/ImplementationLookup";
 import { Router, type Response } from "express";
@@ -14,6 +16,22 @@ function failure(res: Response, error: unknown) {
   const e = error as {statusCode?: number; message?: string};
   return res.status(e.statusCode ?? 500).json({ message: e.statusCode ? e.message : "Não foi possível consultar ou salvar a carteira." });
 }
+implementationRoutes.get("/analytics/:phase/clients", async (req: AuthenticatedRequest,res)=>{
+  try {
+    const data=await loadAnalytics(req.auth!,String(req.params.phase),"clients");
+    res.set("Cache-Control","no-store").json(await clientSnapshot(data));
+  } catch(e) { failure(res,e); }
+});
+implementationRoutes.use("/analytics/:phase/reports", async (req: AuthenticatedRequest,res,next)=>{
+  try {
+    const data=await loadAnalytics(req.auth!,String(req.params.phase),"reports");
+    if (req.query.client !== undefined && (typeof req.query.client !== "string" || !data.clients.includes(req.query.client.trim())))
+      return res.status(400).json({message:"Selecione um cliente desta carteira."});
+    res.set("Cache-Control","no-store");
+    res.locals.analytics=data;
+    next();
+  } catch(e) { failure(res,e); }
+},reportEndpoints);
 implementationRoutes.get("/settings", async (req: AuthenticatedRequest, res) => {
   try { res.set("Cache-Control","no-store").json(await implementationSettings(req.auth!)); }
   catch (e) { failure(res,e); }

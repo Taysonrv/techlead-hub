@@ -24,3 +24,15 @@ export function canAccessRoutine(user: RoutineUser, permission: string) {
   return (user.role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission))
     || defaultRoutinePermissions.includes(permission);
 }
+
+export function analysisPortfolio(user: RoutineUser | null | undefined, requested: string | null) {
+  const dedicated = isImplementationWorkspace(user);
+  const implementation = canConfigureImplementation(user);
+  const production = !dedicated || user?.permissions?.includes("implementation-production") === true;
+  const phase = implementation && (requested === "implantacao" || (dedicated && (!production || requested !== "producao")))
+    ? "implementation" : "production";
+  const scoped = dedicated || phase === "implementation";
+  return {phase, scoped, switchable:implementation && production, dedicated,
+    label:phase==="implementation"?"Implantação":"Produção",
+    endpoint:scoped?"/implementation/analytics/"+phase:""} as const;
+}

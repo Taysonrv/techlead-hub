@@ -89,6 +89,8 @@ export async function commitPortfolio(user: Access, {config,row}: Awaited<Return
 }
 
 const ticketSelect = {
+  id: true, protocol:true, contact:true, causeDetail: true, resolvedInFirstCall: true, firstResponseDueDate: true, firstResponseDate: true,
+  slaResponseDueDate: true, slaRealResponseDate: true, lifetimeMinutes: true, stoppedMinutes: true, origin: true,
   businessArea: true, department: true, reopenedDate: true, lastUpdate: true, lastActionDate: true, createdAt: true, movideskId: true, ticketType: true, client: true, subject: true, owner: true, ownerTeam: true, createdBy: true,
   category: true, cause: true, service: true, serviceFirstLevel: true, serviceSecondLevel: true, serviceThirdLevel: true,
   status: true, baseStatus: true, urgency: true, createdDate: true, resolvedDate: true, closedDate: true,
@@ -219,6 +221,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
 }
 
 const taskSelect = {
+  module:true, process:true, criticality:true, prioritized:true, createdByName:true,
   id: true, client: true, title: true, state: true, workItemType: true, assignedToName: true, deliveredVersion: true,
   azureClosedAt: true, stateChangedAt: true, revision: true, createdAt: true, tags: true, participantClients: true, azureChangedAt: true, areaPath: true, blockedProcess: true, movideskTicket: true, participantMovideskTickets: true, azureCreatedAt: true,
 } satisfies Prisma.AzureWorkItemSelect;
@@ -294,6 +297,18 @@ export async function portfolioData(user: Access, allowed: Portfolio, roster: Po
   const projects = [...allowed.projects, ...productionProjects];
   const reporting = { ...allowed, projects };
   const production = !alerts && (admin || user.permissions?.includes("implementation-production") === true);
+  const accounts = members();
+  const team = accounts.then(all=>reportingMembers(all, reporting, roster, admin, !!user.permissions?.includes("implementation-lead")));
+  const {rows,items,tickets,tasks,now} = await loadProjectRecords(reporting, production, alerts, team);
+  const [all,users]=await Promise.all([accounts,team]);
+  const recipients = admin ? all.filter(m=>m.role!=="ADMIN").map(m=>({id:m.id,name:m.name,email:m.email,lead:eligibleLead(m),version:m.updatedAt?.toISOString()})).sort((a,b)=>Number(b.lead)-Number(a.lead)) : [];
+  const view = { config: allowed, productionProjects, users, tickets, tasks, production, recipients, today: coordinationDayKey(now), asOf: now };
+  return { view, rows, items };
+}
+
+// As análises e a Central aplicam os mesmos limites de projeto, produto, fase e vínculo.
+export async function loadProjectRecords(reporting: Portfolio, production: boolean, light: boolean, team: Promise<Member[]> | Member[] = []) {
+  const projects = reporting.projects;
   const scopes = projects.map(p => {
     const start = coordinationDateBoundary(p.start);
     const dates = {
@@ -317,15 +332,14 @@ export async function portfolioData(user: Access, allowed: Portfolio, roster: Po
   const orderBy = { createdDate: "desc" as const };
   async function fetchTickets(): Promise<Row[]> {
     if (!projects.length) return [];
-    if (!alerts) return prisma.ticket.findMany({ where, orderBy, select: ticketSelect });
+    if (!light) return prisma.ticket.findMany({ where, orderBy, select: ticketSelect });
     const rows = await prisma.ticket.findMany({
       where, orderBy, select: { ...ticketSelect, actions: false, ownerHistories: false },
     });
     return rows.map(row => ({ ...row, actions: [], ownerHistories: [] }));
   }
-  const [all, rows] = await Promise.all([members(), fetchTickets()]);
+  const [rows,users] = await Promise.all([fetchTickets(),team]);
   const now = new Date();
-  const users = reportingMembers(all, reporting, roster, admin, !!user.permissions?.includes("implementation-lead"));
   const tickets = projectTickets(rows, reporting, users, production, now);
   // Sem cliente no Azure, exigir um vínculo explícito com a carteira antes de devolver qualquer dado.
   if (tickets.length) taskScopes.push({
@@ -341,9 +355,7 @@ export async function portfolioData(user: Access, allowed: Portfolio, roster: Po
     select: taskSelect, orderBy: { azureCreatedAt: "desc" },
   }) : [];
   const tasks = linkProjectTasks(items, tickets, reporting, production);
-  const recipients = admin ? all.filter(m=>m.role!=="ADMIN").map(m=>({id:m.id,name:m.name,email:m.email,lead:eligibleLead(m),version:m.updatedAt?.toISOString()})).sort((a,b)=>Number(b.lead)-Number(a.lead)) : [];
-  const view = { config: allowed, productionProjects, users, tickets, tasks, production, recipients, today: coordinationDayKey(now), asOf: now };
-  return { view, rows, items };
+  return {rows,items,tickets,tasks,now};
 }
 
 // Aberturas por consultor na carteira de produção são opcionais. Não incluir as tarefas ou o

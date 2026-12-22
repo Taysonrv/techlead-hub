@@ -1,3 +1,6 @@
+import { useAnalysisPortfolio } from "../components/AnalysisPortfolio";
+import { api, getApiErrorMessage } from "../services/api";
+import { subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer, type TicketDrilldownFilters } from "../components/TicketDrilldownExplorer";
 import { ClientDeliveryInsights } from "../components/ClientDeliveryInsights";
@@ -185,14 +188,54 @@ const PIE_COLORS = [
    COMPONENTE PRINCIPAL
 ========================================================= */
 
+type ClientSource = ReturnType<typeof useAnalysisPortfolio>;
+type ClientSnapshot = Pick<ReturnType<typeof useTicketSnapshot<Ticket>>, "data"|"loading"|"error"|"updatedAt"|"refresh">;
 export function Clients() {
+  const source = useAnalysisPortfolio();
+  return source.scoped ? <ProjectClients key={source.key} source={source}/> : <ProductionClients key={source.key} source={source}/>;
+}
+
+function ProductionClients({source}:{source:ClientSource}) {
+  const snapshot=useTicketSnapshot<Ticket>();
+  return <ClientView source={source} snapshot={snapshot}/>;
+}
+
+function ProjectClients({source}:{source:ClientSource}) {
+  const [revision,reload]=useState(0);
+  const [state,setState]=useState<Omit<ClientSnapshot,"refresh">&{clients:string[]}>({
+    data:null,loading:true,error:null,updatedAt:null,clients:[],
+  });
+  useEffect(()=>{
+    const controller=new AbortController();
+    const {signal}=controller;
+    setState(prev=>({...prev,loading:true,error:null}));
+    void api.get<{clients:string[];tickets:Ticket[];surveysAvailable:boolean}>(source.endpoint+"/clients",{signal,timeout:60000})
+      .then(({data})=>{
+        if(signal.aborted)return;
+        if(!Array.isArray(data.clients)||!Array.isArray(data.tickets)) throw new Error("Resposta de carteira inválida.");
+        setState({clients:data.clients,data:data.tickets,loading:false,
+          error:data.surveysAvailable===false?"Pesquisas de satisfação indisponíveis nesta instalação. Os demais indicadores estão disponíveis.":null,
+          updatedAt:new Date()});
+      }).catch(error=>{
+        if(!signal.aborted)setState({clients:[],data:null,loading:false,updatedAt:null,
+          error:getApiErrorMessage(error,"Não foi possível consultar a carteira.")});
+      });
+    return ()=>controller.abort();
+  },[source.endpoint,revision]);
+  useEffect(()=>subscribeTicketSnapshotRefresh(()=>reload(n=>n+1)),[]);
+  return <ClientView source={source} projects={state.clients} snapshot={{...state,refresh:()=>reload(n=>n+1)}}/>;
+}
+
+function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:ClientSnapshot;projects?:string[]}) {
   const { user } = useAuth();
   const [queryParams] = useSearchParams();
+  const requestedClient=queryParams.get("cliente")??"";
+  const initialClient=projects && !projects.includes(requestedClient) ? "" : requestedClient;
   const [clientsPage, setClientsPage] = useState(0);
   const navigate = useNavigate();
   const [exportingPresentation, setExportingPresentation] = useState(false);
 
-  const { data, loading, error, updatedAt, refresh } = useTicketSnapshot<Ticket>();
+  const { data, loading, error, updatedAt, refresh } = snapshot;
   const tickets = useMemo(() => data ?? [], [data]);
   const [printError, setPrintError] = useState<string | null>(null);
 
@@ -201,12 +244,12 @@ export function Clients() {
   const [
     selectedClient,
     setSelectedClient,
-  ] = useState(queryParams.get("cliente") ?? "");
-  useEffect(() => { setSelectedClient(queryParams.get("cliente") ?? ""); }, [queryParams]);
+  ] = useState(initialClient);
+  useEffect(() => { setSelectedClient(initialClient); }, [initialClient]);
   useEffect(() => {
     if (selectedClient && tickets.some(t => t.client === selectedClient && t.isWithSimer))
-      remember(user?.id, selectedClient, "/clientes?cliente=" + encodeURIComponent(selectedClient));
-  }, [selectedClient, user?.id, tickets]);
+      remember(user?.id, selectedClient, "/clientes?carteira=" + (source.phase==="implementation"?"implantacao":"producao") + "&cliente=" + encodeURIComponent(selectedClient));
+  }, [selectedClient, user?.id, tickets,source.phase]);
 
   const [
     category,
@@ -273,6 +316,7 @@ export function Clients() {
   ======================================================= */
 
   const clientOptions = useMemo(() => {
+    if (projects) return projects;
     return Array.from(
       new Set(
         tickets.filter((ticket) => ticket.isWithSimer === true)
@@ -295,7 +339,7 @@ export function Clients() {
         "pt-BR"
       )
     );
-  }, [tickets]);
+  }, [tickets,projects]);
 
   /* =======================================================
      FILTRO CLIENTE
@@ -895,7 +939,7 @@ export function Clients() {
                 }}>
                   {selectedClient || "Clientes"}
                 </Typography>
-                <Box component="span" className="clients-portfolio">Produção</Box>
+                <Box component="span" className="clients-portfolio">{source.label}</Box>
               </Stack>
               <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", columnGap: 1.75, rowGap: .5, mt: .75, color: "text.secondary" }}>
                 <Typography variant="caption">
@@ -913,9 +957,9 @@ export function Clients() {
           </Stack>
 
           <Box className="clients-header-actions client-print-hidden">
-            <Button className="client-print-hidden" variant="outlined" onClick={() => navigate("/tickets?carteira=implantacao")}>
+            {source.switchable ? source.picker : !source.dedicated && <Button className="client-print-hidden" variant="outlined" onClick={() => navigate("/tickets?carteira=implantacao")}>
               Consultar implantação
-            </Button>
+            </Button>}
             <Button className="client-print-hidden" variant="contained" startIcon={<PictureAsPdfOutlined />}
               disabled={exportingPresentation || tickets.length === 0} onClick={() => void exportClientPresentation()}>
               {exportingPresentation ? "Gerando PDF..." : "Exportar PDF"}
@@ -935,7 +979,7 @@ export function Clients() {
               openText="Mostrar clientes"
               closeText="Fechar clientes"
               slotProps={{ paper: { sx: { maxWidth: "min(94vw,640px)", "& .MuiAutocomplete-option": { whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
-              renderInput={params => <TextField {...params} label="Cliente em produção" placeholder="Pesquise ou selecione um cliente" />}
+              renderInput={params => <TextField {...params} label={source.phase==="implementation"?"Cliente em implantação":"Cliente em produção"} placeholder="Pesquise ou selecione um cliente" />}
             />
             {periods.generalControl}
             <Box className="clients-filter-actions">
@@ -1705,7 +1749,7 @@ export function Clients() {
           <Chip size="small" variant="outlined" label={drilldown.tickets.filter(ticket => /bug/i.test(ticket.category ?? "")).length + " bug(s)"} />
           <Chip size="small" variant="outlined" label={drilldown.tickets.filter(ticket => ticket.taskNumber || ticket.azureWorkItem).length + " com Task"} />
         </>}
-        footer={<Button size="small" fullWidth variant="outlined" onClick={() => navigate("/tickets")}>Abrir central de Tickets</Button>}
+        footer={<Button size="small" fullWidth variant="outlined" onClick={() => navigate(source.scoped?"/implantacao?"+new URLSearchParams({fase:source.phase,cliente:selectedClient}):"/tickets")}>{source.scoped?"Abrir Central de Implantação":"Abrir central de Tickets"}</Button>}
       >
         {drilldown && <TicketDrilldownExplorer tickets={drilldown.tickets} onSelect={setSelectedTicket} onOpen={openMovideskTicket}
           onCopy={copyTicketNumber} filters={{ value: drilldownFilters, onChange: setDrilldownFilters }}
@@ -2032,12 +2076,12 @@ export function Clients() {
                   mt: 3,
                 }}
                 onClick={() =>
-                  navigate(
-                    "/tickets"
-                  )
+                  navigate(source.scoped?"/implantacao?"+new URLSearchParams({
+                    ticket:String(selectedTicket.movideskId),cliente:selectedTicket.client??"",fase:source.phase,
+                  }):"/tickets")
                 }
               >
-                Abrir tela de Tickets
+                {source.scoped?"Abrir na Central de Implantação":"Abrir tela de Tickets"}
               </Button>
             </>
           )}
