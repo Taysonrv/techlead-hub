@@ -26,6 +26,18 @@ const field = (raw: unknown, limit: number) => {
   if (typeof raw !== "string" || !raw.trim() || raw.length > limit) reject("Confira os campos obrigatórios e o tamanho dos textos.");
   return raw.trim();
 };
+export function checkedRules(rules: typeof defaults) {
+  const values = { ...defaults };
+  for (const k of Object.keys(values) as (keyof typeof defaults)[]) {
+    const v = rules?.[k];
+    if (!Number.isInteger(v) || v < 1 || v > (k === "staleMinutes" ? 1440 : k.endsWith("Days") ? 90 : 720))
+      reject("Confira os limites de horas, dias e minutos.");
+    values[k] = v;
+  }
+  if (values.criticalDays > values.warningDays) reject("A janela crítica deve ser menor ou igual à de atenção.");
+  return values;
+}
+
 export function changePlan(plan: Plan, user: Access, input: Record<string, unknown>, view: View, now = new Date()): Plan {
   if (!canWrite(user)) reject("Somente a liderança e a administração podem editar o plano.", 403);
   if (input?.revision !== plan.revision || input.portfolioRevision !== view.config.revision)
@@ -33,15 +45,7 @@ export function changePlan(plan: Plan, user: Access, input: Record<string, unkno
   const next = { ...plan, revision: randomUUID() };
   if (input.kind === "rules") {
     const rules = input.rules as typeof defaults;
-    const values = { ...defaults };
-    for (const k of Object.keys(values) as (keyof typeof defaults)[]) {
-      const v = rules?.[k];
-      if (!Number.isInteger(v) || v < 1 || v > (k === "staleMinutes" ? 1440 : k.endsWith("Days") ? 90 : 720))
-        reject("Confira os limites de horas, dias e minutos.");
-      values[k] = v;
-    }
-    if (values.criticalDays > values.warningDays) reject("A janela crítica deve ser menor ou igual à de atenção.");
-    return { ...next, rules: values };
+    return { ...next, rules: checkedRules(rules) };
   }
   const { kind } = input;
   if (kind !== "action" && kind !== "delivery") reject("Tipo de registro inválido.");
@@ -76,11 +80,16 @@ export async function savePlan(user: Access, input: Record<string, unknown>) {
   if (!canWrite(user)) reject("Perfil sem permissão para modificar o plano.", 403);
   const [{ plan, previous }, view] = await Promise.all([readPlan(), implementationView(user)]);
   const updated = changePlan(plan, user, input, view);
+  await persistPlan(prisma, user, updated, previous);
+  publishChanges();
+}
+
+export async function persistPlan(db: Prisma.TransactionClient, user: Access, updated: Plan, previous?: string) {
   const data = { value: JSON.stringify(updated), updatedById: user.userId, encrypted: false };
   if (previous) {
-    if ((await prisma.systemSetting.updateMany({ where: { key, value: previous }, data })).count === 1) return publishChanges();
+    if ((await db.systemSetting.updateMany({ where: { key, value: previous }, data })).count === 1) return;
   } else {
-    try { await prisma.systemSetting.create({ data: { key, ...data } }); return publishChanges(); }
+    try { await db.systemSetting.create({ data: { key, ...data } }); return; }
     catch (e) { if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e; }
   }
   reject("Outro usuário atualizou o plano. Recarregue a Central.", 409);

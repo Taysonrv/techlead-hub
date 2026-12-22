@@ -42,6 +42,8 @@ import { HubUsagePanel } from "../components/HubUsagePanel";
 import { EmailRecoveryConfiguration, Import } from "./Import";
 import { Users } from "./Users";
 import { api, getApiErrorMessage } from "../services/api";
+import ImplementationSettings from "./implementation/ImplementationSettings";
+import { canConfigureImplementation } from "../utils/routineAccess";
 import { useAuth } from "../context/AuthContext";
 import { getLocalNotificationPreferences, saveLocalNotificationPreferences, type LocalNotificationPreferences } from "../utils/notificationSound";
 
@@ -118,10 +120,11 @@ const ROUTINE_PERMISSIONS = [
 const restrictedRoutines = ["coordination", "technical-leadership"];
 const defaultAnalystPermissions = ["dashboard", "tickets", "known-problems", "attention", "clients", "reports", "corrections", "evolutions", "support", "versions", "knowledge"];
 
-type SettingsSection = "" | "#integracoes" | "#dados" | "#equipe" | "#uso";
+type SettingsSection = "" | "#integracoes" | "#dados" | "#equipe" | "#uso" | "#implantacao";
 const sections: Array<HubNavigationItem<SettingsSection> & { adminOnly?: boolean }> = [
   { value: "", label: "Geral", icon: <SettingsOutlined /> },
   { value: "#integracoes", label: "Integrações", icon: <HubOutlined /> },
+  { value: "#implantacao", label: "Central de Implantação", icon: <GroupsOutlined /> },
   { value: "#dados", label: "Sincronizações", icon: <SyncOutlined />, adminOnly: true },
   { value: "#equipe", label: "Equipe e acessos", icon: <GroupsOutlined />, adminOnly: true },
   { value: "#uso", label: "Uso do Hub", icon: <QueryStatsOutlined />, adminOnly: true },
@@ -223,10 +226,10 @@ function IntegrationStatus({ configured }: { configured?: boolean }) {
 }
 
 export function Settings() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const availableSections = sections.filter(item => isAdmin || !item.adminOnly);
+  const availableSections = sections.filter(item => item.value === "#implantacao" ? canConfigureImplementation(user) : isAdmin || !item.adminOnly);
   const reportMonth = new URLSearchParams(location.search).get("reportMonth");
   const requestedSection = location.hash || (reportMonth ? "#integracoes" : "");
   const section = availableSections.find(item => item.value === requestedSection)?.value ?? "";
@@ -734,7 +737,7 @@ export function Settings() {
   return (
     <Box>
       <PageHeader eyebrow="Administração" title="Configurações"
-        description={isAdmin ? "Preferências do dispositivo, integrações e administração da equipe." : "Gerencie suas notificações e consulte a situação das integrações."} />
+        description={section === "#implantacao" ? "Defina os alertas, os critérios de acompanhamento e as equipes da carteira SIMER." : isAdmin ? "Preferências do dispositivo, integrações e administração da equipe." : "Gerencie suas notificações e consulte a situação das integrações."} />
       <Box sx={{ display: { xs: "none", md: "block" } }}>
         <HubNavigation<SettingsSection> value={section} items={availableSections} onChange={openSection}
           ariaLabel="Seções de configurações" />
@@ -748,7 +751,8 @@ export function Settings() {
 
       {section === "#uso" && isAdmin && <HubUsagePanel />}
       {section === "#dados" && isAdmin && <Import embedded />}
-      {section !== "#uso" && section !== "#dados" && <Stack spacing={2}>
+      {section === "#implantacao" && <ImplementationSettings key={user?.id} />}
+      {section !== "#implantacao" && section !== "#uso" && section !== "#dados" && <Stack spacing={2}>
         {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
         {success && <Alert severity="success" onClose={() => setSuccess(null)}>{success}</Alert>}
 
@@ -769,7 +773,7 @@ export function Settings() {
             </Typography>}
             {selectedUser && selectedUser.role !== "ADMIN" && <Stack spacing={1.25} sx={{ mt: 1.5 }}>
               {selectedUser.role === "COORDENADOR" && !implementationProfile &&
-                <Typography variant="body2" color="text.secondary">O coordenador já pode consultar a Central de Implantação em Gestão sem trocar de área.</Typography>}
+                <Typography variant="body2" color="text.secondary">O coordenador pode consultar e configurar a Central de Implantação sem trocar de área.</Typography>}
               <TextField label="Área de trabalho" select size="small" disabled={permissionSaving}
                 value={implementationProfile || "standard"} onChange={event => {
                   const area = event.target.value;

@@ -239,3 +239,15 @@ test("Este mês · cada número do gráfico abre exatamente os registros do even
   assert.equal(results(view.solved).percent,80);
   assert.equal(results(view.solved.slice(5)).percent,null);
 });
+
+test("configurações da Implantação ficam disponíveis para administração, coordenação e liderança", async ()=>{
+  const {canConfigureImplementation: allowed} = await import("../src/utils/routineAccess.ts");
+  assert.equal(allowed({role:"ADMIN"}),true);
+  assert.equal(allowed({role:"COORDENADOR",permissions:["tickets"]}),true);
+  assert.equal(allowed({role:"ANALISTA",permissions:["implementation-lead"]}),true);
+  for(const role of ["COORDENADOR","ANALISTA"]) {
+    assert.equal(allowed({role,permissions:["implementation-consultant"]}),false);
+  }
+  assert.equal(allowed({role:"ANALISTA",permissions:["implementation-production"]}),false);
+  assert.equal(allowed(null),false);
+});

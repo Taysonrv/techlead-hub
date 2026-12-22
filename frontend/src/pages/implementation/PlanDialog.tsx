@@ -2,14 +2,9 @@ import { useState } from "react";
 import { Alert, Autocomplete, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { api, getApiErrorMessage } from "../../services/api";
 import { formatDate, short, type Data, type Task } from "./portfolio";
-import { latest, type Entry, type Rules } from "./monitoring";
+import { latest, type Entry } from "./monitoring";
 
-export type Edit = { kind: "action" | "delivery" | "rules"; entry?: Entry; client?: string; task?: Task };
-const limits: Record<keyof Rules,string> = {
-  idleHours: "Sem movimentação (horas)", slaHours: "Avisar antes do prazo (horas)", criticalDays: "Virada crítica (dias)",
-  warningDays: "Atenção à virada (dias)", staleMinutes: "Sincronização antiga (minutos)",
-};
-
+export type Edit = { kind: "action" | "delivery"; entry?: Entry; client?: string; task?: Task };
 export function PlanDialog({ edit, data, close, refresh, canEdit }: {
   edit: Edit; data: Data; close: () => void; refresh: () => void; canEdit: boolean;
 }) {
@@ -27,7 +22,6 @@ export function PlanDialog({ edit, data, close, refresh, canEdit }: {
   const [status,setStatus] = useState(last?.status ?? options[0]);
   const [ticket,setTicket] = useState<number|null>(entry ? entry.ticket : edit.task?.viaTicket ?? null);
   const [task,setTask] = useState<number|null>(entry?.task ?? edit.task?.id ?? null);
-  const [rules,setRules] = useState(plan.rules);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const version = entry?.version || edit.task?.version || "";
@@ -39,19 +33,13 @@ export function PlanDialog({ edit, data, close, refresh, canEdit }: {
     setError("");setBusy(true);
     try {
       await api.put("/implementation/monitoring",{kind,id:entry?.id,revision:plan.revision,portfolioRevision:data.config.revision,
-        client,ticket,task,version,owner,title,status,due,rules});
+        client,ticket,task,version,owner,title,status,due});
       close();refresh();
     } catch (e) { setError(getApiErrorMessage(e,"Não foi possível salvar. Confira os dados."));setBusy(false); }
   }
   return <Dialog open fullWidth maxWidth="sm" onClose={busy ? undefined : close}>
-    <DialogTitle>{kind === "rules" ? "Critérios de acompanhamento" : delivery ? "Validação da entrega" : entry ? "Acompanhar ação" : "Nova ação"}</DialogTitle>
+    <DialogTitle>{delivery ? "Validação da entrega" : entry ? "Acompanhar ação" : "Nova ação"}</DialogTitle>
     <DialogContent dividers><Stack spacing={2} sx={{ pt: 1 }}>
-      {kind === "rules" ? <>
-        <Typography variant="body2">Os limites valem para toda a carteira. Os avisos de virada também ocorrem a 15, 7, 3 e 1 dia e no dia previsto.</Typography>
-        {(Object.keys(limits) as (keyof Rules)[]).map(k=><TextField key={k} label={limits[k]} type="number" value={rules[k]}
-          slotProps={{htmlInput:{min:1,max:k.endsWith("Days") ? 90 : k==="staleMinutes" ? 1440 : 720}}}
-          onChange={e=>setRules({...rules,[k]:Number(e.target.value)})} disabled={disabled} />)}
-      </> : <>
         {entry || delivery ? <Typography variant="subtitle1" sx={{fontWeight:800}}>
           {[short(client), ticket && "Ticket #"+ticket, task && "Tarefa #"+task,version].filter(Boolean).join(" · ")}
         </Typography> : <>
@@ -79,11 +67,10 @@ export function PlanDialog({ edit, data, close, refresh, canEdit }: {
           <Typography variant="body2" sx={{fontWeight:700}}>{c.status} · {c.owner} · {formatDate(c.due)}</Typography>
           <Typography variant="body2">{c.title}</Typography>
         </Stack>)}
-      </>}
       {error && <Alert severity="error">{error}</Alert>}
     </Stack></DialogContent>
     <DialogActions><Button onClick={close} disabled={busy}>Fechar</Button>
-      {canEdit && <Button variant="contained" onClick={()=>void save()} disabled={busy || (kind !== "rules" && (!client || !title.trim() || !owner.trim() || !due))}>Salvar</Button>}
+      {canEdit && <Button variant="contained" onClick={()=>void save()} disabled={busy || !client || !title.trim() || !owner.trim() || !due}>Salvar</Button>}
     </DialogActions>
   </Dialog>;
 }

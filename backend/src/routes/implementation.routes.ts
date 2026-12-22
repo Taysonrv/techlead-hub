@@ -1,3 +1,4 @@
+import { implementationSettings, saveImplementationSettings } from "../services/ImplementationSettings";
 import { implementationSearch, implementationDetail } from "../services/ImplementationLookup";
 import { Router, type Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
@@ -13,6 +14,14 @@ function failure(res: Response, error: unknown) {
   const e = error as {statusCode?: number; message?: string};
   return res.status(e.statusCode ?? 500).json({ message: e.statusCode ? e.message : "Não foi possível consultar ou salvar a carteira." });
 }
+implementationRoutes.get("/settings", async (req: AuthenticatedRequest, res) => {
+  try { res.set("Cache-Control","no-store").json(await implementationSettings(req.auth!)); }
+  catch (e) { failure(res,e); }
+});
+implementationRoutes.put("/settings", async (req: AuthenticatedRequest, res) => {
+  try { await saveImplementationSettings(req.auth!,req.body); res.sendStatus(204); }
+  catch (e) { failure(res,e); }
+});
 implementationRoutes.get("/search", async (req: AuthenticatedRequest,res)=>{
   try { res.set("Cache-Control","no-store").json({items:await implementationSearch(req.auth!,String(req.query.q??""))}); }
   catch(e){ failure(res,e); }

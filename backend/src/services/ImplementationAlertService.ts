@@ -15,6 +15,12 @@ const fields: Record<string, string> = {
   deliveredVersion: "Versão entregue", registeredVersion: "Versão registrada",
 };
 
+export function topicEnabled(kind: AppNotification["kind"], config: Portfolio) {
+  const topic = kind === "SIMER_VERSION" ? "versions" : kind === "AZURE_COMPLETED" ? "completed" :
+    kind === "AZURE_UPDATED" ? "updated" : "operation";
+  return config.alertTopics?.[topic] !== false;
+}
+
 export function isAlertRecipient(user: Access, config: Portfolio) {
   return !!config.alertsSince && user.userId === config.recipientId && user.role !== "ADMIN"
     && user.permissions?.includes("implementation-lead") === true && !user.permissions.includes("implementation-consultant");
@@ -211,7 +217,7 @@ export async function implementationAlerts(user: Access) {
     message:`${t.client} · #${t.id} · ${t.subject} · Aberto por ${t.author}`,
     path:`/implantacao?ticket=${t.id}&fase=production`,
   });
-  const visible = alerts.sort((a,b)=>+b.occurredAt-+a.occurredAt).filter(item =>
+  const visible = alerts.filter(item => topicEnabled(item.kind, config)).sort((a,b)=>+b.occurredAt-+a.occurredAt).filter(item =>
     item.kind === "SIMER_VERSION" ? preferences.simerVersion : item.kind === "AZURE_COMPLETED" ? preferences.azureCompleted
       : item.kind === "AZURE_UPDATED" ? preferences.azureUpdated : true).slice(0, 100);
   return { enabled: true, notifications: await service.withReadState(user.userId, visible), preferences };

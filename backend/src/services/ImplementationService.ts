@@ -23,13 +23,13 @@ export async function readPortfolio() {
   apply(config);
   return { config, row };
 }
-const members = () => prisma.user.findMany({
+export const members = () => prisma.user.findMany({
   where: { active: true, approvalStatus: "APPROVED" }, select: { id: true, name: true, email: true, movideskOwnerName: true, permissions: true, role: true, updatedAt:true },
   orderBy: { name: "asc" },
 });
 const eligibleConsultant = (m: Awaited<ReturnType<typeof members>>[number]) =>
   m.role !== "ADMIN" && Array.isArray(m.permissions) && m.permissions.includes("implementation-consultant") && !m.permissions.includes("implementation-lead");
-const eligibleLead = (user: Awaited<ReturnType<typeof members>>[number]) => user.role !== "ADMIN"
+export const eligibleLead = (user: Awaited<ReturnType<typeof members>>[number]) => user.role !== "ADMIN"
   && Array.isArray(user.permissions) && user.permissions.includes("implementation-lead") && !user.permissions.includes("implementation-consultant");
 
 export async function savePortfolio(user: Access, input: Portfolio & { enableLead?: {id:number; version:string} }) {
@@ -39,12 +39,18 @@ export async function savePortfolio(user: Access, input: Portfolio & { enableLea
   const all = await members();
   const assignable = all.filter(eligibleConsultant).map(m => m.id);
   const next = editPortfolio(config, input, admin, all.map(m => m.id), new Date(), assignable);
+  return commitPortfolio(user, {config,row}, next, all, input.enableLead, admin && input.recipientId !== undefined);
+}
+
+export async function commitPortfolio(user: Access, {config,row}: Awaited<ReturnType<typeof readPortfolio>>,
+  next: Portfolio, all: Awaited<ReturnType<typeof members>>, grant: {id:number;version:string}|undefined,
+  validateRecipient: boolean, extra?: (tx: Prisma.TransactionClient) => Promise<void>) {
+  const admin = user.role === "ADMIN";
   const recipient = all.find(m=>m.id===next.recipientId);
-  const grant = input.enableLead;
   if (grant && (!admin || !recipient || recipient.role==="ADMIN" || grant.id!==recipient.id ||
       grant.version!==recipient.updatedAt.toISOString() || eligibleLead(recipient)))
     reject("Conta ou perfil alterado. Atualize a Central e confira o destinatário.",409);
-  if (!grant && next.recipientId && (next.recipientId!==config.recipientId || (admin && input.recipientId!==undefined))
+  if (!grant && next.recipientId && (next.recipientId!==config.recipientId || validateRecipient)
       && (!recipient || !eligibleLead(recipient)))
     reject("O destinatário deve ter o perfil de liderança de Implantação ativo e aprovado.");
   const conflict = () => reject("Alteração simultânea. Atualize a página.", 409);
@@ -71,9 +77,12 @@ export async function savePortfolio(user: Access, input: Portfolio & { enableLea
         active:true,approvalStatus:"APPROVED",role:{not:"ADMIN"}},data:{permissions}});
       if(!result.count)conflict();
       await persist(tx);
+      await extra?.(tx);
       await tx.auditLog.create({data:{userId:user.userId,action:"IMPLEMENTATION_LEAD_ASSIGNED",
         entity:"User",entityId:String(recipient.id),metadata:{permissions}}});
     });
+  } else if (extra) {
+    await prisma.$transaction(async tx => { await persist(tx); await extra(tx); });
   } else await persist(prisma);
   apply(next);
   publishChanges();

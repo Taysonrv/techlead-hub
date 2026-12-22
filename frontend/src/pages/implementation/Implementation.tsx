@@ -1,4 +1,5 @@
-import { useLocation } from "react-router-dom";
+import { canConfigureImplementation } from "../../utils/routineAccess";
+import { Link, useLocation } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
 import { BarChartRounded, DownloadOutlined, FolderOpenRounded, GroupsOutlined, AccessTimeRounded, CheckCircleOutlineRounded, SpeedRounded, ConfirmationNumberOutlined, WarningAmberRounded } from "@mui/icons-material";
@@ -58,7 +59,7 @@ export default function Implementation() {
         if(marker!==previous || reconnect){
           const res=await api.get<Data>("/implementation",{signal});
           if(signal.aborted)return;
-          if(ready && res.data.receivesAlerts)window.dispatchEvent(new Event("hub:implementation-refresh"));
+          if(ready && res.data.receivesAlerts !== undefined)window.dispatchEvent(new Event("hub:implementation-refresh"));
           setData({...res.data,monitoring:status});
           setLoadedKey(location.key);
           previous=marker;
@@ -92,11 +93,11 @@ export default function Implementation() {
   if (error) return <Alert severity="error" action={<Button onClick={refresh}>Tentar novamente</Button>}>{error}</Alert>;
   if (!data || loadedKey !== location.key) return <CircularProgress aria-label="Carregando projetos" />;
   return <Workspace key={user.id+":"+location.key} data={data} busy={loading} refresh={refresh} offline={offline} user={user.id}
-    admin={user.role === "ADMIN"} canEdit={user.role === "ADMIN" || !!user.permissions?.includes("implementation-lead")} />;
+    canConfigure={canConfigureImplementation(user)} admin={user.role === "ADMIN"} canEdit={user.role === "ADMIN" || !!user.permissions?.includes("implementation-lead")} />;
 }
 
-function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
-  data: Data; busy: boolean; offline:boolean; refresh: () => void; user: number; admin: boolean; canEdit: boolean;
+function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, canEdit }: {
+  data: Data; busy: boolean; offline:boolean; refresh: () => void; user: number; admin: boolean; canConfigure: boolean; canEdit: boolean;
 }) {
   const location = useLocation();
   const initial = { includePrevious:false, creator: 0, client: "", person: 0, scope: scopes[0], phase: "implementation", from: data.today.slice(0, 8) + "01", to: data.today };
@@ -117,8 +118,8 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
   const [linkFilter, setLinkFilter] = useState("Todas");
   const [activeOnly, setActiveOnly] = useState(false);
   const [taskType, setTaskType] = useState("");
-  const [draft, setDraft] = useState<{editor: Project | "new" | "teams"; data:Data} | null>(null);
-  const setEditor=(editor:Project | "new" | "teams" | null)=>setDraft(editor?{editor,data}:null);
+  const [draft, setDraft] = useState<{editor: Project | "new"; data:Data} | null>(null);
+  const setEditor=(editor:Project | "new" | null)=>setDraft(editor?{editor,data}:null);
   const [batch,setBatch] = useState<{title: string; keys: string[]} | null>(null);
   const [selection, setRecord] = useState<Ticket | Task | null>(null);
   const records = useMemo(() => detailTasks(data), [data]);
@@ -284,10 +285,10 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
     { title: "Desenvolvimento", value: backlog.filter(groups["Com Desenvolvimento"]).length, subtitle: "Com tarefa ativa", info: "Atendimentos em aberto com tarefa ativa vinculada.", accent: colors.purple, onClick: () => inspect("Com Desenvolvimento") },
   ];
   return <Stack sx={{ minWidth: 0, width: "100%", gap: 1.75, containerType: "inline-size", "& > :first-of-type": { mb: 0 } }}>
-    <ImplementationHeader localAuthor={tab===1||adjustmentsOnly} {...{ filters, options, people, data, admin, canEdit, busy, valid, update, refresh, download }}
+    <ImplementationHeader localAuthor={tab===1||adjustmentsOnly} {...{ filters, options, people, data, canConfigure, canEdit, busy, valid, update, refresh, download }}
       reset={() => update(initial)} edit={action=>{if(action==="new"){update({...initial,from:filters.from,to:filters.to});setTab(10);}setEditor(action);}} />
     <SourceHealth data={data} offline={offline} />
-    {data.receivesAlerts===false && tab===10 && <Alert severity="info">Sua conta não recebe os avisos exclusivos. O administrador pode selecionar a liderança em Equipes.</Alert>}
+    {data.receivesAlerts===false && tab===10 && <Alert severity="info">Sua conta não recebe os avisos exclusivos. Confira o destinatário em Configurações → Central de Implantação.</Alert>}
     {busy && <LinearProgress />}
     {unavailable && <Alert severity="info" onClose={() => setUnavailable(false)}>O registro selecionado não está mais disponível na sua carteira.</Alert>}
     {!config.projects.length ? <Alert severity="info">Nenhum projeto vinculado ao seu usuário. A administração pode adicionar seu nome em Editar projeto.</Alert>
@@ -385,7 +386,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
         ] }))} />}
       {tab === 2 && <ExecutiveSection compact title="Participação dos consultores" icon={<GroupsOutlined />}
         subtitle="Selecione a quantidade criada para ver os chamados abertos pelo consultor. Participações incluem também ações e atribuições.">
-        {partial && <Alert severity="info" sx={{ mb: 1 }} action={admin ? <Button disabled={busy} onClick={() => setEditor("teams")}>Equipes</Button> : undefined}>{mapping}</Alert>}
+        {partial && <Alert severity="info" sx={{ mb: 1 }} action={canConfigure ? <Button component={Link} to="/configuracoes#implantacao">Configurar equipe</Button> : undefined}>{mapping}</Alert>}
         <GridTable numericSummary labels={["Consultor", "Criados no período", "Participações", "Em aberto como responsável", "Críticos", "Resolvidos", "SLA", "Média de solução"]}
           rows={people.filter(m => summaries.some(({ p }) => includesPerson(p, m)) || tickets.some(t=>t.creators?.includes(m.id))).map(m => {
             const authored=opened.filter(t=>t.creators?.includes(m.id));
@@ -440,7 +441,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canEdit }: {
         {panel}
       </Stack>}
     </>}
-    {draft && <ProjectEditor config={draft.data.config} recipients={draft.data.recipients ?? []} users={draft.data.users.filter(u => u.id > 0)} selected={draft.editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
+    {draft && <ProjectEditor config={draft.data.config} users={draft.data.users.filter(u => u.id > 0)} selected={draft.editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
     {batch && <SelectionDrawer title={batch.title} visible={!record}
       items={batch.keys.flatMap(key => index.get(key) ?? [])} close={() => setBatch(null)} select={setRecord} />}
     {record && <RecordDrawer key={recordKey(record)} record={record} back={batch ? () => setRecord(null) : undefined}

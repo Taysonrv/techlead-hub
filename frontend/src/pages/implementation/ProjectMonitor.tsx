@@ -59,7 +59,6 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
     {tab===0 && <ExecutiveSection compact title={implementation?"Saúde dos projetos":"Acompanhamento da produção"} icon={<FlagOutlined />}
       subtitle={implementation?"Situação atual dos projetos selecionados. Selecione o nome para ver as entregas.":"Atendimentos após a entrada em produção."}
       action={<Box sx={flex}>
-        {write && <Button size="small" onClick={()=>setEdit({kind:"rules"})}>Critérios</Button>}
         <Button size="small" variant="outlined" onClick={()=>setMeeting(true)}>Relatório da reunião</Button>
       </Box>}>
       <GridTable labels={["Projeto","Saúde","Go-live","Abertos","Críticos","Bloqueios","Pendências","Consultores"]}

@@ -669,3 +669,57 @@ test("rótulo combinado não transforma evolução sem natureza em adequação o
   }
   assert.equal(adjustmentOf({...base,subject:"[Melhoria] Relatório"}), "Melhoria");
 });
+
+test("configurações da Central distinguem gestão da rotina, acesso à conta e consulta de projetos", async t=>{
+  const {implementationSettings,saveImplementationSettings}=await import("../src/services/ImplementationSettings");
+  const manager={role:"COORDENADOR",permissions:["tickets"],userId:5};
+  const admin={...manager,role:"ADMIN"};
+  const people=[admin,lead,consultant,manager].map(u=>({...u,name:"Pessoa "+u.userId,id:u.userId,email:null,updatedAt:now}));
+  mock(t,prisma.user,"findMany",people);
+  mock(t,prisma.systemSetting,"findUnique",null);
+  const draft=await implementationSettings(manager);
+  assert.equal(draft.enabled,false);
+  assert.deepEqual(draft.recipients.map(u=>u.id),[lead.userId]);
+  assert.deepEqual((await implementationSettings(lead)).recipients.map(u=>u.id),[lead.userId]);
+  assert.equal((await implementationSettings(admin)).recipients.length,3);
+  for (const user of [consultant,{...consultant,role:"COORDENADOR"},{...consultant,permissions:["tickets"]}]) {
+    await assert.rejects(implementationSettings(user),{statusCode:403});
+    await assert.rejects(saveImplementationSettings(user,draft),{statusCode:403});
+  }
+  for (const user of [manager,lead]) {
+    await assert.rejects(saveImplementationSettings(user,{...draft,enabled:true,recipientId:consultant.userId}),/liderança/);
+    await assert.rejects(saveImplementationSettings(user,{...draft,enabled:true,recipientId:consultant.userId,
+      enableLead:{id:consultant.userId,version:now.toISOString()}}),{statusCode:403});
+  }
+  await assert.rejects(saveImplementationSettings(manager,{...draft,planRevision:"anterior"}),{statusCode:409});
+  await assert.rejects(saveImplementationSettings(manager,{...draft,rules:{...draft.rules,slaHours:0}}),/limites/);
+});
+
+test("pausa preserva liderança e projetos, reativação ignora eventos anteriores e edição de projeto mantém os tipos",async ()=>{
+  const {editSettings,defaultTopics}=await import("../src/domain/Implementation");
+  const {topicEnabled,isAlertRecipient}=await import("../src/services/ImplementationAlertService");
+  const config=setup();
+  const draft={...config,projects:[],teams:[" SIMER ","SIMER"],recipientId:9,enabled:true,
+    topics:{...defaultTopics,updated:false,versions:false}};
+  const saved=editSettings(config,draft,now);
+  assert.deepEqual(saved.projects,config.projects);
+  assert.deepEqual(saved.teams,["SIMER"]);
+  assert.ok(isAlertRecipient(lead,saved));
+  assert.ok(!topicEnabled("AZURE_UPDATED",saved));
+  assert.ok(!topicEnabled("SIMER_VERSION",saved));
+  assert.ok(topicEnabled("AZURE_COMPLETED",saved));
+  assert.ok(topicEnabled("OPERATION_ALERT",saved));
+  assert.ok(topicEnabled("SIMER_VERSION",config));
+  assert.throws(()=>editSettings(saved,draft),/mudou/);
+  assert.throws(()=>editSettings(config,{...draft,recipientId:null}),/liderança/);
+  assert.throws(()=>editSettings(config,{...draft,topics:{updated:false,completed:false,versions:false,operation:false}}),/tipo/);
+  const paused=editSettings(saved,{...draft,enabled:false,revision:saved.revision},new Date(+now+1000));
+  assert.equal(paused.recipientId,9);
+  assert.ok(!isAlertRecipient(lead,paused));
+  const edited=editPortfolio(paused,paused,true,[7,9],new Date(+now+1500));
+  assert.ok(!isAlertRecipient(lead,edited));
+  assert.deepEqual(edited.alertTopics,draft.topics);
+  const resumed=editSettings(edited,{...draft,revision:edited.revision},new Date(+now+2000));
+  assert.equal(resumed.alertsSince,new Date(+now+2000).toISOString());
+  assert.equal(editSettings(resumed,{...draft,revision:resumed.revision},new Date(+now+9000)).alertsSince,resumed.alertsSince);
+});

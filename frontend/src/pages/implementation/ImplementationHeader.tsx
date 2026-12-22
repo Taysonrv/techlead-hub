@@ -1,6 +1,7 @@
+import { Link } from "react-router-dom";
 import { useId, useState } from "react";
 import { Box, Button, Chip, Collapse, FormControlLabel, Switch, IconButton, MenuItem, Paper, Stack, TextField, Tooltip } from "@mui/material";
-import { AddRounded, DownloadOutlined, ExpandLessRounded, ExpandMoreRounded, FilterAltOffOutlined, GroupsOutlined, RefreshOutlined, TuneRounded } from "@mui/icons-material";
+import { AddRounded, DownloadOutlined, ExpandLessRounded, ExpandMoreRounded, FilterAltOffOutlined, SettingsOutlined, RefreshOutlined, TuneRounded } from "@mui/icons-material";
 import { ClientPeriodFilter } from "../../components/ClientPeriodFilter";
 import { PageHeader } from "../../components/PageHeader";
 import { SectionInfo } from "../../components/SectionInfo";
@@ -9,10 +10,10 @@ import { scopes, short, type Data, type Filter, type Member, type Project } from
 
 type Props = {
   localAuthor:boolean; filters: Filter; options: Project[]; people: Member[]; data: Data;
-  admin: boolean; canEdit: boolean; busy: boolean; valid: boolean;
+  canConfigure: boolean; canEdit: boolean; busy: boolean; valid: boolean;
   update: (patch: Partial<Filter>) => void; reset: () => void;
   refresh: () => void; download: () => void;
-  edit: (action: "teams" | "new") => void;
+  edit: (action: "new") => void;
 };
 
 const guidance: Record<string, string> = {
@@ -22,7 +23,7 @@ const guidance: Record<string, string> = {
   "Minha operação": "Mostra os atendimentos sob sua responsabilidade atual.",
 };
 
-export function ImplementationHeader({ localAuthor, filters, options, people, data, admin, canEdit, busy, valid,
+export function ImplementationHeader({ localAuthor, filters, options, people, data, canConfigure, canEdit, busy, valid,
   update, reset, refresh, download, edit }: Props) {
   const [expanded, setExpanded] = useState(false);
   const advancedId = useId();
@@ -44,7 +45,7 @@ export function ImplementationHeader({ localAuthor, filters, options, people, da
         {canEdit && <Button variant="contained" startIcon={<AddRounded />} disabled={busy} onClick={()=>edit("new")}>Novo projeto</Button>}
         <Button variant="outlined" startIcon={<DownloadOutlined />} disabled={!valid || busy} onClick={download}>Exportar CSV</Button>
         <Tooltip title="Atualizar dados"><span><IconButton aria-label="Atualizar dados" onClick={refresh} disabled={busy}><RefreshOutlined /></IconButton></span></Tooltip>
-        {admin && <Tooltip title="Equipes e destinatário dos alertas"><IconButton aria-label="Equipes" disabled={busy} onClick={()=>edit("teams")}><GroupsOutlined /></IconButton></Tooltip>}
+        {canConfigure && <Tooltip title="Configurações da Central"><IconButton component={Link} to="/configuracoes#implantacao" aria-label="Configurações da Central"><SettingsOutlined /></IconButton></Tooltip>}
       </Box>} />
     <Paper variant="outlined" component="section" aria-label="Filtros da Central" sx={{ p: 1.75, borderRadius: "var(--hub-radius-lg)", containerType: "inline-size" }}>
       <Box sx={{ display: "grid", alignItems: "center", gap: 1.5, gridTemplateColumns: "minmax(0, 1fr)",

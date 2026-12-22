@@ -10,6 +10,11 @@ export function isImplementationWorkspace(user?: RoutineUser | null) {
     !!user.permissions?.some(p => p === "implementation-lead" || p === "implementation-consultant");
 }
 
+export function canConfigureImplementation(user?: RoutineUser | null) {
+  return !!user && (user.role === "ADMIN" || (!user.permissions?.includes("implementation-consultant") &&
+    (user.role === "COORDENADOR" || user.permissions?.includes("implementation-lead") === true)));
+}
+
 export function canAccessRoutine(user: RoutineUser, permission: string) {
   if (permission === "implementation") {
     return user.role === "ADMIN" || user.role === "COORDENADOR" || isImplementationWorkspace(user);

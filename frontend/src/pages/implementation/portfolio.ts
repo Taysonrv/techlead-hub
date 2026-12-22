@@ -222,7 +222,7 @@ export function mondayCsv(tickets: Ticket[]) {
   ], ",");
 }
 
-export function readRoster(source: string, projects: Project[]): RosterEntry[] {
+export function readRoster(source: string, projects: Pick<Project,"client">[]): RosterEntry[] {
   const file = JSON.parse(source.replace(/^\uFEFF/, ""));
   if (file?.formato !== "hub-equipe-v1" || !Array.isArray(file.equipe) || !file.equipe.length || file.equipe.length > 200)
     throw new Error("Selecione um JSON de equipe do Hub.");

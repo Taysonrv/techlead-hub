@@ -2,6 +2,7 @@ import { ImplementationSearch } from "./components/ImplementationSearch";
 import {
   Alert,
   Button,
+  Stack,
   Box,
   CircularProgress,
   Typography,
@@ -33,7 +34,7 @@ import { ReleaseHighlights } from "./components/ReleaseHighlights";
 import { isBackendUnavailable } from "./services/api";
 import { SyncStatus } from "./components/WorkspaceShortcuts";
 import { NotificationCenter } from "./components/NotificationCenter";
-import { canAccessRoutine, isImplementationWorkspace } from "./utils/routineAccess";
+import { canAccessRoutine, canConfigureImplementation, isImplementationWorkspace } from "./utils/routineAccess";
 
 import {
   ProtectedRoute,
@@ -48,6 +49,7 @@ import {
   FiltersProvider,
 } from "./context/FiltersContext";
 
+const ImplementationSettings = lazy(() => import("./pages/implementation/ImplementationSettings"));
 const Implementation = lazy(() => import("./pages/implementation/Implementation"));
 const Analysts = lazy(() => import("./pages/Analysts").then((module) => ({ default: module.Analysts })));
 const Clients = lazy(() => import("./pages/Clients").then((module) => ({ default: module.Clients })));
@@ -458,6 +460,7 @@ function HubRoutes() {
         <Typography variant="subtitle2" sx={{ fontWeight: 900, mr: 2 }}>HUB SIMER</Typography>
         <ImplementationSearch key={user.id} />
         <Button component={Link} to="/implantacao">Central de Implantação</Button>
+        {canConfigureImplementation(user) && <Button component={Link} to="/configuracoes#implantacao">Configurações</Button>}
         <Button component={Link} to="/chat">Chat</Button>
         {user.permissions?.includes("knowledge") && <Button component={Link} to="/conhecimento">Conhecimento</Button>}
         <Box sx={{ ml: "auto" }} />
@@ -467,6 +470,10 @@ function HubRoutes() {
       </Box>
       <Box component="main" sx={{ p: { xs: 1, sm: 2, lg: 3 }, mx: "auto", width: "100%", maxWidth: 1760, minHeight: 0, flex: 1 }}>
         <Suspense fallback={<CircularProgress />}><Routes>
+          {canConfigureImplementation(user) && <Route path="/configuracoes" element={<Stack spacing={2}>
+            <Typography variant="h5" sx={{fontWeight:800}}>Configurações da Central de Implantação</Typography>
+            <ImplementationSettings key={user.id} />
+          </Stack>} />}
           <Route path="/implantacao" element={<Implementation key={JSON.stringify([user.id, user.permissions])} />} />
           <Route path="/chat" element={<Chat />} />
           <Route path="/perfil" element={<Profile />} />

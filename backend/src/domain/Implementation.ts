@@ -13,6 +13,10 @@ export function scoped(user: Pick<Access, "role" | "permissions">) {
 export function canBrowseImplementation(user: Pick<Access, "role" | "permissions">) {
   return user.role === "ADMIN" || (user.role === "COORDENADOR" && !scoped(user));
 }
+export function canConfigureImplementation(user: Access) {
+  return canBrowseImplementation(user) || (user.permissions?.includes("implementation-lead") === true &&
+    !user.permissions.includes("implementation-consultant"));
+}
 function fullPortfolio(user: Access) {
   return canBrowseImplementation(user) || user.permissions?.includes("implementation-lead") === true;
 }
@@ -33,7 +37,8 @@ export type GoLive = {
   consultores: string; apoio: string; importacao: string; vinculo: string;
 };
 export type RosterEntry = { name: string; email: string; client: string; goLive: boolean; owner: string };
-export type Portfolio = { recipientId?: number | null; alertsSince?: string; roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: GoLive[] };
+export const defaultTopics = { operation: true, updated: true, completed: true, versions: true };
+export type Portfolio = { alertTopics?: typeof defaultTopics; recipientId?: number | null; alertsSince?: string; roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: GoLive[] };
 export const comagClient = resolveSimerClient("COMAG")!;
 function blankProject(client: string): Project {
   return {
@@ -135,7 +140,7 @@ export function visiblePortfolio(config: Portfolio, user: Access): Portfolio {
   const full = fullPortfolio(user);
   const schedule = (config.schedule ?? []).filter(row => full ||
     (row.produto === "SIMER" && projects.some(p => p.client === row.vinculo)));
-  const { roster, recipientId, alertsSince, ...publicConfig } = config;
+  const { roster, recipientId, alertsSince, alertTopics, ...publicConfig } = config;
   return { ...publicConfig, projects, schedule, ...(user.role === "ADMIN" ? { recipientId: recipientId ?? null, ...(roster ? { roster } : {}) } : {}) };
 }
 
@@ -154,6 +159,30 @@ function cleanRoster(rows: RosterEntry[], projects: Project[]) {
     seen.add(identity);
     return { name, email, client, goLive: r.goLive, owner };
   });
+}
+
+export type SettingsInput = {
+  revision: string; teams: string[]; roster?: RosterEntry[]; recipientId: number | null;
+  enabled: boolean; topics: typeof defaultTopics; enableLead?: {id: number; version: string};
+};
+
+// Somente os campos da rotina podem mudar por esta via. Nenhum projeto ou acesso é copiado do pedido.
+export function editSettings(config: Portfolio, input: SettingsInput, now = new Date()): Portfolio {
+  if (input?.revision !== config.revision) reject("A carteira mudou. Recarregue as configurações.", 409);
+  if (!Array.isArray(input.teams) || input.teams.length > 80) reject("Confira as equipes no Movidesk.");
+  const { recipientId, enabled } = input;
+  if (typeof enabled !== "boolean" || (recipientId !== null && (!Number.isSafeInteger(recipientId) || recipientId <= 0))
+      || (enabled && !recipientId)) reject("Selecione a liderança que receberá os alertas.");
+  const alertTopics = { ...defaultTopics };
+  for (const key of Object.keys(alertTopics) as (keyof typeof defaultTopics)[]) {
+    if (typeof input.topics?.[key] !== "boolean") reject("Confira os tipos de alerta.");
+    alertTopics[key] = input.topics[key];
+  }
+  if (enabled && !Object.values(alertTopics).some(Boolean)) reject("Habilite pelo menos um tipo de alerta.");
+  const teams = [...new Set(input.teams.map(v => clean(v,160)).filter(Boolean))];
+  const roster = input.roster === undefined ? config.roster : cleanRoster(input.roster,config.projects);
+  const alertsSince = enabled ? (config.recipientId === recipientId && config.alertsSince || now.toISOString()) : undefined;
+  return { ...config, revision: randomUUID(), teams, roster, alertTopics, recipientId, alertsSince };
 }
 
 export function editPortfolio(previous: Portfolio, input: Portfolio, admin: boolean, users: number[], now = new Date(), assignable?: number[]): Portfolio {
@@ -203,7 +232,7 @@ export function editPortfolio(previous: Portfolio, input: Portfolio, admin: bool
   if (recipientId != null && recipientId !== previous.recipientId && !users.includes(recipientId))
     reject("Selecione uma liderança ativa de Implantação.");
   const alertsSince = recipientId === previous.recipientId ? previous.alertsSince : now.toISOString();
-  return { revision: randomUUID(), teams, projects, schedule, ...(roster ? { roster } : {}),
+  return { revision: randomUUID(), teams, projects, schedule, ...(previous.alertTopics ? {alertTopics: previous.alertTopics} : {}), ...(roster ? { roster } : {}),
     ...(recipientId ? { recipientId, alertsSince } : {}) };
 }
 export function phaseAt(project: Project, date: Date) {
