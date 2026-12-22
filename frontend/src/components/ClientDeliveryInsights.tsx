@@ -7,8 +7,8 @@ import { clientDateBounds, previousClientRange } from "../utils/clientPeriods";
 import { formatCoordinationRange, groupCoordinationTimeline } from "../utils/coordinationPeriod";
 import type { ClientPeriods } from "./ClientPeriodFilter";
 
-export function ClientDeliveryInsights({ tickets, start, end, periods, onShowTickets }: {
-  tickets: DeliveryTicket[]; start: Date; end: Date; periods?: ClientPeriods;
+export function ClientDeliveryInsights({ tickets, start, end, periods, teamRange, compareWith, onShowTickets }: {
+  tickets: DeliveryTicket[]; start: Date; end: Date; periods?: ClientPeriods; teamRange?: { startDate: string; endDate: string }; compareWith?: { start: Date; end: Date };
   onShowTickets: (title: string, ids: number[], key: string) => void;
 }) {
   const cache = new Map<string, ReturnType<typeof buildClientDeliveries>>();
@@ -18,7 +18,7 @@ export function ClientDeliveryInsights({ tickets, start, end, periods, onShowTic
     const cached = cache.get(cacheKey);
     if (cached) return cached;
     const bounds = range ? clientDateBounds(range) : { start, end };
-    const previous = range ? clientDateBounds(previousClientRange(range)) : undefined;
+    const previous = range ? clientDateBounds(previousClientRange(range)) : compareWith;
     const analysis = buildClientDeliveries(tickets, bounds.start, bounds.end, previous);
     cache.set(cacheKey, analysis);
     return analysis;
@@ -32,7 +32,7 @@ export function ClientDeliveryInsights({ tickets, start, end, periods, onShowTic
   const versions = analysisFor("delivered-versions");
   const change = analysisFor("delivery-change");
   const chart = analysisFor("delivery-trend");
-  const chartRange = periods?.rangeFor("delivery-trend");
+  const chartRange = periods?.rangeFor("delivery-trend") ?? teamRange;
   const byVersion = analysisFor("delivery-by-version");
   const trace = analysisFor("delivery-trace");
   const traceRange = periods?.rangeFor("delivery-trace");
@@ -43,7 +43,7 @@ export function ClientDeliveryInsights({ tickets, start, end, periods, onShowTic
   })) : null;
   const inTraceRange = (items: DeliveryItem[]) => !linkedInRange ? items : items.filter(item => item.ticketIds.some(id => linkedInRange.has(id)));
   const delta = change.delivered.length - change.previous.filter(item => item.version).length;
-  const date = (value: Date) => value.toLocaleDateString("pt-BR", periods ? { timeZone: "America/Sao_Paulo" } : undefined);
+  const date = (value: Date) => value.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
   const data = chartRange ? groupCoordinationTimeline(chart.delivered, chartRange, item => item.closedAt ?? undefined).buckets.map(bucket => ({
     month: bucket.startDate, label: bucket.label, rows: bucket.items,
     corrections: bucket.items.filter(isCorrectionDelivery).length,
@@ -69,7 +69,7 @@ export function ClientDeliveryInsights({ tickets, start, end, periods, onShowTic
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         {comparisonRange ? "Período " + formatCoordinationRange(comparisonRange) + " · anterior " + formatCoordinationRange(previousClientRange(comparisonRange))
-          : "Conclusões de " + date(start) + " a " + date(comparison.cutoff) + " · comparação com " + date(comparison.previousStart) + " a " + date(comparison.previousEnd) + " (mesma duração)."}
+          : "Conclusões de " + date(start) + " a " + date(comparison.cutoff) + " · comparação com " + date(comparison.previousStart) + " a " + date(comparison.previousEnd) + "."}
       </Typography>
       <TableContainer sx={{ mb: 2 }}>
         <Table size="small" aria-label="Comparação entre períodos">
@@ -86,12 +86,12 @@ export function ClientDeliveryInsights({ tickets, start, end, periods, onShowTic
       </TableContainer>
       <KpiGrid sx={{ gridTemplateColumns: { xs: "1fr", sm: "repeat(2,minmax(0,1fr))", lg: "repeat(4,minmax(0,1fr))" }, mb: 2 }}>
         {metrics.map(metric => <KpiCard key={metric.key} title={metric.title} value={metric.value} subtitle={metric.detail}
-          info={metric.info} footer={periods?.control(metric.key, metric.title)}
+          info={metric.info} appearance={teamRange ? "neutral" : undefined} footer={periods?.control(metric.key, metric.title)}
           onClick={() => inspect(metric.key, metric.title, metric.items)} />)}
       </KpiGrid>
-      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "1fr 1fr" }, gap: 2, mb: 2 }}>
-        <SelectableLines title={periods ? "Evolução das entregas" : "Evolução das entregas — seis meses"}
-          description={periods ? "Conclusões oficiais no Azure com versão registrada no intervalo." : "Conclusão oficial no Azure, com versão; último mês até o corte. Meses anteriores completos."}
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0,1fr)", [teamRange ? "lg" : "xl"]: "repeat(2, minmax(0,1fr))" }, gap: 2, mb: 2 }}>
+        <SelectableLines title={chartRange ? "Evolução das entregas" : "Evolução das entregas — seis meses"}
+          description={chartRange ? "Conclusões oficiais no Azure com versão registrada no intervalo." : "Conclusão oficial no Azure, com versão; último mês até o corte. Meses anteriores completos."}
           action={periods?.control("delivery-trend", "Evolução das entregas")}
           data={data.map(({ rows: _rows, ...row }) => row)}
           series={[{ key: "corrections", name: "Correções", color: "#197350" }, { key: "evolutions", name: "Evoluções", color: "#316885" }]}
@@ -128,7 +128,7 @@ export function ClientDeliveryInsights({ tickets, start, end, periods, onShowTic
         {periods ? " entre as vinculadas a chamados abertos no intervalo." : " no escopo selecionado."}
       </Typography>
       <Typography variant="caption" color="text.secondary">
-        Tasks Azure vinculadas aos tickets SIMER. A entrega registrada no desenvolvimento é conferida com a versão instalada no cliente.
+        Tasks Azure vinculadas aos tickets SIMER. A conclusão com versão no Azure não confirma a instalação no cliente.
       </Typography>
     </CardContent>
   </Card>;

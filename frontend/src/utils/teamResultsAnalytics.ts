@@ -1,43 +1,137 @@
-import {isOperationallyOpen,isReportClosed,summarizeSurveys} from './operationalMetrics';
-import {calculateTimestampSla} from './timestampSla';
-export type TeamTicket={id?:number;movideskId:number;createdDate:string;resolvedDate?:string|null;closedDate?:string|null;status?:string|null;baseStatus?:string|null;canceledDate?:string|null;ticketType?:number|null;isWithSimer?:boolean;owner?:string|null;satisfactionScore?:number|null;satisfactionDate?:string|null;firstResponseDate?:string|null;firstResponseDueDate?:string|null;dueDate?:string|null};
-export const localDateKey=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-export const withinTeamPeriod=(raw:string|null|undefined,start:Date,end:Date)=>{const n=Date.parse(raw??'');return Number.isFinite(n)&&n>=start.getTime()&&n<=end.getTime();};
-export type TeamTimelineBucket={label:string;date:string;start:Date;end:Date;abertos:number;resolvidos:number};
-export function buildTeamTimeline<T extends TeamTicket>(opened:T[],resolved:T[],start:Date,end:Date){
- const days=Math.ceil((end.getTime()-start.getTime()+1)/86400000);
- const grain=days>400?'month':days>70?'week':'day';
- const buckets:TeamTimelineBucket[]=[];
- for(let cursor=new Date(start);cursor<=end;){
-  const finish=new Date(cursor);
-  if(grain==='month')finish.setMonth(finish.getMonth()+1,0);
-  else if(grain==='week')finish.setDate(finish.getDate()+6);
-  finish.setHours(23,59,59,999);
-  const until=new Date(Math.min(end.getTime(),finish.getTime()));
-  buckets.push({date:localDateKey(cursor),label:cursor.toLocaleDateString('pt-BR',grain==='month'?{month:'short',year:'2-digit'}:{day:'2-digit',month:'2-digit'}),start:new Date(cursor),end:until,abertos:0,resolvidos:0});
-  cursor=new Date(until);cursor.setDate(cursor.getDate()+1);cursor.setHours(0,0,0,0);
- }
- const count=(rows:T[],field:'createdDate'|'resolvedDate',key:'abertos'|'resolvidos')=>rows.forEach(t=>{const d=Date.parse(t[field]??'');const bucket=buckets.find(b=>d>=b.start.getTime()&&d<=b.end.getTime());if(bucket)bucket[key]++;});
- count(opened,'createdDate','abertos');count(resolved,'resolvedDate','resolvidos');
- return {buckets,grain};
+import { buildOperationalCohorts, isOperationallyOpen, isTicketCancelled, summarizeSurveys,
+  type OperationalMetricTicket, type OperationalPeriod, type SatisfactionFields } from './operationalMetrics';
+import { calculateTimestampSla } from './timestampSla';
+
+export type TeamTicket = OperationalMetricTicket & SatisfactionFields & {
+  id?: number;
+  movideskId: number;
+  owner?: string | null;
+  urgency?: string | null;
+  firstResponseDate?: string | null;
+  firstResponseDueDate?: string | null;
+  dueDate?: string | null;
+  slaSolutionDueDate?: string | null;
+  slaPaused?: boolean | null;
+  category?: string | null;
+};
+
+export const periodLabels = {
+  week: "Esta semana", lastWeek: "Semana passada", day: "Hoje", month: "Este mês",
+  lastMonth: "Mês passado", semester: "Este semestre", year: "Este ano", custom: "Personalizado",
+};
+export type TeamPeriod = keyof typeof periodLabels;
+const DAY = 86_400_000;
+const zone = 'America/Sao_Paulo';
+const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year:'numeric', month:'2-digit', day:'2-digit' });
+export const localDateKey = (date: Date) => calendar.format(date);
+const midnight = (key: string) => new Date(key + 'T00:00:00-03:00');
+const shift = (date: Date, days: number) => new Date(date.getTime() + days * DAY);
+
+export function teamPeriodRange(period: TeamPeriod, from: string, to: string, reference: Date): OperationalPeriod | null {
+  const today = midnight(localDateKey(reference));
+  const start = new Date(today);
+  const weekday = (today.getUTCDay() + 6) % 7;
+  if (period === 'custom') {
+    const valid = (key: string) => /^\d{4}-\d{2}-\d{2}$/.test(key) && Number.isFinite(+midnight(key)) && localDateKey(midnight(key)) === key;
+    if (!valid(from) || !valid(to) || from > to || midnight(to) > today) return null;
+    return { start: midnight(from), end: new Date(+shift(midnight(to), 1) - 1) };
+  }
+  if (period === 'lastWeek') {
+    return { start: shift(today, -weekday - 7), end: new Date(+shift(today, -weekday) - 1) };
+  }
+  if (period === 'lastMonth') {
+    start.setUTCDate(1);
+    const end = new Date(+start - 1);
+    start.setUTCMonth(start.getUTCMonth() - 1);
+    return { start, end };
+  }
+  if (period === 'week') start.setUTCDate(start.getUTCDate() - weekday);
+  if (period === 'month') start.setUTCDate(1);
+  if (period === 'semester') start.setUTCMonth(start.getUTCMonth() < 6 ? 0 : 6, 1);
+  if (period === 'year') start.setUTCMonth(0, 1);
+  return { start, end: new Date(+shift(today, 1) - 1) };
 }
-export function buildTeamResults<T extends TeamTicket>(scope:T[],start:Date,end:Date){
- const publicTickets=scope.filter(t=>t.ticketType===2);
- const opened=publicTickets.filter(t=>withinTeamPeriod(t.createdDate,start,end));
- const resolved=publicTickets.filter(t=>withinTeamPeriod(t.resolvedDate,start,end));
- const closed=publicTickets.filter(t=>withinTeamPeriod(t.resolvedDate,start,end)&&isReportClosed(t));
- const backlog=publicTickets.filter(isOperationallyOpen),pendingOpened=opened.filter(isOperationallyOpen);
- const stopped=backlog.filter(t=>(t.baseStatus??'').trim().toLowerCase()==='stopped');
- const responseSla=calculateTimestampSla(opened,'response'),solutionSla=calculateTimestampSla(resolved,'solution');
- const agents=new Map<string,{name:string;opened:number;resolved:number;backlog:number}>();
- for(const t of publicTickets){const name=t.owner?.trim()||'Sem responsável';const item=agents.get(name)??{name,opened:0,resolved:0,backlog:0};if(withinTeamPeriod(t.createdDate,start,end))item.opened++;if(withinTeamPeriod(t.resolvedDate,start,end))item.resolved++;if(isOperationallyOpen(t))item.backlog++;agents.set(name,item);}
- const csat=summarizeSurveys(publicTickets,{start,end});
- const timeline=buildTeamTimeline(opened,resolved,start,end);
- const duration=end.getTime()-start.getTime()+1,previousEnd=new Date(start.getTime()-1),previousStart=new Date(start.getTime()-duration);
- const previous=publicTickets;
- return {opened,resolved,closed,backlog,pendingOpened,stopped,responseSla,solutionSla,
-  missingType:scope.filter(t=>t.ticketType==null&&isOperationallyOpen(t)).length,
-  team:[...agents.values()].sort((a,b)=>b.resolved-a.resolved||a.name.localeCompare(b.name,'pt-BR')),
-  chart:timeline.buckets,grain:timeline.grain,satisfaction:csat.tickets,satisfactionCount:csat.measured,good:csat.positive,
-  comparison:{previousStart,previousEnd,opened:previous.filter(t=>withinTeamPeriod(t.createdDate,previousStart,previousEnd)).length,resolved:previous.filter(t=>withinTeamPeriod(t.resolvedDate,previousStart,previousEnd)).length,closed:previous.filter(t=>withinTeamPeriod(t.resolvedDate,previousStart,previousEnd)&&isReportClosed(t)).length}};
+
+function comparisonRange(start: Date, end: Date, period: TeamPeriod) {
+  // Segunda a terça deve comparar com os mesmos dias da semana anterior.
+  if (period === 'week') return { start: shift(start, -7), end: shift(end, -7) };
+  if (period === 'lastMonth') return teamPeriodRange('lastMonth', '', '', start)!;
+  return { start: new Date(+start - (+end - +start + 1)), end: new Date(+start - 1) };
+}
+
+export const withinTeamPeriod = (raw: string | null | undefined, start: Date, end: Date) => {
+  const time = Date.parse(raw ?? '');
+  return time >= +start && time <= +end;
+};
+
+export type TeamTimelineBucket = OperationalPeriod & { label: string; date: string; abertos: number; resolvidos: number };
+export function buildTeamTimeline<T extends TeamTicket>(opened: T[], resolved: T[], start: Date, end: Date) {
+  const days = Math.ceil((+end - +start + 1) / DAY);
+  const grain = days > 400 ? 'month' : days > 70 ? 'week' : 'day';
+  const buckets: TeamTimelineBucket[] = [];
+  const format = new Intl.DateTimeFormat('pt-BR', { timeZone: zone, ...(grain === 'month'
+    ? { month:'short', year:'2-digit' } as const : { day:'2-digit', month:'2-digit' } as const) });
+  for (let cursor = start; cursor <= end;) {
+    const next = midnight(localDateKey(cursor));
+    if (grain === 'month') next.setUTCMonth(next.getUTCMonth() + 1, 1);
+    else next.setUTCDate(next.getUTCDate() + (grain === 'week' ? 7 : 1));
+    const until = new Date(Math.min(+end, +next - 1));
+    buckets.push({ date: localDateKey(cursor), label: format.format(cursor), start: cursor, end: until, abertos: 0, resolvidos: 0 });
+    cursor = next;
+  }
+  const count = (rows: T[], field: 'createdDate' | 'resolvedDate', key: 'abertos' | 'resolvidos') => {
+    for (const row of rows) {
+      const time = Date.parse(row[field] ?? '');
+      const bucket = buckets.find(b => time >= +b.start && time <= +b.end);
+      if (bucket) bucket[key]++;
+    }
+  };
+  count(opened, 'createdDate', 'abertos');
+  count(resolved, 'resolvedDate', 'resolvidos');
+  return { buckets, grain };
+}
+
+export const ownerName = (ticket: TeamTicket) => ticket.owner?.trim() || 'Sem responsável';
+
+export function teamAttention<T extends TeamTicket>(backlog: T[], reference: Date) {
+  const active = backlog.filter(t => isOperationallyOpen(t) && !isTicketCancelled(t));
+  const critical = active.filter(t => /^cr[ií]tic[ao]$/i.test(t.urgency?.trim() ?? ''));
+  const overdue = active.filter(t => {
+    const due = Date.parse(t.slaSolutionDueDate || t.dueDate || '');
+    return t.slaPaused === false && due >= Date.parse(t.createdDate) && due < +reference;
+  });
+  const unassigned = active.filter(t => !t.owner?.trim());
+  const stopped = active.filter(t => t.baseStatus?.trim().toLowerCase() === 'stopped');
+  const unique = [...new Set([...critical, ...overdue, ...unassigned, ...stopped])];
+  return { critical, overdue, unassigned, stopped, unique };
+}
+
+export function buildTeamResults<T extends TeamTicket>(scope: T[], start: Date, end: Date, period: TeamPeriod = 'custom') {
+  const publicTickets = scope.filter(t => t.ticketType === 2);
+  const { entries: opened, resolved, closed, backlog, pendingInPeriod: pendingOpened } =
+    buildOperationalCohorts(publicTickets, { start, end }, 'allImported');
+  const previousRange = comparisonRange(start, end, period);
+  const previous = buildOperationalCohorts(publicTickets, previousRange, 'allImported');
+  const responseSla = calculateTimestampSla(opened, 'response');
+  const solutionSla = calculateTimestampSla(resolved, 'solution');
+  const stopped = backlog.filter(t => t.baseStatus?.trim().toLowerCase() === 'stopped');
+  const agents = new Map<string, { name: string; opened: number; resolved: number; backlog: number }>();
+  for (const [key, rows] of Object.entries({ opened, resolved, backlog }) as ['opened'|'resolved'|'backlog', T[]][]) {
+    for (const ticket of rows) {
+      const name = ownerName(ticket);
+      const agent = agents.get(name) ?? { name, opened: 0, resolved: 0, backlog: 0 };
+      agent[key]++;
+      agents.set(name, agent);
+    }
+  }
+  const csat = summarizeSurveys(publicTickets, { start, end });
+  const timeline = buildTeamTimeline(opened, resolved, start, end);
+  return {
+    opened, resolved, closed, backlog, pendingOpened, stopped, responseSla, solutionSla, csat, previous,
+    missingType: scope.filter(t => t.ticketType == null && isOperationallyOpen(t)).length,
+    team: [...agents.values()].sort((a,b) => b.resolved - a.resolved || a.name.localeCompare(b.name,'pt-BR')),
+    chart: timeline.buckets, grain: timeline.grain, satisfaction: csat.tickets, satisfactionCount: csat.measured, good: csat.positive,
+    comparison: { previousStart: previousRange.start, previousEnd: previousRange.end,
+      opened: previous.entries.length, resolved: previous.resolved.length, closed: previous.closed.length },
+  };
 }

@@ -1,0 +1,17 @@
+/* Keep global navigation below the presentation while allowing MUI drawers and menus above it. */
+body:has(.team-show) #root { isolation: isolate; }
+@media print {
+  body:has(.team-results) { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body:has(.team-results) :is(#root, #root div, main):has(.team-results) {
+    display: block !important; width: 100% !important; max-width: none !important;
+    padding: 0 !important; height: auto !important; overflow: visible !important;
+  }
+  body:has(.team-results) :is(main, div:has(> main), .techlead-page-surface) > :not(:has(.team-results), .team-results),
+  .team-results .team-controls, .team-results .MuiIconButton-root { display: none !important; }
+  .team-results .MuiCard-root { contain: none !important; overflow: visible !important; break-inside: avoid; }
+  .team-results .MuiTableContainer-root { overflow: visible !important; }
+  .team-results table { min-width: 0 !important; }
+  .team-results :is(th, td) { min-width: 0 !important; font-size: 9pt; padding: 3px !important; }
+  .team-results tr { break-inside: avoid; }
+  .team-results h6 { break-after: avoid; }
+}
