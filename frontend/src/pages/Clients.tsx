@@ -1,3 +1,4 @@
+import { separateProtocol } from "../utils/drilldownRows";
 import { useAnalysisPortfolio } from "../components/AnalysisPortfolio";
 import { api, getApiErrorMessage } from "../services/api";
 import { subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
@@ -1775,7 +1776,7 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
           )
         }
         title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
-        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
+        subtitle={separateProtocol(selectedTicket)}
       >
         <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (

@@ -1,3 +1,4 @@
+import { separateProtocol } from "../utils/drilldownRows";
 import { brasiliaDateKey as formatIsoDate } from "../utils/coordinationPeriod";
 import { CardBase, DonutAnalysisCard } from "../components/DashboardCards";
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -2100,7 +2101,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
           )
         }
         title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
-        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
+        subtitle={separateProtocol(selectedTicket)}
       >
         <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (

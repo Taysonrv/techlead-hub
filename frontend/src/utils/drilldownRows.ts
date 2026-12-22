@@ -29,3 +29,9 @@ export function drilldownRows<T extends TicketRow>(tickets:T[], {query,status}:T
         .some(value => searchable(value).includes(search));
     });
 }
+
+/** Only show a separate protocol when it adds information to the ticket number. */
+export function separateProtocol(ticket?: Pick<TicketRow, "movideskId" | "protocol"> | null) {
+  const value = ticket?.protocol?.trim();
+  return value && value.replace(/^#\s*/, "") !== String(ticket?.movideskId) ? value : undefined;
+}

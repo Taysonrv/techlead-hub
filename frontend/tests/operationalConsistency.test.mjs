@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { brasiliaDateKey, coordinationPresetRange, coordinationRangeDays, validOperationalRange } from "../src/utils/coordinationPeriod.ts";
-import { drilldownRows } from "../src/utils/drilldownRows.ts";
+import { drilldownRows, separateProtocol } from "../src/utils/drilldownRows.ts";
 import { taskExportFields } from "../src/utils/exportTask.ts";
 
 test("períodos móveis contam hoje uma única vez, mesmo na virada do ano em UTC", () => {
@@ -38,4 +38,11 @@ test("Excel usa vínculo do Azure ou número explícito, nunca a chave interna d
   assert.equal(taskExportFields({id: 44, movideskId: 853901})[0], null);
   assert.deepEqual(taskExportFields({id: 44, taskNumber: 202, taskStatus: "Aberto"}), [202, "Aberto", undefined]);
   assert.deepEqual(taskExportFields({id: 44, azureWorkItem: {id: 201, state: "Concluído", deliveredVersion: "7.18"}}), [201, "Concluído", "7.18"]);
+});
+
+test("a lateral só exibe o protocolo quando ele complementa o número do ticket", () => {
+  for (const protocol of [null, " ", "853906", " #853906 ", "# 853906"]) {
+    assert.equal(separateProtocol({movideskId: 853906, protocol}), undefined);
+  }
+  assert.equal(separateProtocol({movideskId: 853906, protocol: " REF-853906 "}), "REF-853906");
 });

@@ -1,3 +1,4 @@
+import { separateProtocol } from "../utils/drilldownRows";
 import { TicketColumns } from "../components/TicketColumns";
 import { deadlineLabel, solutionDeadline, inQueue, queueNames, readLocal, remember, variation, writeLocal, type Queue } from "../utils/workspaceTools";
 import { useLocation } from "react-router-dom";
@@ -961,8 +962,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
       sortMode,
     ]);
 
-  const protocol = selectedTicket?.protocol?.trim();
-  const hasSeparateProtocol = protocol && protocol.replace(/^#\s*/, "") !== String(selectedTicket?.movideskId);
+  const protocol = separateProtocol(selectedTicket);
 
   const paginatedTickets = useMemo(
     () => sortedTickets.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage),
@@ -2667,7 +2667,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
                   }
                 />
 
-                {hasSeparateProtocol && <TicketField label="Protocolo" value={protocol} />}
+                {protocol && <TicketField label="Protocolo" value={protocol} />}
               </Box>
 
               <Divider

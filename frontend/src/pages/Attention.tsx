@@ -1,3 +1,4 @@
+import { separateProtocol } from "../utils/drilldownRows";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
@@ -1262,13 +1263,11 @@ export function Attention() {
                         </Tooltip>
                       </Stack>
 
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                      >
-                        {ticket.protocol ??
-                          "Sem protocolo"}
-                      </Typography>
+                      {separateProtocol(ticket) && (
+                        <Typography variant="caption" color="text.secondary">
+                          {separateProtocol(ticket)}
+                        </Typography>
+                      )}
                     </TableCell>
 
                     <TableCell>
@@ -1628,7 +1627,7 @@ export function Attention() {
           )
         }
         title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
-        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
+        subtitle={separateProtocol(selectedTicket)}
       >
         <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (

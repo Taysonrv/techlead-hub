@@ -1,3 +1,4 @@
+import { separateProtocol } from "../utils/drilldownRows";
 import { brasiliaDateKey as formatDateForApi } from "../utils/coordinationPeriod";
 import { AnalystTable, AnalystIdentity } from "../components/AnalystTable";
 import { SUPPORT_ANALYSTS } from "../config/supportAnalysts";
@@ -3878,7 +3879,7 @@ export function Analysts() {
           )
         }
         title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
-        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
+        subtitle={separateProtocol(selectedTicket)}
       >
         <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
