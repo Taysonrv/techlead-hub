@@ -1,5 +1,5 @@
 import { latest, taskStage, type Report, type View } from "./monitoring.ts";
-import { slaLabel, formatDate, short, type Data, type Filter } from "./portfolio.ts";
+import { type Entry, slaLabel, formatDate, short, type Data, type Filter } from "./portfolio.ts";
 
 type Cell = string | number | null;
 export type Sheet = { name:string; headers:string[]; rows: Cell[][] };
@@ -19,6 +19,20 @@ export function meetingSheets(data: Data, filter: Filter, view: View, report: Re
       rows:[...new Set([...view.tickets,...view.solved])].map(t=>[short(t.client),t.id,t.category,t.subject,t.owner,t.status,formatDate(t.created),formatDate(t.completed),slaLabel(t),t.slaReason ?? ""]) },
     { name:"Fontes",headers:["Consulta","Movidesk","Azure","Participante"],rows:[[data.asOf,data.monitoring?.movidesk??"Sem registro",data.monitoring?.azure??"Sem registro",data.users.find(u=>u.id===filter.person)?.name || "Todos"]] },
   ];
+}
+
+export function selectionSheet(items: Entry[]): Sheet {
+  return {
+    name:"Central de Implantação",
+    headers:["Registro","Número","Projeto","Título","Responsável","Status","Categoria ou tipo","Abertura","Solução ou conclusão","SLA","Vínculos","Versão"],
+    rows:items.map(item=>{
+      const ticket = "subject" in item;
+      return [ticket?"Ticket":"Tarefa",item.id,item.client,ticket?item.subject:item.title,item.owner,
+        ticket?item.status:item.state,ticket?item.category:item.type,formatDate(item.created),formatDate(item.completed),
+        ticket?slaLabel(item):null,(ticket?item.taskLinks.map(l=>l.id):item.linked).join(", "),
+        ticket?[...new Set(item.taskLinks.map(l=>l.version).filter(Boolean))].join(", "):item.version];
+    }),
+  };
 }
 
 const xml = (c: Cell) => String(c ?? "").replace(/[^\x20-\uD7FF\uE000-\uFFFD\t\n\r\u{10000}-\u{10FFFF}]/gu,"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");

@@ -16,17 +16,21 @@ export const getEntry = (entries: Entry[], t: Task) => entries.find(e =>
   e.kind === "delivery" && e.client === t.client && e.task === t.id && e.version === t.version);
 export const taskStage = (t: Task, entries: Entry[]) => {
   const entry = getEntry(entries,t);
-  if (t.blocked) return "Bloqueada";
+  const state = (t.state ?? "").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim().replace(/^\d+\s*[-–—.:)]\s*/,"");
+  if (/^(cancelad[oa]|cancelled|canceled|removid[oa]|removed|descartad[oa]|excluid[oa]|deleted|rejected|duplicad[oa]|duplicate)\b/.test(state)) return "Cancelada";
+  if (t.active && t.blocked) return "Bloqueada";
   if (entry) return latest(entry).status;
-  if (/cancelad|cancelled|canceled/i.test(t.state)) return "Cancelada";
   if (t.version) return "Versão informada";
-  if (/homologa|qualidade|teste/i.test(t.state)) return "Qualidade / homologação";
-  return t.completed || /conclu|closed|done|resolved/i.test(t.state) ? "Aguardando versão" : "Desenvolvimento";
+  if (t.completed || /^(concluid[oa]|resolvid[oa]|fechad[oa]|encerrad[oa]|closed|done|resolved|completed)\b/.test(state)) return "Aguardando versão";
+  if (/homologa|qualidade|teste/.test(state)) return "Qualidade / homologação";
+  return state ? "Desenvolvimento" : "Sem status";
 };
 export function health(p: Project, tickets: Ticket[], tasks: Task[], today: string, entries: Entry[], rules: Rules) {
-  const days = p.forecast ? dayDiff(p.forecast,today) : null;
+  tickets = tickets.filter(t => t.open);
+  tasks = tasks.filter(t => t.active);
+  const days = p.forecast && !p.live && !p.pending && (!p.start || p.start <= today) ? dayDiff(p.forecast,today) : null;
   const commitments = entries.filter(e => e.client === p.client && pending(e));
-  const blocked = tasks.filter(t => t.active && t.blocked).length;
+  const blocked = tasks.filter(t => t.blocked).length;
   const critical = tickets.filter(t => t.critical).length;
   const overdue = tickets.filter(t => t.overdue).length;
   const late = commitments.filter(e => latest(e).due < today).length;

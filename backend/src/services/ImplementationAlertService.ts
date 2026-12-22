@@ -4,7 +4,8 @@ import { prisma } from "../database/prisma";
 import { deliveryVersions } from "../domain/AzureDeliveryVersion";
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
 import { type Access, type Portfolio } from "../domain/Implementation";
-import { qualityTaskCompleted } from "../domain/OperationalQualityEvidence";
+import { normalizeOperationalText } from "../domain/OperationalLifecycleRules";
+import { qualityTaskActive, qualityTaskCompleted } from "../domain/OperationalQualityEvidence";
 import { portfolioData, readPortfolio, productionOpenings } from "./ImplementationService";
 import { NotificationService, type AppNotification } from "./NotificationService";
 
@@ -35,7 +36,7 @@ function targets(data: Data) {
     if (!clients.has(client)) clients.set(client, { client, record });
     result.set(id, clients);
   };
-  for (const task of data.view.tasks) include(task.id, task.client, `task:${task.id}`);
+  for (const task of data.view.tasks) if (task.linked.length) include(task.id, task.client, `task:${task.id}`);
   for (const ticket of data.view.tickets) for (const link of ticket.taskLinks)
     if (link.source === "Azure DevOps") include(link.id, ticket.client, `ticket:${ticket.id}`);
   return result;
@@ -70,7 +71,7 @@ export function implementationEvents(data: Data, history: History[], userId: num
       }
     }
     const resolved = raw.resolvedDate ?? raw.closedDate;
-    if (t.solved && resolved) add(key, `solved:${resolved.getTime()}`, "OPERATION_ALERT", "Implantação · Atendimento resolvido", message, resolved);
+    if (t.solved && resolved && resolved >= raw.createdDate) add(key, `solved:${resolved.getTime()}`, "OPERATION_ALERT", "Implantação · Atendimento resolvido", message, resolved);
   }
 
   const ticketRefs = new Map<string,number[]>();
@@ -98,7 +99,7 @@ export function implementationEvents(data: Data, history: History[], userId: num
     const prefix = `${client} · Tarefa #${item.id}${related(client,item.id)}`;
     const created = item.azureCreatedAt;
     const changed = item.azureChangedAt ?? created;
-    const historyRows = (changes.get(item.id) ?? []).sort((a,b) => a.id - b.id);
+    const historyRows = (changes.get(item.id) ?? []).sort((a,b) => +a.changedAt - +b.changedAt || a.id - b.id);
     const firstVersion = historyRows.find(r => r.field === "deliveredVersion");
     const observe = (value: string | null, at: Date) => {
       for (const version of deliveryVersions(value)) {
@@ -109,19 +110,25 @@ export function implementationEvents(data: Data, history: History[], userId: num
     };
     // Uma versão já presente antes da primeira alteração não é uma nova entrega.
     const imported = item.createdAt > created ? item.createdAt : created;
-    // A primeira sincronização de uma tarefa antiga não comprova uma entrega nova.
-    const firstSeen = imported >= since && changed >= since ? imported : created;
-    observe(firstVersion ? firstVersion.oldValue : item.deliveredVersion, firstVersion ? created : firstSeen);
+    // A data de importação ou uma revisão sem mudança de versão não comprovam entrega nova.
+    observe(firstVersion ? firstVersion.oldValue : item.deliveredVersion, created);
     if (changed < since) continue;
     const initialDone = qualityTaskCompleted(item.state) && !historyRows.some(h=>h.field==="state") && changed.getTime()===created.getTime();
     if (created >= since) add(record, `new:${item.id}`, initialDone?"AZURE_COMPLETED":"AZURE_UPDATED", initialDone?"Implantação · Tarefa concluída":"Implantação · Nova tarefa",
       `${prefix} · ${item.workItemType} · ${item.state}`, item.createdAt > created ? item.createdAt : created);
 
-    if (openLinks.has(JSON.stringify([client,item.id])) && /^(cancelad[oa]|cancelled|canceled)\b/i.test(item.state))
-      add(record, `cancel:${item.id}:${+changed}`, "OPERATION_ALERT", "Implantação · Tarefa cancelada com ticket aberto", prefix, changed);
-    if (/homologa|aguardando valida/i.test(item.state))
-      add(record, `review:${item.id}:${+changed}`, "AZURE_UPDATED", "Implantação · Aguardando homologação", prefix, changed);
-    if (item.blockedProcess && created >= since && !historyRows.some(h => h.field === "blockedProcess"))
+    const active = qualityTaskActive(item.state);
+    const state = normalizeOperationalText(item.state).replace(/^\d+\s*[-–—.:)]\s*/, "");
+    const stateHistory = historyRows.filter(h => h.field === "state").at(-1);
+    const stateAt = stateHistory?.changedAt ?? item.stateChangedAt ?? created;
+    const cancelled = openLinks.has(JSON.stringify([client,item.id])) && /^(cancelad[oa]|cancelled|canceled)\b/.test(state);
+    const review = active && /^(?:em homologacao|aguardando (?:homologacao|validacao)|homologacao)\b/.test(state);
+    if (cancelled)
+      add(record, `cancel:${item.id}:${+stateAt}`, "OPERATION_ALERT", "Implantação · Tarefa cancelada com ticket aberto", prefix, stateAt);
+    if (review)
+      add(record, `review:${item.id}:${+stateAt}`, "AZURE_UPDATED", "Implantação · Aguardando homologação", prefix, stateAt);
+    const lastBlock = historyRows.filter(h => h.field === "blockedProcess").at(-1);
+    if (active && item.blockedProcess && created >= since && !lastBlock)
       add(record, `blocked:${item.id}`, "AZURE_UPDATED", "Implantação · Tarefa bloqueada", prefix, imported);
     const batches = new Map<number, History[]>();
     for (const h of historyRows) {
@@ -132,9 +139,14 @@ export function implementationEvents(data: Data, history: History[], userId: num
       batches.set(time, batch);
     }
     for (const [time, batch] of batches) {
-      const blocked = batch.some(h => h.field === "blockedProcess" && h.newValue === "true");
-      const done = batch.some(h => h.field === "state" && qualityTaskCompleted(h.newValue ?? ""));
-      const detail = batch.filter(h => h.field !== "deliveredVersion" || !deliveryVersions(h.newValue).length).map(h => {
+      const finalState = batch.filter(h => h.field === "state").at(-1);
+      const done = qualityTaskCompleted(finalState?.newValue ?? "");
+      const blocked = !done && active && item.blockedProcess !== false && lastBlock?.newValue === "true" && batch.includes(lastBlock);
+      const detail = batch.filter(h => {
+        if (h.field === "state") return h === finalState && !(h === stateHistory && (review || cancelled));
+        if (h.field === "blockedProcess") return active && h === lastBlock && (h.newValue !== "true" || blocked);
+        return true;
+      }).filter(h => h.field !== "deliveredVersion" || !deliveryVersions(h.newValue).length).map(h => {
         const value = h.newValue === "true" ? "Sim" : h.newValue === "false" ? "Não" : h.newValue || "Removido";
         return `${fields[h.field]} · ${value}`;
       });
@@ -144,7 +156,7 @@ export function implementationEvents(data: Data, history: History[], userId: num
     }
     // Revisão que alterou apenas campos não rastreados no histórico.
     const closedNow = qualityTaskCompleted(item.state) && +(item.azureClosedAt ?? item.stateChangedAt ?? 0) === +changed;
-    if (changed > created && (!historyRows.length || historyRows.at(-1)!.changedAt < changed))
+    if (changed > created && !((review || cancelled) && +stateAt === +changed) && (!historyRows.length || historyRows.at(-1)!.changedAt < changed))
       add(record, `rev:${item.id}:${item.revision ?? changed.getTime()}`, closedNow ? "AZURE_COMPLETED" : "AZURE_UPDATED",
         closedNow ? "Implantação · Tarefa concluída" : "Implantação · Tarefa atualizada", `${prefix} · ${item.state}`, changed);
   }
@@ -164,8 +176,8 @@ export function implementationEvents(data: Data, history: History[], userId: num
       `${p.client} · ${p.forecast || "Sem previsão"}`, new Date(p.forecastChange.at));
     if (!p.forecast) continue;
     const days = Math.round((Date.parse(p.forecast)-Date.parse(day))/86400000);
-    const blocked = p.blocker || data.view.tasks.some(t => t.client === p.client && t.blocked) ||
-      data.view.tickets.some(t => t.client === p.client && (t.critical || t.overdue || t.taskLinks.some(l => l.blocked))) ||
+    const blocked = p.blocker || data.view.tasks.some(t => t.client === p.client && t.active && t.blocked) ||
+      data.view.tickets.some(t => t.client === p.client && t.open && (t.critical || t.overdue || t.taskLinks.some(l => l.active && l.blocked))) ||
       pending.some(e => e.client === p.client && ["Bloqueada","Reprovada"].includes(e.changes.at(-1)!.status));
     if ([15,7,3,1,0].includes(days) || (blocked && days >= 0 && days <= rules.warningDays))
       add(summary, `go:${index}:${day}:${blocked ? 1 : 0}`, "OPERATION_ALERT",

@@ -1157,8 +1157,9 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
         </Paper>)}
       </Box>}
 
-      <Dialog open={sharePickerOpen} onClose={() => { if (!shareSendingTo) { setSharePickerOpen(false); setShareContext(null); } }} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ pb: 1 }}><Typography variant="h6" sx={{ fontWeight: 900 }}>Enviar para...</Typography>{shareContext && <Typography variant="body2" color="text.secondary" noWrap>{shareContext.label}{shareContext.recordId ? ` #${shareContext.recordId}` : ""} · {shareContext.title}</Typography>}</DialogTitle>
+      <Dialog open={sharePickerOpen} onClose={() => { if (!shareSendingTo) { setSharePickerOpen(false); setShareContext(null); } }} maxWidth={false}
+        slotProps={{paper:{sx:{width:500,maxWidth:"calc(100vw - 24px)",maxHeight:"min(680px, calc(100dvh - 32px))",m:1.5}}}}>
+        <DialogTitle sx={{ pb: 1 }}><Typography component="span" variant="h6" sx={{ fontWeight: 900 }}>Compartilhar no chat</Typography>{shareContext && <Typography variant="body2" color="text.secondary" noWrap>{shareContext.label}{shareContext.recordId ? ` #${shareContext.recordId}` : ""} · {shareContext.title}</Typography>}</DialogTitle>
         <DialogContent>
           <TextField autoFocus fullWidth size="small" placeholder="Buscar pessoa..." value={shareSearch} onChange={(event) => setShareSearch(event.target.value)} sx={{ mb: 1.25 }} slotProps={{ htmlInput: { "aria-label": "Buscar pessoa para compartilhar" }, input: { startAdornment: <SearchOutlined sx={{ mr: .7, fontSize: 18, color: "text.secondary" }} /> } }} />
           {sharePickerLoading ? <Box sx={{ py: 5, display: "grid", placeItems: "center" }}><CircularProgress size={26} /></Box> : <>

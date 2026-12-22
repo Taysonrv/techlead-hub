@@ -1,11 +1,15 @@
+import { ShareRecordDialog, type ShareRecord } from "../../components/chat/ShareRecordDialog";
+import { drilldownRows } from "../../utils/drilldownRows";
+import { TicketDrilldownExplorer, type TicketDrilldownFilters } from "../../components/TicketDrilldownExplorer";
+import { selectionSheet, workbook } from "./meeting";
 import { api,getApiErrorMessage } from "../../services/api";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { canAccessRoutine,isImplementationWorkspace } from "../../utils/routineAccess";
 import { DetailSection,DetailFieldGrid as FieldGrid } from "../../components/DetailPanel";
 import { useEffect, useState, type ReactNode } from "react";
-import { Box, Button, Chip, TextField, Alert, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
-import { OpenInNewOutlined, ContentCopyOutlined, ShareOutlined, SearchOffRounded } from "@mui/icons-material";
+import { Box, Button, Chip, Alert, Snackbar, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { DownloadOutlined, ArrowBackRounded, LinkRounded, OpenInNewOutlined, ContentCopyOutlined, ShareOutlined, SearchOffRounded } from "@mui/icons-material";
 import { DetailDrawer } from "../../components/DetailDrawer";
 import { matchesRecord, recordKey, slaLabel, type Entry, formatDate, short, type Member, type Task, type Ticket } from "./portfolio";
 
@@ -57,33 +61,67 @@ type Details = { url?:string; statusHistories?:Info[]; history?:Info[] } & Recor
 const dateTime=(v:unknown)=>typeof v==="string" && v ? new Date(v).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"}):null;
 const plain=(v:unknown)=>typeof v==="string"?v.replace(/<br\s*\/?>|<\/p>/gi,"\n").replace(/<[^>]*>/g,"").replace(/&nbsp;/g," ").replace(/&amp;/g,"&").trim():null;
 const historyNames:Record<string,string>={state:"Status",blockedProcess:"Bloqueio",assignedToName:"Responsável",prioritized:"Priorizada",deliveredVersion:"Versão entregue",registeredVersion:"Versão registrada"};
-export function SelectionDrawer({title, items, close, select, visible}: {
-  visible: boolean;
+const shareInfo = (record:Entry): ShareRecord => {
+  const ticket = "subject" in record;
+  return {
+    label: ticket ? "Ticket" : "Tarefa", recordId: record.id,
+    title: ticket ? record.subject : record.title, client: record.client, status: ticket ? record.status : record.state,
+    path: "/implantacao?"+new URLSearchParams({[ticket ? "ticket" : "task"]:String(record.id),cliente:record.client,fase:record.phase}),
+  };
+};
+
+function exportSelection(items:Entry[]) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([workbook([selectionSheet(items)])],{type:"application/vnd.ms-excel;charset=utf-8"}));
+  a.download = ("subject" in items[0] ? "atendimentos" : "tarefas")+"-central.xml";
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+}
+
+export function SelectionDrawer({title, items, close, select, visible, showTable}: {
+  visible: boolean; showTable:(items:Entry[])=>void;
   title: string; items: Entry[]; close: () => void; select: (row: Entry) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(40);
-  const filtered = items.filter(item => matchesRecord(item, query.trim()));
-  return <DetailDrawer open={visible} onClose={close} eyebrow="Central de Implantação" title={title}
-    subtitle={filtered.length + " de " + items.length + " registros"}>
-    <Stack spacing={1.25}>
-      {!!items.length && <TextField size="small" label="Buscar por número, cliente ou título" value={query}
-        onChange={e => { setQuery(e.target.value); setLimit(40); }} />}
-      {!filtered.length && <Alert severity="info">{items.length ? "Nenhum resultado para esta busca." : "Nenhum registro para este indicador com os filtros atuais."}</Alert>}
-      {filtered.slice(0,limit).map(item => {
-        const ticket = "subject" in item;
-        return <Button key={recordKey(item)} variant="outlined" color="inherit" onClick={() => select(item)}
-          sx={{display:"block", textAlign:"left", p:1.5, borderColor:"divider", whiteSpace:"normal", overflowWrap:"anywhere"}}>
-          <Typography variant="caption" color="text.secondary" component="span">{short(item.client)} · {ticket ? item.status : item.state}</Typography>
-          <Typography component="span" variant="body2" sx={{display:"block",fontWeight:750}}>#{item.id} · {ticket ? item.subject : item.title}</Typography>
-          <Typography variant="caption" component="span" color="text.secondary">
-            {[item.owner, "Abertura " + formatDate(item.created), item.completed && (ticket ? "Solução " : "Conclusão ") + formatDate(item.completed),
-              ticket && item.adjustment, ticket && item.solved && slaLabel(item), ticket && item.solved && !["within","outside"].includes(item.sla) && item.slaReason].filter(Boolean).join(" · ")}
-          </Typography>
-        </Button>;
-      })}
-      {filtered.length > limit && <Button onClick={() => setLimit(limit + 40)}>Mostrar mais</Button>}
-    </Stack>
+  const [filters,setFilters] = useState<TicketDrilldownFilters>({query:"",status:"all"});
+  const [sharing,setSharing] = useState<Entry>();
+  const [notice,setNotice] = useState("");
+  const task = !!items.length && !("subject" in items[0]);
+  const phase = items[0]?.phase==="production" ? "Produção" : "Implantação";
+  const rows = items.map(item=>({
+    id:recordKey(item), movideskId:item.id, client:item.client, owner:item.owner, item,
+    ...("subject" in item ? {subject:item.subject,status:item.status,category:item.category,urgency:item.urgency,service:item.squad,active:item.open}
+      : {subject:item.title,status:item.state,category:item.type,service:item.version && "Versão "+item.version,active:item.active}),
+  }));
+  type Row = typeof rows[number];
+  const isOpen = (row:Row)=>row.active;
+  const matches = (row:Row,term:string)=>matchesRecord(row.item,term);
+  const filtered = drilldownRows(rows,filters,isOpen,matches).map(r=>r.item);
+  return <DetailDrawer open={visible} onClose={close} title={title} ModalProps={{keepMounted:true}}
+    subtitle={(task?"Tarefas":"Atendimentos públicos")+" · "+phase}
+    actions={items.length>0 && <>
+      <Button size="small" variant="outlined" disabled={!filtered.length} startIcon={<DownloadOutlined/>}
+        onClick={()=>exportSelection(filtered)}>Exportar Excel</Button>
+      <Button size="small" disabled={!filtered.length} onClick={()=>showTable(filtered)}>
+        Ir para {task?"Tarefas":"Atendimentos"}
+      </Button>
+    </>}>
+    <Snackbar open={!!notice} autoHideDuration={3500} onClose={()=>setNotice("")}>
+      <Alert severity="success" onClose={()=>setNotice("")}>{notice}</Alert>
+    </Snackbar>
+    {!items.length ? <Alert severity="info">Nenhum registro para este indicador com os filtros atuais.</Alert> :
+      <TicketDrilldownExplorer tickets={rows} taskMode={task} initialVisible={25} clickableRows
+        isOpen={isOpen} matches={matches}
+        filters={{value:filters,onChange:setFilters}} onSelect={row=>select(row.item)}
+        emptyLabel="Nenhum registro encontrado. Confira a busca e o status."
+        extra={({item})=><Typography component="div" variant="caption" sx={{mt:.85,color:"text.secondary"}}>
+          {[item.created && "Abertura "+formatDate(item.created),item.completed && ("subject" in item?"Solução ":"Conclusão ")+formatDate(item.completed),
+            "subject" in item && item.solved && slaLabel(item), "subject" in item && item.solved && ["excluded","unmeasured"].includes(item.sla) && item.slaReason,
+            "subject" in item && item.overdue && "Prazo vencido", "subject" in item && !!item.taskLinks.length && "Tarefas "+item.taskLinks.map(l=>"#"+l.id).join(", "),
+            "title" in item && item.active && item.blocked && "Bloqueada"].filter(Boolean).join(" · ")}
+        </Typography>}
+        rowAction={({item})=><Button size="small" startIcon={<ShareOutlined/>} onClick={()=>setSharing(item)}>Compartilhar</Button>}/>}
+    {sharing && <ShareRecordDialog record={shareInfo(sharing)} close={()=>setSharing(undefined)}
+      sent={name=>{setSharing(undefined);setNotice("Enviado para "+name+".");}}/>}
   </DetailDrawer>;
 }
 
@@ -94,6 +132,7 @@ export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
   const ticket="subject" in record;
   const kind=ticket?"ticket":"task";
   const limited=!ticket && !!record.viaTicket;
+  const [sharing,setSharing] = useState(false);
   const [detail,setDetail]=useState<Details>({});
   const [busy,setBusy]=useState(!limited);
   const [error,setError]=useState("");
@@ -114,9 +153,11 @@ export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
   const label=ticket?"Ticket":"Tarefa";
   const title=ticket?record.subject:record.title;
   const status=ticket?record.status:record.state;
-  const version=ticket?record.taskLinks.map(l=>l.version).filter(Boolean).join(", "):record.version;
+  const version=ticket?[...new Set(record.taskLinks.map(l=>l.version).filter(Boolean))].join(", "):record.version;
   const context=label+" #"+record.id;
-  const path="/implantacao?"+new URLSearchParams({[kind]:String(record.id),cliente:record.client,fase:record.phase}).toString();
+  const info=shareInfo(record);
+  const hasTaskInfo = ticket || !limited || !!record.owner || record.type !== "Sem tipo" || record.state !== "Sem status";
+  const hasDates = ticket || !limited || !!record.created || !!record.completed;
   const origin=ticket?"https://suporte.aliare.co/Ticket/Edit/"+record.id:detail.url;
   const others=ticket?[]:tickets.filter(t=>record.linked.includes(t.id)&&t.client===record.client);
   const summary=[context+" · "+title,record.client,status,record.owner&&"Responsável · "+record.owner,
@@ -125,34 +166,45 @@ export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
   async function copy(value:string,message:string){
     try{await navigator.clipboard.writeText(value);setNotice(message);}catch{setNotice("Não foi possível acessar a área de transferência.");}
   }
-  function share(){
-    const info={label,recordId:record.id,title,client:record.client,status,path};
-    if(isImplementationWorkspace(user))navigate("/chat?share="+encodeURIComponent(JSON.stringify(info)));
-    else window.dispatchEvent(new CustomEvent("techlead-hub:share-chat",{detail:info}));
-  }
   const general=user&&!isImplementationWorkspace(user);
   const history=detail.statusHistories??detail.history??[];
   const wrap={display:"flex",gap:1,flexWrap:"wrap",alignItems:"center"} as const;
   return <DetailDrawer open onClose={()=>select(null)} eyebrow={context} title={title} subtitle={record.client}
+    actions={<>
+      {back && <Button size="small" startIcon={<ArrowBackRounded/>} onClick={back}>Voltar à lista</Button>}
+      {origin&&<Button variant="outlined" size="small" endIcon={<OpenInNewOutlined/>} onClick={()=>window.open(origin,"_blank","noopener,noreferrer")}>Abrir {ticket?"Movidesk":"Azure"}</Button>}
+      <Button size="small" variant="contained" startIcon={<ShareOutlined/>} onClick={()=>setSharing(true)}>Compartilhar</Button>
+    </>}
     footer={<Box sx={wrap}>
-      {back && <Button onClick={back}>Voltar à lista</Button>}
       <Button size="small" startIcon={<ContentCopyOutlined/>} onClick={()=>copy(String(record.id),"Número copiado")}>Copiar ID</Button>
-      <Button size="small" onClick={()=>copy(window.location.origin+path,"Link copiado")}>Copiar link</Button>
+      <Button size="small" startIcon={<LinkRounded/>} onClick={()=>copy(window.location.origin+info.path,"Link copiado")}>Copiar link</Button>
       <Button size="small" onClick={()=>copy(summary,"Resumo copiado")}>Copiar resumo</Button>
-      <Button size="small" variant="contained" startIcon={<ShareOutlined/>} onClick={share}>Compartilhar</Button>
       <Typography role="status" variant="caption">{notice}</Typography>
     </Box>}>
+    {sharing && <ShareRecordDialog record={info} close={()=>setSharing(false)}
+      sent={name=>{setSharing(false);setNotice("Enviado para "+name+".");}}/>}
     <Stack sx={{overflowWrap:"anywhere"}}>
       <Box sx={{...wrap,mb:2}}>
         <Chip size="small" label={status} color={ticket?(record.solved?"success":record.overdue?"error":"info"):(record.blocked?"error":record.completed?"success":"info")}/>
         {ticket&&record.urgency&&<Chip size="small" label={record.urgency} color={record.critical?"error":"default"}/>}
         {!ticket&&record.blocked&&<Chip size="small" label="Bloqueada" color="error"/>}
-        {origin&&<Button variant="outlined" size="small" endIcon={<OpenInNewOutlined/>} onClick={()=>window.open(origin,"_blank","noopener,noreferrer")}>Abrir {ticket?"Movidesk":"Azure"}</Button>}
         {general && <Button size="small" variant="outlined" onClick={()=>navigate("/chat?"+new URLSearchParams({[ticket?"contextTicket":"contextTask"]:String(record.id),contextTitle:title,contextClient:record.client}))}>Abrir sala</Button>}
         {general && (canAccessRoutine(user,"tickets")||canAccessRoutine(user,"corrections")) && <Button size="small" onClick={()=>navigate("/investigacao?q="+record.id)}>Investigar</Button>}
         {general && ticket && canAccessRoutine(user,"tickets") && <Button size="small" onClick={()=>navigate("/investigacao?q="+encodeURIComponent(title)+"&ticket="+record.id)}>Investigar no Mapa</Button>}
         {version && general && canAccessRoutine(user,"versions") && <Button size="small" onClick={()=>navigate("/versoes?search="+encodeURIComponent(version.split(",")[0]))}>Ver versão</Button>}
       </Box>
+      {(hasDates || version) && <Box sx={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,145px),1fr))",gap:1,mb:2}}>
+        {[
+          ["Abertura",formatDate(record.created)],
+          ticket ? [record.solved?"Solução":"Prazo de solução",record.solved?formatDate(record.completed):dateTime(record.due) || "Sem previsão"]
+            : ["Conclusão",formatDate(record.completed)],
+          ticket ? ["SLA de solução",record.open ? record.paused?"Pausado":record.overdue?"Vencido":record.due?"Em curso":"Sem prazo" : slaLabel(record)]
+            : ["Versão",record.version],
+        ].filter(([,value])=>value && value !== "—").map(([name,value])=><Paper key={name} variant="outlined" sx={{p:1.4,borderRadius:2}}>
+          <Typography variant="caption" color="text.secondary">{name}</Typography>
+          <Typography variant="subtitle2" sx={{fontWeight:800,color:ticket && name==="SLA de solução" && (record.overdue || record.sla==="outside") ? "error.main" : "text.primary"}}>{value || "—"}</Typography>
+        </Paper>)}
+      </Box>}
       {busy&&<LinearProgress sx={{mb:1.5}}/>}
       {error&&<Alert severity="warning" sx={{mb:1.5}}>{error}</Alert>}
       {limited&&<Alert severity="info" sx={{mb:1.5}}>{record.linkSource==="Movidesk" ? "Vínculo informado no Movidesk. Sem detalhes do Azure disponíveis neste projeto." : "Tarefa compartilhada. Apenas o andamento e os vínculos deste projeto estão disponíveis."}</Alert>}
@@ -166,7 +218,7 @@ export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
           </Paper>;
         }):"Sem tarefa vinculada.":others.length?others.map(t=><Button key={t.id} sx={{textAlign:"left"}} onClick={()=>select(t)}>#{t.id} · {t.subject}</Button>):"Sem atendimentos vinculados."}
       </DetailSection>
-      <DetailSection title={ticket?"Atendimento":"Desenvolvimento"}>
+      {hasTaskInfo && <DetailSection title={ticket?"Atendimento":"Desenvolvimento"}>
         <DetailFieldGrid fields={ticket?[
           ["Responsável",record.owner],["Equipe",record.squad],["Criado por",field("createdBy")||record.createdBy],["Solicitante",field("contact")],
           ["Protocolo",field("protocol")!==String(record.id)?field("protocol"):null],
@@ -182,11 +234,11 @@ export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
             ["Priorizada",detail.prioritized==null?null:detail.prioritized?"Sim":"Não"],["Versão registrada",field("registeredVersion")],["Revisão",field("revision")],["Impacto",field("impactScale")],["Tipo de defeito",field("defectType")],["Iteração",field("iterationPath")],
             ["Correção",field("correctionType")],["Origem",field("origin")]] as [string,ReactNode][]):[])
         ]}/>
-      </DetailSection>
-      <DetailSection title={ticket?"Prazos e SLA":"Datas"}>
+      </DetailSection>}
+      {hasDates && <DetailSection title={ticket?"Prazos e SLA":"Datas"}>
         <DetailFieldGrid fields={ticket?[
-          ["Abertura",dateTime(detail.createdDate)??formatDate(record.created)],["Tempo até a solução",record.hours!=null?record.hours.toLocaleString("pt-BR",{maximumFractionDigits:1})+" h":null],["Vencimento",dateTime(record.due)],
-          ["SLA de solução",record.open&&record.paused?"Pausado":record.overdue?"Vencido":slaLabel(record)],["Critério do SLA", record.slaReason],
+          ["Abertura",dateTime(detail.createdDate)??formatDate(record.created)],["Tempo até a solução",record.hours!=null?record.hours.toLocaleString("pt-BR",{maximumFractionDigits:1})+" h":null],["Vencimento",record.solved ? dateTime(record.due) : null],
+          ["Critério do SLA", record.solved ? record.slaReason : null],
           ["Tempo parado útil",minutes("stoppedWorkingMinutes")],["Primeira resposta · SLA",field("responseSlaIndicator")],["Perfil",field("slaAgreement")],["Regra aplicada",field("slaAgreementRule")],
           ["Meta de resposta",minutes("slaResponseTimeMinutes")],["Meta de solução",minutes("slaSolutionTimeMinutes")],
           ["Primeira resposta",dateTime(detail.firstResponseDate)],["Prazo da resposta",dateTime(detail.slaResponseDueDate??detail.firstResponseDueDate)],
@@ -194,7 +246,7 @@ export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
           ["Última ação",dateTime(detail.lastActionDate)],["Atualização",dateTime(detail.lastUpdate??record.lastMovement)]
         ]:[["Criação",dateTime(detail.azureCreatedAt)??formatDate(record.created)],["Conclusão",dateTime(detail.azureClosedAt)??formatDate(record.completed)],
           ["Última mudança",dateTime(detail.azureChangedAt)],["Limite de SLA",field("slaLimit")]]}/>
-      </DetailSection>
+      </DetailSection>}
       {([["justification","Justificativa"],["description","Descrição"],["workaround","Contorno"],["technicalSolution","Solução técnica"]] as const).map(([key,label])=>
         plain(detail[key])&&<DetailSection key={key} title={label}><Typography variant="body2" sx={{whiteSpace:"pre-wrap"}}>{plain(detail[key])}</Typography></DetailSection>)}
       {!!history.length&&<DetailSection title="Histórico recente">

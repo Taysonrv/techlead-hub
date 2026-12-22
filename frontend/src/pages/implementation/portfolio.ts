@@ -176,9 +176,9 @@ const searchKey = (value: string) => norm(value).replace(/\bcopermutum\b/g, "coo
 export function matchesRecord(record: Ticket | Task, query: string) {
   if (!query) return true;
   const fields = "subject" in record
-    ? [record.subject, record.createdBy, record.sourceClient, record.status, record.category, record.adjustment,
+    ? [record.subject, record.createdBy, record.squad, record.urgency, record.sourceClient, record.status, record.category, record.adjustment,
       ...record.taskLinks.flatMap(l => [l.id, l.owner, l.state, l.version, l.type])]
-    : [record.title, record.state, record.version];
+    : [record.title, record.state, record.type, record.version, ...record.linked];
   return searchKey([record.id, record.client, record.owner, ...fields].join(" ")).includes(searchKey(query).replace(/^#/, ""));
 }
 export function taskLinkRows(tickets: Ticket[]) {

@@ -164,28 +164,35 @@ function solutionSla(t: Row, solved: boolean, due: Date | null) {
 }
 
 export function projectTickets(rows: Row[], config: Portfolio, users: Member[], production: boolean, now: Date) {
-  const teams = new Set(config.teams.map(nameKey));
+  const teams = new Set(config.teams.map(nameKey).filter(Boolean));
   const projects = new Map(config.projects.map(p => [p.client, p]));
   const consultantIds = new Set(config.projects.flatMap(p=>p.consultants));
   const names = users.filter(m => m.rosterProjects || config.projects.some(p => p.consultants.includes(m.id) || p.lead === m.id))
     .map(m => ({ id: m.id, rosterProjects: m.rosterProjects, keys: memberKeys(m) }));
+  // Nomes compartilhados por contas distintas não identificam um consultor.
+  const identity = new Map<string, number | null>();
+  for (const member of names) for (const key of member.keys) {
+    identity.set(key, identity.has(key) && identity.get(key) !== member.id ? null : member.id);
+  }
   return rows.flatMap(t => {
     const match = ticketProject(t, projects, production);
     if (!match) return [];
     const { project, phase, byTitle } = match;
     const participants = new Set([t.owner, t.createdBy, ...t.ownerHistories.map(o => o.ownerName), ...t.actions.map(a => a.createdByName)].map(nameKey));
-    const people = names.filter(m => (project.consultants.includes(m.id) || project.lead === m.id || m.rosterProjects?.includes(project.client)) && m.keys.some(k=>participants.has(k)));
+    const people = names.filter(m => (project.consultants.includes(m.id) || project.lead === m.id || m.rosterProjects?.includes(project.client)) && m.keys.some(k=>participants.has(k) && identity.get(k)===m.id));
     const creator = nameKey(t.createdBy);
     // A autoria na carteira SIMER é independente de quem atua no projeto.
-    const authors = names.filter(m => m.keys.includes(creator) && (m.rosterProjects?.length || consultantIds.has(m.id)));
+    const authors = names.filter(m => identity.get(creator)===m.id && (m.rosterProjects?.length || consultantIds.has(m.id)));
     const creators = authors.length === 1 ? [authors[0]!.id] : [];
     const currentTeam = teams.has(nameKey(t.ownerTeam));
     const team = currentTeam || !!creators.length || people.length > 0 || t.ownerHistories.some(o => teams.has(nameKey(o.ownerTeam)));
     const support = !currentTeam && (isSimerOperationalTeam(t.ownerTeam) || /\bsuporte\b/.test(norm(t.ownerTeam)));
     const open = qualityTicketOpen(t);
     const solved = qualityTicketFinalized(t);
-    const completed = solved ? t.resolvedDate ?? t.closedDate : null;
-    const due = t.dueDate ?? t.slaSolutionDueDate;
+    const resolved = solved ? t.resolvedDate ?? t.closedDate : null;
+    const completed = resolved && resolved >= t.createdDate ? resolved : null;
+    const deadline = t.dueDate ?? t.slaSolutionDueDate;
+    const due = deadline && deadline >= t.createdDate ? deadline : null;
     const missing = [
       !t.owner?.trim() && "Responsável", !hasQualityField(t.category, "category") && "Categoria",
       solved && !hasQualityField(t.cause, "cause") && "Causa", solved && !completed && "Data da solução",
@@ -195,7 +202,7 @@ export function projectTickets(rows: Row[], config: Portfolio, users: Member[], 
       id: t.movideskId, client: project.client, sourceClient: byTitle ? t.client : null, subject: t.subject, owner: t.owner, squad: t.ownerTeam,
       phase, team, currentTeam, support, participants: people.map(m=>m.id),
       creators, createdBy: creators.length ? t.createdBy : null,
-      assigned: people.filter(m => m.keys.includes(nameKey(t.owner))).map(m => m.id),
+      assigned: people.filter(m => identity.get(nameKey(t.owner))===m.id).map(m => m.id),
       department: identifyTicketSector({ ...t, actions: [] }).area?.label ?? null,
       lastMovement: new Date(Math.max(+t.createdDate, +(t.lastActionDate ?? 0), +(t.lastUpdate ?? 0), +(t.reopenedDate ?? 0))),
       reopened: t.reopenedDate ? coordinationDayKey(t.reopenedDate) : null,

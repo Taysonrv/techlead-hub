@@ -120,6 +120,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
   const [taskType, setTaskType] = useState("");
   const [draft, setDraft] = useState<{editor: Project | "new"; data:Data} | null>(null);
   const setEditor=(editor:Project | "new" | null)=>setDraft(editor?{editor,data}:null);
+  const [subset,setSubset] = useState<{title:string; keys:string[]} | null>(null);
   const [batch,setBatch] = useState<{title: string; keys: string[]} | null>(null);
   const [selection, setRecord] = useState<Ticket | Task | null>(null);
   const records = useMemo(() => detailTasks(data), [data]);
@@ -162,6 +163,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
   const names = (ids: number[]) => people.filter(u => ids.includes(u.id)).map(u => u.name).join(", ");
   const valid = !!filters.from && !!filters.to && filters.from >= "2026-01-01" && filters.from <= filters.to && filters.to <= today;
   const clearSearch = () => {
+    setSubset(null);
     setNature("Todas");
     setTicketStatus("");
     setCategory("");
@@ -200,7 +202,12 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
   const active = summaries.filter(s => !s.p.pending && !s.p.live && (!s.p.start || s.p.start <= today));
   const flagged = summaries.filter(s => s.atRisk);
   const monthly = valid ? months(filters.from, filters.to, opened, solved) : [];
-  const source = adjustmentsOnly ? view.adjustments : group==="Abertos no período" ? opened : ["Resolvidos","SLA fora do prazo","Com tempo medido"].includes(group) ? solved : tickets;
+  const pinned = subset?.keys.flatMap(key=>index.get(key)??[]);
+  const periodRows = group==="Abertos no período" ? opened : ["Resolvidos","SLA fora do prazo","Com tempo medido"].includes(group) ? solved : null;
+  const selectedIds = periodRows && pinned ? new Set(periodRows.map(recordKey)) : null;
+  const source = pinned && tab === 1
+    ? pinned.filter((t): t is Ticket=>"subject" in t && (!selectedIds || selectedIds.has(recordKey(t))))
+    : adjustmentsOnly ? view.adjustments : periodRows ?? tickets;
   const matrix = categoryMatrix(tickets);
   const sourceMatrix = categoryMatrix(source);
   const statuses = sourceMatrix.statuses;
@@ -208,7 +215,8 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
   const candidates = source.filter(t => (nature === "Todas" || t.adjustment === nature)
     && (!category || categoryOf(t) === category) && (!activeStatus || statusOf(t) === activeStatus) && matchesRecord(t, query));
   const rows = candidates.filter(t => groups[group](t) && taskFilters[linkFilter](t));
-  const work = tasks.filter(t => (!activeOnly || t.active) && (!taskType || t.type === taskType) && matchesRecord(t, query));
+  const taskSource = pinned && tab === 3 ? pinned.filter((t): t is Task=>"title" in t) : tasks;
+  const work = taskSource.filter(t => (!activeOnly || t.active) && (!taskType || t.type === taskType) && matchesRecord(t, query));
   const inspect = (name: string, patch?: Pick<Filter, "client">) => {
     const base = name === "Abertos no período" ? opened :
       ["Resolvidos", "Com tempo medido"].includes(name) ? solved : tickets;
@@ -342,6 +350,9 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
           info="Cada atendimento conta uma vez. Use Mais filtros para incluir pendências anteriores. Evoluções sem natureza definida ficam em A classificar."
           onClick={() => explore(key, candidates.filter(taskFilters[key]))} />)}
       </KpiGrid>}
+      {subset && <Alert severity="info" action={<Button onClick={clearSearch}>Limpar seleção</Button>}>
+        Seleção do indicador · {subset.title} · {pinned?.length} registros
+      </Alert>}
       {(tab === 1 || adjustmentsOnly || tab === 3) && <Paper variant="outlined" sx={{ ...row, p: 1.75, borderRadius: "var(--hub-radius-lg)",
         "& .MuiTextField-root": { minWidth: 0, flex: "1 1 160px" }, "& .MuiTextField-root:first-of-type": { flex: "2 1 260px" } }}>
         <TextField size="small" label="Buscar" placeholder="ID, cliente, autor, título ou versão" value={query} onChange={e => setQuery(e.target.value)} sx={{ flex: 1, minWidth: 245 }} />
@@ -354,7 +365,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
         </TextField>}
         {tab === 3 && <TextField select size="small" label="Atividade" value={activeOnly ? "active" : "all"}
           onChange={e=>setActiveOnly(e.target.value==="active")}><MenuItem value="all">Todas</MenuItem><MenuItem value="active">Somente ativas</MenuItem></TextField>}
-        {tab !== 3 && <TextField select size="small" label="Criado por" value={filters.creator||0}
+        {tab !== 3 && !subset && <TextField select size="small" label="Criado por" value={filters.creator||0}
           onChange={e=>setFilters({...filters,creator:Number(e.target.value),person:0})}>
           <MenuItem value={0}>Todos os autores</MenuItem>
           {people.map(m=><MenuItem key={m.id} value={m.id}>{m.name}</MenuItem>)}
@@ -443,6 +454,13 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
     </>}
     {draft && <ProjectEditor config={draft.data.config} users={draft.data.users.filter(u => u.id > 0)} selected={draft.editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
     {batch && <SelectionDrawer title={batch.title} visible={!record}
+      showTable={items=>{
+        if (!items.length) return;
+        clearSearch();
+        setSubset({title:batch.title,keys:items.map(recordKey)});
+        setBatch(null);
+        setTab("subject" in items[0]?1:3);
+      }}
       items={batch.keys.flatMap(key => index.get(key) ?? [])} close={() => setBatch(null)} select={setRecord} />}
     {record && <RecordDrawer key={recordKey(record)} record={record} back={batch ? () => setRecord(null) : undefined}
       select={next => { if (!next) setBatch(null); setRecord(next); }} users={users} tasks={records} tickets={data.tickets} />}

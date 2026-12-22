@@ -99,7 +99,7 @@ const ticket = { movideskId: 912345, client: "CAMP", createdDate: now, ownerTeam
   ownerHistories: [{ ownerTeam: "SIMER | Implantação", ownerName: "Ana Lima" }], actions: [{ createdByName: "Ana Lima" }],
   slaSolutionDueDate: new Date("2026-12-17T03:01:00Z") };
 test("participação em várias fontes não duplica atendimento ou task e exclui produtos alheios", () => {
-  const rows = [ticket, { ...ticket, client: "COAP" }, { ...ticket, service: "CLOVER" }, { ...ticket, client: "COMAG" }];
+  const rows = [{ ...ticket, createdDate: new Date("2026-12-16T16:20Z") }, { ...ticket, client: "COAP" }, { ...ticket, service: "CLOVER" }, { ...ticket, client: "COMAG" }];
   const tickets = projectTickets(rows as Parameters<typeof projectTickets>[0], setup(), users, false, now);
   assert.equal(tickets.length, 1);
   assert.deepEqual(tickets[0]!.participants, [7]);
@@ -722,4 +722,42 @@ test("pausa preserva liderança e projetos, reativação ignora eventos anterior
   const resumed=editSettings(edited,{...draft,revision:edited.revision},new Date(+now+2000));
   assert.equal(resumed.alertsSince,new Date(+now+2000).toISOString());
   assert.equal(editSettings(resumed,{...draft,revision:resumed.revision},new Date(+now+9000)).alertsSince,resumed.alertsSince);
+});
+
+test("alertas exigem vínculo e evidência de entrega e não confundem conclusão com bloqueio", async () => {
+  const { implementationEvents } = await import("../src/services/ImplementationAlertService");
+  const config=setup();
+  const since=new Date("2026-12-15T00:00Z");
+  const created=new Date("2026-12-10T14:00Z");
+  const rows=[{...ticket,createdDate:created,createdAt:created}];
+  const old={...evolution,azureCreatedAt:created,azureChangedAt:now,createdAt:now,blockedProcess:true};
+  const items=[old,{...old,id:101,azureCreatedAt:now,state:"Em análise",deliveredVersion:"9.9.9"}];
+  const tickets=projectTickets(rows as unknown as Parameters<typeof projectTickets>[0],config,[],false,now);
+  const tasks=linkProjectTasks(items as unknown as Parameters<typeof linkProjectTasks>[0],tickets,config,false);
+  const data={rows,items,view:{config,tickets,tasks}} as unknown as Parameters<typeof implementationEvents>[0];
+  const state={id:1,workItemId:100,field:"state",oldValue:"Aberta",newValue:"Concluído",changedAt:now};
+  const events=implementationEvents(data,[state,{...state,id:2,field:"blockedProcess",oldValue:"false",newValue:"true"}],9,since,now);
+  assert.equal(events.filter(e=>e.kind==="AZURE_COMPLETED").length,1);
+  assert.ok(!events.some(e=>e.kind==="SIMER_VERSION" || e.path.endsWith("task=101")));
+  assert.doesNotMatch(JSON.stringify(events),/bloqueada|Bloqueio · Sim/);
+  const version={...state,field:"deliveredVersion",oldValue:"1.2.3",newValue:"1.2.4",changedAt:new Date(+now-10000)};
+  const revisions=implementationEvents(data,[{...version,id:3},{...version,id:2,oldValue:"1.2.4",newValue:"1.2.5",changedAt:now}],9,since,now);
+  assert.deepEqual(revisions.filter(e=>e.kind==="SIMER_VERSION").map(e=>e.title),["Implantação · Versão 1.2.5","Implantação · Versão 1.2.4"]);
+});
+
+test("nomes ambíguos e datas anteriores à abertura não geram atribuição, atraso ou solução no período",()=>{
+  const config=setup();
+  config.projects[0]!.consultants.push(8);
+  const names=[...users,{id:8,name:"Ana Lima",movideskOwnerName:null}];
+  const raw={...ticket,owner:"Ana Lima",ownerHistories:[],actions:[],ownerTeam:"SUPORTE SIMER"};
+  const inputs=[raw,{...raw,movideskId:2,status:"Resolvido",baseStatus:"Resolved",resolvedDate:new Date(+now-1000)}];
+  const [open,closed]=projectTickets(inputs as unknown as Parameters<typeof projectTickets>[0],config,names,false,now);
+  assert.deepEqual(open!.creators,[]);
+  assert.deepEqual(open!.participants,[]);
+  assert.deepEqual(open!.assigned,[]);
+  assert.equal(open!.team,false);
+  assert.equal(open!.overdue,false);
+  assert.equal(open!.due,null);
+  assert.equal(closed!.completed,null);
+  assert.equal(closed!.sla,"unmeasured");
 });

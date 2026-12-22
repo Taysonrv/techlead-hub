@@ -1,3 +1,4 @@
+import { canAccessRoutine } from "../utils/routineAccess";
 import { ArchiveConversationDialog } from "../components/chat/ArchiveConversationDialog";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { useTheme } from "@mui/material/styles";
@@ -316,6 +317,10 @@ export function Chat() {
 
   function openSharedRecord(card: { type: string; id?: number; path?: string }) {
     const id = Number(card.id);
+    if (user && canAccessRoutine(user,"implementation") && card.path?.startsWith("/implantacao?")) {
+      navigate(card.path);
+      return;
+    }
     const type = String(card.type || "").toLocaleLowerCase("pt-BR");
     if (Number.isFinite(id) && id > 0) {
       if (type.includes("ticket") || type.includes("atendimento")) {

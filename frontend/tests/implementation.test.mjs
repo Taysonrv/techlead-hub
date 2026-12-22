@@ -251,3 +251,33 @@ test("configurações da Implantação ficam disponíveis para administração, 
   assert.equal(allowed({role:"ANALISTA",permissions:["implementation-production"]}),false);
   assert.equal(allowed(null),false);
 });
+
+test("status finais prevalecem sobre bloqueios antigos e a produção não tem previsão vencida", async () => {
+  const {health,defaultRules,taskStage}=await import("../src/pages/implementation/monitoring.ts");
+  const task={...data.tasks[0],state:"4 - Cancelada",blocked:true,active:false};
+  assert.equal(taskStage(task,[]),"Cancelada");
+  assert.equal(taskStage({...task,state:"Concluída"},[]),"Aguardando versão");
+  assert.equal(taskStage({...task,state:"Unresolved",blocked:false,active:true},[]),"Desenvolvimento");
+  const project={...data.config.projects[0],live:"2026-12-02"};
+  const snapshot=health(project,[{open:false,critical:true,overdue:true}],[task],data.today,[],defaultRules);
+  assert.equal(snapshot.level,"Produção");
+  assert.deepEqual(snapshot.reasons,[]);
+});
+
+test("a planilha lateral mantém só os registros selecionados e não repete versões",async()=>{
+  const {selectionSheet,workbook}=await import("../src/pages/implementation/meeting.ts");
+  const sheet=selectionSheet([{...data.tickets[0],subject:"=A1 & B1",taskLinks:[{id:10,version:"1.2"},{id:11,version:"1.2"}]}]);
+  assert.equal(sheet.rows.length,1);
+  assert.deepEqual(sheet.rows[0].slice(-2),["10, 11","1.2"]);
+  assert.match(workbook([sheet]),/String">=A1 &amp; B1/);
+  assert.equal(selectionSheet([data.tasks[0]]).rows[0][10],"1");
+});
+
+test("a busca da lateral e a exportação combinam a mesma seleção de status, equipe e vínculo",async()=>{
+  const {drilldownRows}=await import("../src/utils/drilldownRows.ts");
+  const {matchesRecord}=await import("../src/pages/implementation/portfolio.ts");
+  const rows=[true,false].map((open,i)=>({...base,id:i,open,squad:"Implantação",taskLinks:[],subject:"Consulta"}));
+  assert.deepEqual(drilldownRows(rows,{status:"open",query:"implantacao"},r=>r.open,matchesRecord),[rows[0]]);
+  assert.deepEqual(drilldownRows(rows,{status:"closed",query:"consulta"},r=>r.open,matchesRecord),[rows[1]]);
+  assert.ok(matchesRecord({...data.tasks[0],linked:[912345]},"#912345"));
+});
