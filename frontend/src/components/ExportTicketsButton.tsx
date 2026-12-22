@@ -1,3 +1,5 @@
+import { taskExportFields } from "../utils/exportTask";
+import { brasiliaDateKey } from "../utils/coordinationPeriod";
 /* oxlint-disable react/only-export-components -- provider/hook/helper exports are intentional in this module */
 import type { ReactNode } from "react";
 import { Box, Button, Tooltip } from "@mui/material";
@@ -53,7 +55,7 @@ const headers = [
 function excelDate(value?: string | null) {
   if (!value) return "";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("pt-BR");
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
 }
 
 function xml(value: unknown) {
@@ -75,7 +77,7 @@ export function exportTicketsToExcel(tickets: TicketExportRow[], title: string, 
     ticket.owner, ticket.team, ticket.category, ticket.cause, ticket.urgency, ticket.status,
     ticket.baseStatus, ticket.service, ticket.department, excelDate(ticket.createdDate),
     excelDate(ticket.dueDate), excelDate(ticket.resolvedDate), excelDate(ticket.closedDate),
-    ticket.taskNumber ?? ticket.id, ticket.taskStatus ?? ticket.state, ticket.deliveredVersion,
+    ...taskExportFields(ticket),
     ticket.workItemType, ticket.title, ticket.state, ticket.assignedToName,
     ticket.criticality, ticket.module, ticket.process,
   ]);
@@ -83,7 +85,7 @@ export function exportTicketsToExcel(tickets: TicketExportRow[], title: string, 
   const tableRows = [
     `<Row><Cell ss:MergeAcross="${headers.length - 1}"><Data ss:Type="String">${xml(title)}</Data></Cell></Row>`,
     ...(subtitle ? [`<Row><Cell ss:MergeAcross="${headers.length - 1}"><Data ss:Type="String">${xml(subtitle)}</Data></Cell></Row>`] : []),
-    `<Row><Cell ss:MergeAcross="${headers.length - 1}"><Data ss:Type="String">Exportado em ${xml(new Date().toLocaleString("pt-BR"))} · ${tickets.length} registro(s)</Data></Cell></Row>`,
+    `<Row><Cell ss:MergeAcross="${headers.length - 1}"><Data ss:Type="String">Exportado em ${xml(new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }))} · ${tickets.length} registro(s)</Data></Cell></Row>`,
     `<Row>${headers.map((header) => `<Cell ss:StyleID="Header"><Data ss:Type="String">${xml(header)}</Data></Cell>`).join("")}</Row>`,
     ...rows.map((row) => `<Row>${row.map((value) => `<Cell><Data ss:Type="String">${xml(value)}</Data></Cell>`).join("")}</Row>`),
   ].join("");
@@ -100,7 +102,7 @@ export function exportTicketsToExcel(tickets: TicketExportRow[], title: string, 
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${safeFileName(title)}_${new Date().toISOString().slice(0, 10)}.xls`;
+  link.download = `${safeFileName(title)}_${brasiliaDateKey(new Date())}.xls`;
   document.body.appendChild(link);
   link.click();
   link.remove();

@@ -293,6 +293,7 @@ export function Attention() {
      CARREGAMENTO
   ===================================================== */
 
+  const [retryCount, retryTickets] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     loadRequestRef.current?.abort();
@@ -304,13 +305,13 @@ export function Attention() {
       refreshing = true;
       try {
         if (initial) setLoading(true);
-        setError(null);
+        if (initial) setError(null);
         const response = await api.get<Ticket[]>("/dashboard/pending-tickets", { signal: controller.signal });
         if (!response.data.every(ticket => Array.isArray(ticket.riskEvidence))) {
           if (!controller.signal.aborted) setError("Atualize o backend do Hub para consultar as regras de riscos desta versão.");
           return;
         }
-        if (!controller.signal.aborted) setTickets(response.data);
+        if (!controller.signal.aborted) { setTickets(response.data); setError(null); }
       } catch (err) {
         if (controller.signal.aborted) return;
         console.error("Erro ao carregar pontos de atenção:", err);
@@ -323,9 +324,11 @@ export function Attention() {
 
     void loadTickets(true);
     const unsubscribe = subscribeTicketSnapshotRefresh(() => { void loadTickets(); });
-    api.get<RecurrenceResponse>("/known-problems/candidates").then(r => setRecurrence(r.data)).catch(() => setRecurrence(null));
+    api.get<RecurrenceResponse>("/known-problems/candidates", { signal: controller.signal })
+      .then(r => { if (!controller.signal.aborted) setRecurrence(r.data); })
+      .catch(() => { if (!controller.signal.aborted) setRecurrence(null); });
     return () => { unsubscribe(); controller.abort(); };
-  }, []);
+  }, [retryCount]);
 
   /* =====================================================
      PERÍODO GLOBAL
@@ -333,10 +336,10 @@ export function Attention() {
 
   const periodTickets = useMemo(() => {
     const start =
-      startOfDay(effectiveStartDate);
+      effectiveStartDate;
 
     const end =
-      endOfDay(effectiveEndDate);
+      effectiveEndDate;
 
     return tickets.filter((ticket) => {
       const created =
@@ -614,6 +617,7 @@ export function Attention() {
         status={loading ? "loading" : "error"}
         data={tickets}
         error={error}
+        onRetry={() => retryTickets(n => n + 1)}
         loading={<ContentState kind="loading" title="Carregando pontos de atenção" minHeight={360} />}
       >
         {() => null}
@@ -2660,38 +2664,6 @@ function getOfficialRuleLabel(ticket: AttentionTicket) {
 /* =====================================================
    PERÍODO
 ===================================================== */
-
-function startOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    0,
-    0,
-    0,
-    0
-  );
-
-  return result;
-}
-
-function endOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    23,
-    59,
-    59,
-    999
-  );
-
-  return result;
-}
 
 /* =====================================================
    IDADE / TEMPO / DATA

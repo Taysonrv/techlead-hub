@@ -1046,8 +1046,8 @@ export function Coordination() {
             {details.tickets.length > 0 && <DetailSection title="Atendimentos Movidesk">
               <TicketDrilldownExplorer key={detailTitle} initialVisible={30}
                 tickets={details.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
-                actions={() => <ExportTicketsButton
-                  tickets={details.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
+                actions={filtered => <ExportTicketsButton
+                  tickets={filtered}
                   title={detailTitle || "Recorte operacional"} subtitle="Central da Coordenação · recorte para análise" />}
                 extra={ticket => ticket.cause && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .65 }}>{ticket.cause}</Typography>} />
             </DetailSection>}

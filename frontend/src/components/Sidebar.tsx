@@ -161,7 +161,12 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
     let attempts = 0;
     const scroll = () => {
       if (cancelled) return;
-      const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      const fragment = location.hash.slice(1);
+      let target = document.getElementById(fragment);
+      if (!target) {
+        try { target = document.getElementById(decodeURIComponent(fragment)); }
+        catch { return; }
+      }
       if (target) {
         target.scrollIntoView({ behavior: "smooth", block: "center" });
         return;

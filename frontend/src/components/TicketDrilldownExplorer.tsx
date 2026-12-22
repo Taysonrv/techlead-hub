@@ -36,7 +36,7 @@ const choices = [
 
 export function TicketDrilldownExplorer<T extends TicketRow>({
   tickets, taskMode, matches, rowAction, clickableRows, portfolio = "production", onSelect, onOpen, onCopy, isOpen = isOperationallyOpen, extra, actions, filters,
-  emptyLabel = "Nenhum atendimento encontrado.", initialVisible = Number.POSITIVE_INFINITY,
+  emptyLabel = "Nenhum atendimento encontrado.", initialVisible = 30,
 }: Props<T>) {
   const [visibleLimit, setVisibleLimit] = useState(initialVisible);
   const [localFilters, setLocalFilters] = useState<TicketDrilldownFilters>({ query: "", status: "all" });

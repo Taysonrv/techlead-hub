@@ -1,10 +1,11 @@
+import { useFilters } from "../context/FiltersContext";
+import { coordinationPresetRange, validOperationalRange } from "../utils/coordinationPeriod";
 import { KpiGrid } from "../components/KpiGrid";
 import { subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { Alert, Autocomplete, Box, Button, Card, CardContent, Chip, FormControl, InputLabel, MenuItem, Select, Stack, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 import { PageHeader } from "../components/PageHeader";
-import { AsyncState } from "../components/AsyncState";
 import { ContentState } from "../components/ContentState";
 import { KpiCard } from "../components/KpiCard";
 import { api, getApiErrorMessage } from "../services/api";
@@ -36,33 +37,67 @@ export function Services() {
   const [periodPreset,setPeriodPreset]=useState("thisMonth");
   const [customStart,setCustomStart]=useState("");
   const [customEnd,setCustomEnd]=useState("");
+  const { today } = useFilters();
+  const invalidPeriod = periodPreset === "custom" && !validOperationalRange({ startDate: customStart, endDate: customEnd }, today);
   const periodParams=useCallback(()=>{
-    const iso=(date:Date)=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
-    const now=new Date();
-    if(periodPreset==="thisMonth") return {startDate:iso(new Date(now.getFullYear(),now.getMonth(),1)),endDate:iso(now)};
-    if(periodPreset==="lastMonth"){const start=new Date(now.getFullYear(),now.getMonth()-1,1);const end=new Date(now.getFullYear(),now.getMonth(),0);return{startDate:iso(start),endDate:iso(end)};}
+    if (periodPreset === "thisMonth" || periodPreset === "lastMonth") {
+      return coordinationPresetRange(periodPreset === "thisMonth" ? "month" : "lastMonth", new Date(today + "T12:00:00-03:00"));
+    }
     if(periodPreset==="custom") return {startDate:customStart||undefined,endDate:customEnd||undefined};
     return {months:Number(periodPreset.replace("m",""))||6};
-  },[periodPreset,customStart,customEnd]);
+  },[periodPreset,customStart,customEnd,today]);
+  const requestKey = JSON.stringify([client, analyst, periodParams(), today]);
+  const [loadedKey, setLoadedKey] = useState("");
+  const current = data && loadedKey === requestKey;
   const requestRef=useRef<AbortController|null>(null);
-  const load=useCallback(async()=>{if(periodPreset==="custom"&&(!customStart||!customEnd||customStart>customEnd)){requestRef.current?.abort();setLoading(false);setError("Informe um período personalizado válido: data inicial e final, em ordem.");return;}const controller=new AbortController();requestRef.current?.abort();requestRef.current=controller;try{setLoading(true);setError("");const r=await api.get<Data>("/coordination/services",{params:{client:client||undefined,analyst:analyst||undefined,...periodParams()},signal:controller.signal});if(!controller.signal.aborted)setData(r.data);}catch(e:unknown){if(!controller.signal.aborted)setError(getApiErrorMessage(e,"Não foi possível carregar a inteligência de Serviços."));}finally{if(!controller.signal.aborted)setLoading(false)}},[client,analyst,periodParams,periodPreset,customStart,customEnd]);
+  const load = useCallback(async () => {
+    requestRef.current?.abort();
+    if (invalidPeriod) {
+      setLoading(false);
+      setError("");
+      return;
+    }
+    const controller = new AbortController();
+    requestRef.current = controller;
+    try {
+      setLoading(true);
+      setError("");
+      const response = await api.get<Data>("/coordination/services", {
+        params: { client: client || undefined, analyst: analyst || undefined, ...periodParams() },
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) {
+        setData(response.data);
+        setLoadedKey(requestKey);
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) setError(getApiErrorMessage(e, "Não foi possível consultar os serviços."));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, [client, analyst, periodParams, invalidPeriod, requestKey]);
   useEffect(()=>{const timer=window.setTimeout(()=>{void load()},180);return()=>{window.clearTimeout(timer);requestRef.current?.abort()}},[load]);
   useEffect(()=>subscribeTicketSnapshotRefresh(()=>{void load()}),[load]);
   const tooltip={borderRadius:12,border:`1px solid ${theme.palette.divider}`,background:theme.palette.background.paper,color:theme.palette.text.primary,boxShadow:theme.palette.mode==="dark"?"0 14px 34px rgba(0,0,0,.28)":"0 12px 28px rgba(15,23,42,.10)"};
   const chartColors=[aliareColors.info,aliareColors.green,aliareColors.warning,aliareColors.purple,"#ef6c57","#22b8cf"];
   const openService=(service:string)=>navigate(`/tickets?service=${encodeURIComponent(service)}`);
   return <Box sx={{pb:4}}>
-    <PageHeader eyebrow="Inteligência operacional" title="Serviços SIMER" description="Análise histórica da classificação de Serviços no Movidesk, demanda por módulo e oportunidades de melhoria na qualidade dos atendimentos." meta={data?`${data.total} atendimento(s) · ${periodPreset==="thisMonth"?"este mês":periodPreset==="lastMonth"?"mês passado":periodPreset==="custom"?"período personalizado":`últimos ${data.periodMonths} meses`} · ${data.simerCatalogSize} serviços SIMER observados/enriquecidos`:undefined}/>
+    <PageHeader eyebrow="Inteligência operacional" title="Serviços SIMER" description="Análise histórica da classificação de Serviços no Movidesk, demanda por módulo e oportunidades de melhoria na qualidade dos atendimentos." meta={current && !invalidPeriod ?`${data.total} atendimento(s) · ${periodPreset==="thisMonth"?"este mês":periodPreset==="lastMonth"?"mês passado":periodPreset==="custom"?"período personalizado":`últimos ${data.periodMonths} meses`} · ${data.simerCatalogSize} serviços SIMER observados/enriquecidos`:undefined}/>
     <Card variant="outlined" sx={{mt:2}}><CardContent><Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",sm:"repeat(2,minmax(0,1fr))",xl:"repeat(4,minmax(0,1fr))"},gap:1.2}}>
       <Autocomplete size="small" options={data?.filters.clients??[]} value={client||null} onChange={(_,v)=>setClient(v??"")} renderInput={(p)=><TextField {...p} label="Cliente"/>}/>
       <Autocomplete size="small" options={data?.filters.analysts??[]} value={analyst||null} onChange={(_,v)=>setAnalyst(v??"")} renderInput={(p)=><TextField {...p} label="Analista"/>}/>
       <FormControl size="small"><InputLabel id="services-select-1-label">Período</InputLabel><Select labelId="services-select-1-label" inputProps={{ id: "services-select-1", "aria-labelledby": "services-select-1-label" }} label="Período" value={periodPreset} onChange={(e)=>setPeriodPreset(String(e.target.value))}><MenuItem value="thisMonth">Este mês</MenuItem><MenuItem value="lastMonth">Mês passado</MenuItem><MenuItem value="3m">3 meses</MenuItem><MenuItem value="6m">6 meses</MenuItem><MenuItem value="9m">9 meses</MenuItem><MenuItem value="12m">12 meses</MenuItem><MenuItem value="24m">24 meses</MenuItem><MenuItem value="custom">Personalizado</MenuItem></Select></FormControl>
       <Button disabled={!client&&!analyst&&periodPreset==="thisMonth"&&!customStart&&!customEnd} onClick={()=>{setClient("");setAnalyst("");setPeriodPreset("thisMonth");setCustomStart("");setCustomEnd("");}}>Limpar</Button>
-      {periodPreset==="custom"&&<><TextField size="small" type="date" label="Data inicial" value={customStart} onChange={(e)=>setCustomStart(e.target.value)} slotProps={{inputLabel:{shrink:true}}}/><TextField size="small" type="date" label="Data final" value={customEnd} onChange={(e)=>setCustomEnd(e.target.value)} slotProps={{inputLabel:{shrink:true}}}/></>}
+      {periodPreset==="custom"&&<><TextField size="small" type="date" label="Data inicial" value={customStart} onChange={(e)=>setCustomStart(e.target.value)} slotProps={{inputLabel:{shrink:true},htmlInput:{max:today}}}/><TextField size="small" type="date" label="Data final" value={customEnd} onChange={(e)=>setCustomEnd(e.target.value)} slotProps={{inputLabel:{shrink:true},htmlInput:{max:today}}}/></>}
     </Box></CardContent></Card>
-    {error&&<Alert severity="error" sx={{mt:2}}>{error}</Alert>}
-    {loading&&<Typography variant="caption" sx={{display:"block",mt:1}}>Atualizando serviços…</Typography>}
-    {loading && !data ? <AsyncState status="loading" data={data} loading={<ContentState kind="loading" title="Carregando serviços" minHeight={360} />}>{() => null}</AsyncState> : error && !data ? <AsyncState status="error" data={data} error={error}>{() => null}</AsyncState> : data && <Stack spacing={2} sx={{mt:2}}>
+    {current && !invalidPeriod && error && <Alert severity="warning" sx={{mt:2}} action={<Button onClick={() => void load()}>Tentar novamente</Button>}>
+      {error} Exibindo a última consulta deste período.
+    </Alert>}
+    {invalidPeriod ? <Alert severity="warning" sx={{mt:2}}>Informe datas válidas em ordem, até hoje.</Alert>
+      : error && !current ? <ContentState kind="error" title="Serviços SIMER" description={error} onRetry={() => void load()} />
+      : !current ? <ContentState kind="loading" title="Carregando serviços" minHeight={360} />
+      : <Stack spacing={2} sx={{mt:2}}>
+      {loading && <Typography role="status" variant="caption">Atualizando serviços…</Typography>}
       <KpiGrid>
         <KpiCard title="Classificação específica" value={data.total ? `${data.classificationRate}%` : "—"} subtitle={`${data.specific} atendimento(s)`} info="Percentual de tickets com Serviço específico no período." accent={aliareColors.green}/>
         <KpiCard title="SIMER genérico" value={data.generic} subtitle="Requer revisão" info="Classificações somente em níveis genéricos do SIMER." onClick={()=>navigate("/qualidade-dados?issue=genericSimerService")} accent={aliareColors.warning}/>

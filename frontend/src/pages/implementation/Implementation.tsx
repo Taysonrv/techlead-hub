@@ -1,7 +1,8 @@
+import { ContentState } from "../../components/ContentState";
 import { canConfigureImplementation } from "../../utils/routineAccess";
 import { Link, useLocation } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
 import { BarChartRounded, DownloadOutlined, FolderOpenRounded, GroupsOutlined, AccessTimeRounded, CheckCircleOutlineRounded, SpeedRounded, ConfirmationNumberOutlined, WarningAmberRounded } from "@mui/icons-material";
 import { KpiCard } from "../../components/KpiCard";
 import { KpiGrid } from "../../components/KpiGrid";
@@ -90,8 +91,8 @@ export default function Implementation() {
     return ()=>{controller.abort();window.clearTimeout(timer);document.removeEventListener("visibilitychange",resume);};
   },[location.key,retry,user?.id]);
   if (!user) return null;
-  if (error) return <Alert severity="error" action={<Button onClick={refresh}>Tentar novamente</Button>}>{error}</Alert>;
-  if (!data || loadedKey !== location.key) return <CircularProgress aria-label="Carregando projetos" />;
+  if (error) return <ContentState kind="error" title="Central de Implantação" description={error} onRetry={refresh} />;
+  if (!data || loadedKey !== location.key) return <ContentState kind="loading" title="Carregando projetos" minHeight={360} />;
   return <Workspace key={user.id+":"+location.key} data={data} busy={loading} refresh={refresh} offline={offline} user={user.id}
     canConfigure={canConfigureImplementation(user)} admin={user.role === "ADMIN"} canEdit={user.role === "ADMIN" || !!user.permissions?.includes("implementation-lead")} />;
 }

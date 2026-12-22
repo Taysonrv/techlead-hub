@@ -1,3 +1,5 @@
+import { brasiliaDateKey as dateString, coordinationPresetRange, validOperationalRange } from "../utils/coordinationPeriod";
+import { clientDateBounds } from "../utils/clientPeriods";
 import { useMemo, useState } from "react";
 import { Box, Card, CardContent, Chip, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { operationalPeriodOptions } from "../context/FiltersContext";
@@ -39,39 +41,19 @@ const between = (value: string | null | undefined, period: Period) => {
 const bounds = (selection: Override, global: Period, custom: Period): Period => {
   if (selection === "global") return global;
   if (selection === "custom") return custom;
-  const end = new Date(global.end);
-  const start = new Date(end);
-  if (selection === "month") start.setDate(1);
-  else if (selection === "lastMonth") {
-    start.setDate(1);
-    start.setMonth(start.getMonth() - 1);
-    end.setDate(0);
-    end.setHours(23, 59, 59, 999);
-  } else if (selection === "semester") {
-    start.setMonth(start.getMonth() < 6 ? 0 : 6, 1);
-  } else if (selection === "year") {
-    start.setMonth(0, 1);
-  } else {
-    start.setDate(start.getDate() - Number(selection.slice(0, -1)) + 1);
-  }
-  start.setHours(0, 0, 0, 0);
-  return { start, end };
+  return clientDateBounds(coordinationPresetRange(selection, global.end));
 };
-const dateString = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-const localDate = (value: string, endOfDay = false): Date | null => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
-  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null;
+const customBounds = (dates: { start: string; end: string }) => {
+  const range = { startDate: dates.start, endDate: dates.end };
+  return validOperationalRange(range, dateString(new Date())) ? clientDateBounds(range) : null;
 };
+const dayStartInBrasilia = () => new Date(dateString(new Date()) + "T00:00:00-03:00");
 const pending = isOperationallyOpen;
 function estimatedBacklogAt(ticket: DashboardTicket, at: Date, today: Date) {
   const created = validDate(ticket.createdDate);
   if (!created || created > at) return false;
 
-  const dayStart = new Date(at);
-  dayStart.setHours(0, 0, 0, 0);
-  if (dayStart >= today) return pending(ticket);
+  if (at >= today) return pending(ticket);
 
   const reopened = validDate(ticket.reopenedDate);
   const cycleStart = reopened && reopened > created ? reopened : created;
@@ -86,16 +68,12 @@ function estimatedBacklogAt(ticket: DashboardTicket, at: Date, today: Date) {
 function buildBacklogSeries(tickets: DashboardTicket[], period: Period) {
   const starts: Date[] = [];
   const ends: Date[] = [];
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = dayStartInBrasilia();
   const cursor = new Date(period.start);
-  cursor.setHours(0, 0, 0, 0);
   const last = new Date(period.end);
-  last.setHours(0, 0, 0, 0);
-  for (let i = 0; i < 3660 && cursor <= last; i++, cursor.setDate(cursor.getDate() + 1)) {
+  for (let i = 0; i < 3660 && cursor <= last; i++, cursor.setUTCDate(cursor.getUTCDate() + 1)) {
     starts.push(new Date(cursor));
-    const end = new Date(cursor);
-    end.setHours(23, 59, 59, 999);
+    const end = new Date(+cursor + 86_400_000 - 1);
     ends.push(end);
   }
 
@@ -142,27 +120,26 @@ function buildBacklogSeries(tickets: DashboardTicket[], period: Period) {
   let total = 0;
   return starts.map((date, index) => {
     total += changes[index];
-    const dayNumber = date.getDate();
+    const dayNumber = date.getUTCDate();
     const dayLabel = dayNumber === 1 || index === 0
-      ? `${dayNumber}/${String(date.getMonth() + 1).padStart(2, "0")}`
+      ? `${dayNumber}/${String(date.getUTCMonth() + 1).padStart(2, "0")}`
       : String(dayNumber);
     return { day: dayLabel, date, total };
   });
 }
 function PeriodChoice({ value, onChange, dates, onDatesChange }: { value: Override; onChange: (next: Override) => void; dates: { start: string; end: string }; onDatesChange: (dates: { start: string; end: string }) => void }) {
   return <Stack spacing={1} sx={{ minWidth: 0 }}>
-    <TextField select label="Período do indicador" value={value} fullWidth
+    <TextField size="small" select label="Período" value={value} fullWidth
       onChange={(event) => onChange(event.target.value as Override)}>
       <MenuItem value="global">Período geral</MenuItem>
       {operationalPeriodOptions.map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
     </TextField>
     {value === "custom" && <Stack spacing={1}>
-      <TextField label="Data inicial" type="date" fullWidth value={dates.start}
+      <TextField size="small" label="Data inicial" type="date" fullWidth value={dates.start}
         onChange={(event) => onDatesChange({ ...dates, start: event.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
-      <TextField label="Data final" type="date" fullWidth value={dates.end}
+      <TextField size="small" error={!customBounds(dates)} helperText={!customBounds(dates) ? "Datas inválidas. Período geral em uso." : undefined} label="Data final" type="date" fullWidth value={dates.end}
         onChange={(event) => onDatesChange({ ...dates, end: event.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
     </Stack>}
-    {value === "custom" && (!localDate(dates.start) || !localDate(dates.end) || localDate(dates.start)!.getTime() > localDate(dates.end)!.getTime()) && <Typography variant="caption" color="error">Informe um intervalo válido (data inicial até data final).</Typography>}
   </Stack>;
 }
 export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: { tickets: DashboardTicket[]; period: Period; onOpenTickets: OpenTickets; isDark: boolean }) {
@@ -172,18 +149,10 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
   const [hiddenAgentMetrics, setHiddenAgentMetrics] = useState<Set<AgentMetric>>(() => new Set());
   const [backlogDates, setBacklogDates] = useState(() => ({ start: dateString(period.start), end: dateString(period.end) }));
   const [agentDates, setAgentDates] = useState(() => ({ start: dateString(period.start), end: dateString(period.end) }));
-  const backlogBounds = useMemo(() => {
-    const start = localDate(backlogDates.start);
-    const end = localDate(backlogDates.end, true);
-    return bounds(backlogPeriod, period, start && end && start <= end ? { start, end } : period);
-  }, [backlogPeriod, period, backlogDates]);
-  const agentBounds = useMemo(() => {
-    const start = localDate(agentDates.start);
-    const end = localDate(agentDates.end, true);
-    return bounds(agentPeriod, period, start && end && start <= end ? { start, end } : period);
-  }, [agentPeriod, period, agentDates]);
-
-  // Current statuses are not historical snapshots. For past dates, display a reconstructed estimate.
+  const backlogBounds = useMemo(() => bounds(backlogPeriod, period, customBounds(backlogDates) ?? period),
+    [backlogPeriod, period, backlogDates]);
+  const agentBounds = useMemo(() => bounds(agentPeriod, period, customBounds(agentDates) ?? period),
+    [agentPeriod, period, agentDates]);
   const publicTickets = useMemo(() => tickets.filter((ticket) => ticket.ticketType === 2), [tickets]);
   const unclassifiedPending = useMemo(() => tickets.filter((ticket) => ticket.ticketType == null && pending(ticket)).length, [tickets]);
   const backlog = useMemo(() => {
@@ -207,10 +176,9 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
   }, [tickets, agentBounds]);
   const visibleAgents = selectedAgent === "all" ? agents : agents.filter((item) => item.owner === selectedAgent);
   const currentBacklog = publicTickets.filter(pending).length;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = dayStartInBrasilia();
   const latestBacklogPoint = backlog.at(-1);
-  const isCurrentDayVisible = Boolean(latestBacklogPoint && latestBacklogPoint.date.toDateString() === today.toDateString());
+  const isCurrentDayVisible = Boolean(latestBacklogPoint && dateString(latestBacklogPoint.date) === dateString(today));
   const previousBacklogPoint = isCurrentDayVisible ? backlog.at(-2) : undefined;
   const backlogDelta = previousBacklogPoint ? currentBacklog - previousBacklogPoint.total : null;
   const agentTotals = visibleAgents.reduce((totals, agent) => ({ resolved: totals.resolved + agent.resolved, closed: totals.closed + agent.closed, evaluated: totals.evaluated + agent.evaluated }), { resolved: 0, closed: 0, evaluated: 0 });
@@ -244,13 +212,12 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
     background: isDark ? "linear-gradient(140deg, rgba(18,47,68,.78), rgba(11,29,48,.72))" : "linear-gradient(140deg, rgba(255,255,255,.9), rgba(240,248,250,.82))",
   } as const;
   const openBacklog = (date?: Date) => {
-    const at = date ? new Date(date) : new Date();
-    at.setHours(23, 59, 59, 999);
+    const at = new Date(+(date ?? today) + 86_400_000 - 1);
     const selected = publicTickets.filter((ticket) => {
       if (!date) return pending(ticket);
       return estimatedBacklogAt(ticket, at, today);
     });
-    onOpenTickets(date ? `Backlog estimado em ${date.toLocaleDateString("pt-BR")}` : "Backlog atual", selected.map((ticket) => ticket.movideskId), date ? "Estimativa pelas datas de abertura e conclusão; reaberturas podem alterar o total." : "Tickets atualmente pendentes na base importada.");
+    onOpenTickets(date ? `Backlog estimado em ${date.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : "Backlog atual", selected.map((ticket) => ticket.movideskId), date ? "Estimativa pelas datas de abertura e conclusão; reaberturas podem alterar o total." : "Tickets atualmente pendentes na base importada.");
   };
   const openAgent = (owner: string, metric: "resolved" | "closed" | "evaluated") => {
     const selected = tickets.filter(ticket => {
@@ -282,7 +249,7 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
         <Box sx={metricSx}><Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 750 }}>VARIAÇÃO DIÁRIA</Typography><Stack direction="row" spacing={.75} sx={{ alignItems: "center", mt: .55 }}>{backlogDelta === null ? <Typography variant="body2" sx={{ fontWeight: 800 }}>Sem comparação</Typography> : <><Box sx={{ color: backlogDelta > 0 ? "warning.main" : backlogDelta < 0 ? "success.main" : "text.secondary", display: "flex" }}>{backlogDelta > 0 ? <TrendingUpOutlined fontSize="small" /> : backlogDelta < 0 ? <TrendingDownOutlined fontSize="small" /> : null}</Box><Typography variant="h6" sx={{ fontWeight: 900, color: backlogDelta > 0 ? "warning.main" : backlogDelta < 0 ? "success.main" : "text.secondary" }}>{backlogDelta > 0 ? "+" : ""}{backlogDelta}</Typography><Typography variant="caption" color="text.secondary">vs. dia anterior</Typography></>}</Stack></Box>
         <Box sx={{ ...metricSx, display: "flex", flexDirection: "column", justifyContent: "center" }}><Chip size="small" icon={<InsightsOutlined />} label="Histórico estimado" variant="outlined" sx={{ alignSelf: "flex-start", fontWeight: 750, borderColor: isDark ? "rgba(56,189,248,.25)" : "rgba(8,126,158,.20)" }} /><Typography variant="caption" color="text.secondary" sx={{ mt: .65 }}>Hoje: snapshot dos status abertos</Typography></Box>
       </Stack>
-      <Box sx={{ height: { xs: 270, md: 330 }, minWidth: 0, flex: "0 0 auto", mt: .25, px: { xs: 0, sm: .5 } }}><ResponsiveContainer width="100%" height="100%"><BarChart data={backlog} margin={{ top: 12, right: 12, left: -12, bottom: 4 }}><defs><linearGradient id="backlogBarGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={isDark ? "#73E4F5" : "#18A9C4"} /><stop offset="100%" stopColor={isDark ? "#1684B4" : "#087E9E"} /></linearGradient></defs><CartesianGrid stroke={chartGrid} strokeDasharray="2 6" vertical={false} /><XAxis dataKey="day" fontSize={11} tick={{ fill: chartText }} tickLine={false} axisLine={{ stroke: chartGrid }} tickMargin={9} interval={backlog.length > 90 ? Math.ceil(backlog.length / 18) : backlog.length > 45 ? 2 : 0} /><YAxis allowDecimals={false} fontSize={11} tick={{ fill: chartText }} tickLine={false} axisLine={false} width={48} /><Tooltip cursor={{ fill: isDark ? "rgba(56,189,248,.10)" : "rgba(22,140,189,.08)" }} contentStyle={tooltipStyle} labelStyle={{ color: chartText, fontWeight: 800 }} labelFormatter={(_label, payload) => payload?.[0]?.payload?.date?.toLocaleDateString("pt-BR", { dateStyle: "full" }) ?? ""} formatter={(value) => [`${value} tickets`, "Backlog"]} /><Bar dataKey="total" name="Backlog" fill="url(#backlogBarGradient)" radius={[5, 5, 1, 1]} maxBarSize={38} cursor="pointer" onClick={(data) => { const date = data?.payload?.date; if (date) openBacklog(new Date(date)); }} /></BarChart></ResponsiveContainer></Box>
+      <Box sx={{ height: { xs: 270, md: 330 }, minWidth: 0, flex: "0 0 auto", mt: .25, px: { xs: 0, sm: .5 } }}><ResponsiveContainer width="100%" height="100%"><BarChart data={backlog} margin={{ top: 12, right: 12, left: -12, bottom: 4 }}><defs><linearGradient id="backlogBarGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={isDark ? "#73E4F5" : "#18A9C4"} /><stop offset="100%" stopColor={isDark ? "#1684B4" : "#087E9E"} /></linearGradient></defs><CartesianGrid stroke={chartGrid} strokeDasharray="2 6" vertical={false} /><XAxis dataKey="day" fontSize={11} tick={{ fill: chartText }} tickLine={false} axisLine={{ stroke: chartGrid }} tickMargin={9} interval={backlog.length > 90 ? Math.ceil(backlog.length / 18) : backlog.length > 45 ? 2 : 0} /><YAxis allowDecimals={false} fontSize={11} tick={{ fill: chartText }} tickLine={false} axisLine={false} width={48} /><Tooltip cursor={{ fill: isDark ? "rgba(56,189,248,.10)" : "rgba(22,140,189,.08)" }} contentStyle={tooltipStyle} labelStyle={{ color: chartText, fontWeight: 800 }} labelFormatter={(_label, payload) => payload?.[0]?.payload?.date?.toLocaleDateString("pt-BR", { dateStyle: "full", timeZone: "America/Sao_Paulo" }) ?? ""} formatter={(value) => [`${value} tickets`, "Backlog"]} /><Bar dataKey="total" name="Backlog" fill="url(#backlogBarGradient)" radius={[5, 5, 1, 1]} maxBarSize={38} cursor="pointer" onClick={(data) => { const date = data?.payload?.date; if (date) openBacklog(new Date(date)); }} /></BarChart></ResponsiveContainer></Box>
       <Box sx={{ mt: 1.1, px: 1.35, py: 1, borderRadius: 1.75, border: `1px solid ${isDark ? "rgba(139,186,211,.11)" : "rgba(30,96,130,.09)"}`, bgcolor: isDark ? "rgba(5,17,30,.34)" : "rgba(238,246,249,.68)" }}><Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.55 }}>Os dias anteriores são estimativas reconstruídas por abertura, reabertura e conclusão; o Movidesk não fornece snapshots históricos diários. O dia atual usa os status operacionais abertos. Selecione uma barra para abrir os atendimentos considerados no cálculo.</Typography></Box>
     </CardContent></Card>
     <Card id="section-agent-performance" sx={cardSx}><CardContent sx={{ height: "100%", display: "flex", flexDirection: "column", p: { xs: 1.5, sm: 2.5, lg: 3 }, "&:last-child": { pb: { xs: 1.5, sm: 2.5, lg: 3 } } }}>
@@ -293,7 +260,7 @@ export function TeamDashboardCards({ tickets, period, onOpenTickets, isDark }: {
         </Stack>
         <Stack direction="row" useFlexGap spacing={.8}
           sx={{ alignItems: "flex-start", flexWrap: "wrap", flex: { sm: "0 1 380px" }, minWidth: 0 }}>
-          <TextField select label="Agente" value={selectedAgent} onChange={event => setSelectedAgent(event.target.value)}
+          <TextField size="small" select label="Agente" value={selectedAgent} onChange={event => setSelectedAgent(event.target.value)}
             sx={{ flex: "1 1 140px", minWidth: 0 }}>
             <MenuItem value="all">Todos os agentes</MenuItem>
             {agents.map(item => <MenuItem key={item.owner} value={item.owner}>{item.owner}</MenuItem>)}

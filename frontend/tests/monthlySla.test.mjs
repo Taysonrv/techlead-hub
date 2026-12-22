@@ -20,7 +20,7 @@ const ticket = (id, fields = {}) => ({
 const bucket = (history, month) => history.find(row => row.month === month);
 
 test("12 meses ordenados, sem inventar medições, incluindo a virada do ano", () => {
-  const history = buildMonthlySla([], new Date(2027, 1, 1));
+  const history = buildMonthlySla([], new Date("2027-02-01T00:00:00-03:00"));
   assert.equal(history.length, 12);
   assert.equal(history[0].month, "2026-03");
   assert.equal(history.at(-1).month, "2027-02");
@@ -69,4 +69,15 @@ test("resolução dentro da janela inclui aberturas anteriores ao histórico e i
   assert.equal(history[0].response.percentage, null);
   assert.equal(history[0].solution.percentage, 100);
   assert.deepEqual(history[0].solution.measuredTickets.map(t => t.id), [1]);
+});
+
+test("SLA atribui o fim da noite ao mês de Brasília e respeita o instante de corte", () => {
+  const cutoff = new Date("2027-01-01T02:59:59.999Z");
+  const data = [0, 1].map(i => ticket(i, {
+    createdDate: new Date(cutoff.getTime() + i).toISOString(),
+    firstResponseDueDate: "2027-01-02T05:00:00Z", firstResponseDate: "2027-01-01T04:00:00Z",
+  }));
+  const last = buildMonthlySla(data, cutoff).at(-1);
+  assert.equal(last.month, "2026-12");
+  assert.deepEqual(last.response.measuredTickets.map(t => t.id), [0]);
 });

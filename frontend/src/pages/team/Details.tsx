@@ -43,10 +43,7 @@ export function Details({ detail, portfolio, context, close }: {
     </Stack>}
     <div hidden={!!ticket}>
       <TicketDrilldownExplorer portfolio={portfolio} tickets={detail.tickets} clickableRows onSelect={select} initialVisible={30}
-        actions={filtered => <ExportTicketsButton title={detail.title} tickets={filtered.map(t => ({
-          ...t, id: t.azureWorkItem?.id ?? null, taskNumber: t.azureWorkItem?.id ?? t.taskNumber,
-          taskStatus: t.azureWorkItem?.state ?? t.taskStatus, deliveredVersion: t.azureWorkItem?.deliveredVersion ?? t.deliveredVersion,
-        }))} />} />
+        actions={filtered => <ExportTicketsButton title={detail.title} tickets={filtered} />} />
     </div>
   </DetailDrawer>;
 }

@@ -363,7 +363,9 @@ export function createAppTheme(mode: PaletteMode = "light") {
           },
           body: {
             maxWidth: 420,
-            overflowWrap: "anywhere",
+            overflowWrap: "break-word",
+            wordBreak: "normal",
+            "&:first-of-type:not(.MuiTableCell-paddingCheckbox)": { minWidth: "7ch" },
           },
         },
       },
@@ -395,7 +397,14 @@ export function createAppTheme(mode: PaletteMode = "light") {
       },
       MuiAlert: {
         styleOverrides: {
+          message: { minWidth: 0, overflowWrap: "anywhere" },
+          action: { minWidth: 0, flexWrap: "wrap", maxWidth: "100%" },
           root: {
+            "@media (max-width: 599px)": {
+              flexWrap: "wrap",
+              "& .MuiAlert-message": { flex: "1 1 65%" },
+              "& .MuiAlert-action": { marginRight: 0, paddingLeft: 0 },
+            },
             borderRadius: 10,
             border: `1px solid ${border}`,
             alignItems: "center",

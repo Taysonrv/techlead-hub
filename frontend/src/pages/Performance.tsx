@@ -209,6 +209,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
     effectiveEndDate,
   } = useFilters();
 
+  const [retryCount, retryTickets] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     loadRequestRef.current?.abort();
@@ -220,7 +221,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
       refreshing = true;
       try {
         if (initial) setLoading(true);
-        setError(null);
+        if (initial) setError(null);
         const snapshot = await getTicketSnapshot<Ticket>(portfolio);
         if (!controller.signal.aborted) {
           setTickets(snapshot);
@@ -242,7 +243,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
       unsubscribeRefresh();
       controller.abort();
     };
-  }, [portfolio]);
+  }, [portfolio, retryCount]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -257,8 +258,8 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
   }, [qualityRefreshVersion, portfolio]);
 
   const periodBounds = useMemo(() => ({
-    start: startOfDay(effectiveStartDate),
-    end: endOfDay(effectiveEndDate),
+    start: effectiveStartDate,
+    end: effectiveEndDate,
   }), [effectiveStartDate, effectiveEndDate]);
 
   const operationalCohorts = useMemo(
@@ -633,6 +634,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
         status={loading ? "loading" : "error"}
         data={tickets}
         error={error}
+        onRetry={() => retryTickets(n => n + 1)}
         loading={<ContentState kind="loading" title="Carregando desempenho" minHeight={360} />}
       >
         {() => null}
@@ -945,7 +947,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
         <CardContent>
           <CardSectionHeader
             title="Evolução mensal do SLA"
-            subtitle={`12 meses até ${periodBounds.end.toLocaleDateString("pt-BR")} · carteira selecionada`}
+            subtitle={`12 meses até ${periodBounds.end.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })} · carteira selecionada`}
             info={{
               title: "Evolução mensal do SLA",
               summary: "Compara a primeira resposta e a solução mês a mês, com a mesma metodologia dos indicadores de SLA desta tela.",
@@ -1431,9 +1433,9 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
         onClose={() => setDrilldown(null)}
         title={drilldown?.title ?? "Atendimentos"}
         subtitle={drilldown?.subtitle ?? "Atendimentos que compõem este indicador"}
-        actions={drilldown && <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise de desempenho"} /></Box>}
       >
-        {drilldown && <TicketDrilldownExplorer portfolio={portfolio} key={drilldown.title} tickets={drilldown.tickets}
+        {drilldown && <TicketDrilldownExplorer initialVisible={30} actions={filtered => <ExportTicketsButton tickets={filtered} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise de desempenho"} />}
+          portfolio={portfolio} key={drilldown.title} tickets={drilldown.tickets}
         extra={(ticket) => <Stack direction="row" spacing={1} sx={{alignItems:"center",justifyContent:"space-between",mt:1}}>
           <Typography variant="caption" color="text.secondary">Solução: {formatRemainingTime(ticket)}</Typography>
           <DeadlineMiniChip bucket={getDeadlineBucketFromTicket(ticket)}/>
@@ -1872,18 +1874,6 @@ function percentage(numerator: number, denominator: number) {
 
 function isOpen(ticket: Ticket) {
   return isOperationallyOpen(ticket);
-}
-
-function startOfDay(date: Date) {
-  const result = new Date(date);
-  result.setHours(0, 0, 0, 0);
-  return result;
-}
-
-function endOfDay(date: Date) {
-  const result = new Date(date);
-  result.setHours(23, 59, 59, 999);
-  return result;
 }
 
 function formatDayKey(value: string) {

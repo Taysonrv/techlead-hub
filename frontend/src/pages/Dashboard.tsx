@@ -1,3 +1,4 @@
+import { brasiliaDateKey as formatIsoDate } from "../utils/coordinationPeriod";
 import { CardBase, DonutAnalysisCard } from "../components/DashboardCards";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
@@ -256,7 +257,9 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
 
   useEffect(() => {
     if (loading || !location.hash.startsWith("#kpi-")) return;
-    const id = decodeURIComponent(location.hash.slice(1));
+    let id: string;
+    try { id = decodeURIComponent(location.hash.slice(1)); }
+    catch { return; }
     let attempts = 0;
     const scroll = () => {
       const target = document.getElementById(id);
@@ -296,6 +299,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
      CARREGAMENTO
   ======================================================= */
 
+  const [retryCount, retryTickets] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     loadRequestRef.current?.abort();
@@ -307,7 +311,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       refreshing = true;
       try {
         if (initial) setLoading(true);
-        setError(null);
+        if (initial) setError(null);
         const snapshot = await getTicketSnapshot<Ticket>(portfolio);
         if (!controller.signal.aborted) {
           setTickets(snapshot);
@@ -330,15 +334,15 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       unsubscribeRefresh();
       controller.abort();
     };
-  }, [portfolio]);
+  }, [portfolio, retryCount]);
 
   /* =======================================================
      PERÍODO + CONJUNTOS EXECUTIVOS
   ======================================================= */
 
   const periodBounds = useMemo(() => ({
-    start: startOfDay(effectiveStartDate),
-    end: endOfDay(effectiveEndDate),
+    start: effectiveStartDate,
+    end: effectiveEndDate,
   }), [effectiveStartDate, effectiveEndDate]);
 
   const csat = useMemo(() => summarizeSurveys(tickets, periodBounds), [tickets, periodBounds]);
@@ -533,8 +537,8 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
     });
 
     const result: Array<{ sortDate: string; date: string; opened: number; resolved: number; closed: number }> = [];
-    const cursor = startOfDay(effectiveStartDate);
-    const lastDay = endOfDay(effectiveEndDate);
+    const cursor = new Date(effectiveStartDate);
+    const lastDay = effectiveEndDate;
 
     while (cursor <= lastDay) {
       const key = formatIsoDate(cursor);
@@ -545,7 +549,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
         resolved: resolved.get(key) ?? 0,
         closed: closed.get(key) ?? 0,
       });
-      cursor.setDate(cursor.getDate() + 1);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
 
     return result;
@@ -1123,7 +1127,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
 
   if (error && tickets.length === 0) {
     return (
-      <Stack spacing={2}><PortfolioPeriodFilters /><Alert severity="error">{error}</Alert></Stack>
+      <Stack spacing={2}><PortfolioPeriodFilters /><ContentState kind="error" title="Não foi possível carregar o Dashboard" description={error} onRetry={() => retryTickets(n => n + 1)} /></Stack>
     );
   }
 
@@ -2040,7 +2044,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
         subtitle={developmentDrilldown?.subtitle}
         actions={developmentDrilldown && <>
           <Chip size="small" label={developmentDrilldown.items.length + " tarefa(s)"} variant="outlined" />
-          <Box><ExportTicketsButton tickets={developmentDrilldown.items} title={developmentDrilldown.title} subtitle={developmentDrilldown.subtitle} /></Box>
+          <Box><ExportTicketsButton tickets={developmentDrilldown.items.map(item => ({ ...item, taskNumber: item.id }))} title={developmentDrilldown.title} subtitle={developmentDrilldown.subtitle} /></Box>
           <Button size="small" onClick={() => navigate(developmentDrilldown.destinationPath)}>{developmentDrilldown.destinationLabel}</Button>
         </>}
       >
@@ -2068,17 +2072,18 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       ================================================= */}
 
       <DetailDrawer
+        ModalProps={{ keepMounted: true }}
         open={Boolean(drilldown) && !selectedTicket}
         onClose={() => setDrilldown(null)}
         title={drilldown?.title ?? "Atendimentos"}
         subtitle={drilldown?.subtitle}
         actions={drilldown && <>
-          <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle} /></Box>
           <Button size="small" onClick={() => navigate(drilldown.destinationPath ?? portfolioPath("/tickets", portfolio))}>{drilldown.destinationLabel ?? "Ir para Tickets"}</Button>
         </>}
       >
-        {drilldown && <TicketDrilldownExplorer portfolio={portfolio} key={drilldown.title} tickets={drilldown.tickets}
-          onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
+        {drilldown && <TicketDrilldownExplorer initialVisible={30} actions={filtered => <ExportTicketsButton tickets={filtered} title={drilldown.title} subtitle={drilldown.subtitle} />}
+          portfolio={portfolio} key={drilldown.title} tickets={drilldown.tickets}
+          clickableRows onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
       </DetailDrawer>
 
       {/* =================================================
@@ -2941,67 +2946,10 @@ function priorityWeight(
    PERÍODO
 ========================================================= */
 
-function startOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    0,
-    0,
-    0,
-    0
-  );
-
-  return result;
-}
-
-function endOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    23,
-    59,
-    59,
-    999
-  );
-
-  return result;
-}
-
 /* =========================================================
    DATAS
 ========================================================= */
 
-function formatIsoDate(
-  date: Date
-) {
-  const year =
-    date.getFullYear();
-
-  const month =
-    String(
-      date.getMonth() +
-        1
-    ).padStart(
-      2,
-      "0"
-    );
-
-  const day =
-    String(
-      date.getDate()
-    ).padStart(
-      2,
-      "0"
-    );
-
-  return `${year}-${month}-${day}`;
-}
 
 function formatShortDate(
   isoDate: string

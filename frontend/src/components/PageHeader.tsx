@@ -118,7 +118,7 @@ export function PageHeader({
           sx={{
             position: "relative",
             zIndex: 1,
-            flexShrink: 0,
+            flexShrink: 1,
             alignSelf: { xs: "stretch", lg: "center" },
             minWidth: 0,
             maxWidth: "100%",
@@ -130,8 +130,8 @@ export function PageHeader({
             boxShadow: "none",
             backdropFilter: "none",
             "& > *": { maxWidth: "100%", minWidth: 0 },
-            "& > .MuiStack-root": { flexWrap: "wrap", rowGap: 1, alignItems: { sm: "center" } },
-            "& .MuiButton-root": { minHeight: 38, whiteSpace: { sm: "nowrap" }, width: { xs: "100%", sm: "auto" } },
+            "& > .MuiStack-root": { flexWrap: "wrap", rowGap: 1, alignItems: { sm: "center" }, "& > *": { minWidth: 0, maxWidth: "100%" } },
+            "& .MuiButton-root": { minHeight: 38, whiteSpace: "normal", overflowWrap: "break-word", width: { xs: "100%", sm: "auto" } },
           }}
         >
           {action}

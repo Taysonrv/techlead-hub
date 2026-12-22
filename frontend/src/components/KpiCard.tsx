@@ -92,11 +92,11 @@ export function KpiCard({
     <Card
       elevation={0}
       data-kpi-card
-      id={targetId}
+      id={onToggleFavorite ? undefined : targetId}
       role={onClick ? "button" : undefined}
       tabIndex={onClick ? 0 : undefined}
       aria-pressed={onClick ? active : undefined}
-      aria-label={onClick ? `${title}. ${subtitle ?? ""} Clique para abrir o detalhamento.` : undefined}
+      aria-label={onClick ? `${title}. ${typeof value === "number" || typeof value === "string" ? value : ""} ${subtitle ?? ""}` : undefined}
       onClick={onClick}
       onKeyDown={activate}
       sx={{
@@ -104,12 +104,12 @@ export function KpiCard({
         overflow: "hidden",
         width: "100%",
         minWidth: 0,
-        height: footer ? "auto" : density === "compact" ? { xs: 98, md: 104 } : kpiLayout.height,
+        height: "auto",
         "@media (prefers-reduced-motion: reduce)": { transition: "none", "&:hover": { transform: "none" } },
         minHeight: density === "compact" ? { xs: 98, md: 104 } : kpiLayout.height,
         border: "1px solid",
         borderColor: active ? accent : neutral ? "divider" : dark ? "rgba(117,171,190,.22)" : "rgba(15,23,42,.085)",
-        borderRadius: neutral ? "var(--hub-radius-md)" : "18px",
+        borderRadius: "var(--hub-radius-lg)",
         cursor: onClick ? "pointer" : "default",
         opacity: 1,
         background: neutral ? (dark ? "#141f30" : "#ffffff") : dark
@@ -124,7 +124,7 @@ export function KpiCard({
           content: '""',
           position: "absolute",
           inset: "0 auto 0 0",
-          width: neutral ? 3 : 5,
+          width: 3,
           bgcolor: accent,
           opacity: active ? 1 : 0.82,
         },
@@ -181,7 +181,7 @@ export function KpiCard({
               whiteSpace: "normal",
               overflow: "hidden",
               display: "-webkit-box",
-              WebkitLineClamp: 2,
+              WebkitLineClamp: 3,
               WebkitBoxOrient: "vertical",
               letterSpacing: "-.004em",
               lineHeight: 1.3,
@@ -281,7 +281,7 @@ export function KpiCard({
               color="text.secondary"
               sx={{
                 display: "-webkit-box",
-                WebkitLineClamp: 2,
+                WebkitLineClamp: 3,
                 WebkitBoxOrient: "vertical",
                 overflow: "hidden",
                 minHeight: 16,
