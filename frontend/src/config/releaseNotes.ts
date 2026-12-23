@@ -13,11 +13,15 @@ export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.
 
 export const releaseNotes: Record<string, ReleaseNote> = {
   "2.1.0-rc.17": {
-    version: "2.1.0-rc.17", title: "Central de Implantação SIMER",
+    version: "2.1.0-rc.17",
+    title: "Novo Dashboard e Central de Implantação",
     items: [
-      { title: "Projetos e viradas", description: "Consulte saúde, impedimentos, cronograma de go-live e estabilização da carteira autorizada." },
-      { title: "Plano de ação e entregas", description: "A liderança pode acompanhar responsáveis e prazos, registrar homologações e manter o histórico dos compromissos." },
-      { title: "Reuniões e alertas", description: "Compare resultados semanais, gere relatórios e acompanhe avisos exclusivos da conta escolhida para Implantação." },
+      { title: "Backlog dia a dia", description: "Compare a posição atual com a média e o pico do período. Selecione um ponto para abrir os tickets. Os dias anteriores são estimativas." },
+      { title: "Resolução por agente", description: "Compare resolvidos, fechados e avaliações. Escolha as séries pelos totais e abra os atendimentos pelo valor de cada agente." },
+      { title: "Filtros e cards", description: "Escolha Dia para consultar uma única data. Os cards seguem um padrão visual e o modo claro ganhou mais contraste." },
+      { title: "Resultados da Equipe", description: "Use os comparativos semanais na reunião, consulte os detalhes e imprima o relatório. Em Desempenho e SLA, veja a evolução mensal." },
+      { title: "Projetos de Implantação", description: "Acompanhe fases, responsáveis, aceites e estabilização. A administração e a liderança de Implantação podem anexar documentos por fase." },
+      { title: "Navegação e chat", description: "Encontre Clientes e Analistas em Análises. Use F11 no Desktop. A contagem de mensagens e os avisos do chat foram corrigidos." },
     ],
   },
   "2.1.0-rc.16": {

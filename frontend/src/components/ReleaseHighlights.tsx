@@ -80,7 +80,13 @@ export function ReleaseHighlights() {
   }
 
   const isRc3 = version === "2.1.0-rc.3";
-  const guideSteps = isRc3 ? [
+  const guideSteps = version === "2.1.0-rc.17" ? [
+    { icon: <AutoAwesomeOutlined />, title: release.title, description: "" },
+    { icon: <SearchOutlined />, title: "Consulte um dia específico", description: "No Dashboard, abra Período, escolha Dia e selecione a data. Para analisar várias datas, escolha Personalizado e informe o início e o fim." },
+    { icon: <DashboardOutlined />, title: "Investigue uma mudança no backlog", description: "Em Tickets pendentes, compare a curva com a linha da média. Selecione um ponto para consultar os atendimentos daquele dia. O histórico é estimado." },
+    { icon: <PersonOutlined />, title: "Compare os agentes", description: "Em Resolução por agente, selecione os totais para escolher quais séries exibir. Clique no valor de um agente para abrir a lista de tickets." },
+    { icon: <NewReleasesOutlined />, title: "Acompanhe a implantação", description: "Se o seu perfil tiver acesso à Central de Implantação, abra Projetos para conferir fases, prazos e impedimentos. Consulte Entregas para acompanhar a homologação e o aceite do cliente." },
+  ] : isRc3 ? [
     { icon: <AutoAwesomeOutlined />, title: "O que mudou nesta versão", description: "Confira os principais ajustes em dados, sincronização e colaboração." },
     { icon: <DashboardOutlined />, title: "Dashboard e dados auditáveis", description: "Atualize a leitura e navegue pelos indicadores com a carteira SIMER consolidada." },
     { icon: <SearchOutlined />, title: "Confira o histórico mensal", description: "Acompanhe movimentos, backlog e evidências Azure antes de validar os indicadores." },
@@ -150,7 +156,7 @@ export function ReleaseHighlights() {
           {release.title ?? "Novidades do TechLead Hub"}
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mt: .55, maxWidth: 720 }}>
-          O TechLead Hub foi atualizado. Veja o que mudou nesta versão antes de continuar.
+          Confira as novidades do Hub Suporte SIMER e explore o guia rápido.
         </Typography>
       </Box>
 
@@ -197,9 +203,9 @@ export function ReleaseHighlights() {
                 </Stack>
               </Box>
             </Box>
-            <Stack direction="row" spacing={1} sx={{ mt: 2, justifyContent: "space-between" }}>
+            <Stack direction="row" spacing={1} sx={{ mt: 2, justifyContent: "space-between", flexWrap: "wrap", rowGap: 1 }}>
               <Button variant="text" onClick={() => setStep((value) => Math.max(0, value - 1))}>Voltar</Button>
-              <Stack direction="row" spacing={1}>
+              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
                 <Button variant="text" color="inherit" onClick={acknowledge}>Pular guia</Button>
                 <Button variant="contained" endIcon={<ArrowForwardOutlined />} onClick={() => isLastStep ? acknowledge() : setStep((value) => value + 1)}>
                   {isLastStep ? "Começar a usar" : "Próximo"}
