@@ -30,7 +30,7 @@ export function AnalystTable({ view, children }: { view: keyof typeof columns; c
   const headers = columns[view];
   const minWidth = headers.reduce<number>((sum, [, width]) => sum + width, 0);
   const compactLabels = Object.fromEntries(headers.slice(1).map(([label], i) => [
-    `& tbody td:nth-child(${i + 2})::before`, { content: JSON.stringify(label) },
+    `& tbody td:nth-of-type(${i + 2})::before`, { content: JSON.stringify(label) },
   ]));
   return (
     <TableContainer tabIndex={0} role="region" aria-label={captions[view]}

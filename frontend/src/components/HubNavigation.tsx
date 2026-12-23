@@ -35,7 +35,7 @@ export function HubNavigation<T extends string>({
         minWidth: 0,
         border: "1px solid",
         borderColor: dark ? "rgba(116,166,216,.18)" : "rgba(15,23,42,.08)",
-        borderRadius: "12px",
+        borderRadius: "var(--hub-radius-lg)",
         background: dark
           ? "linear-gradient(145deg, rgba(8,29,43,.88), rgba(7,22,35,.76))"
           : "linear-gradient(180deg, rgba(255,255,255,.94), rgba(248,250,252,.92))",
@@ -70,7 +70,7 @@ export function HubNavigation<T extends string>({
         allowScrollButtonsMobile
         sx={{
           minHeight: 42,
-          "& .MuiTabs-flexContainer": {
+          "& .MuiTabs-list": {
             gap: 0.4,
           },
           "& .MuiTabs-indicator": {
@@ -102,7 +102,7 @@ export function HubNavigation<T extends string>({
                 : "inset 0 0 0 1px rgba(16,148,91,.10)",
             },
           },
-          "& .MuiTab-iconWrapper": {
+          "& .MuiTab-icon": {
             mr: 0.7,
           },
         }}

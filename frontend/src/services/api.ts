@@ -265,8 +265,9 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === "object" && error !== null && "response" in error) {
     const response = (error as { response?: { data?: { error?: string; message?: string } } }).response;
     const apiMessage = response?.data?.error ?? response?.data?.message;
-    if (apiMessage) return apiMessage;
+    if (typeof apiMessage === "string" && apiMessage.trim()) return apiMessage;
   }
+  if (axios.isAxiosError(error)) return fallback;
   if (error instanceof Error && error.message) return error.message;
   return fallback;
 }

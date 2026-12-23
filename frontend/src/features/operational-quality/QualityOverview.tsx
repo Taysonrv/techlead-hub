@@ -1,3 +1,5 @@
+import { cardSurface } from "../../theme/layoutTokens";
+import { HubCardHeader } from "../../components/HubCardHeader";
 import { useState, type ReactNode } from "react";
 import { Box, Button, ButtonBase, Chip, LinearProgress, Paper, Stack, Typography, useTheme } from "@mui/material";
 import { ChevronRightRounded, ExpandLessRounded, ExpandMoreRounded } from "@mui/icons-material";
@@ -15,18 +17,11 @@ export function QualityPanel({ title, subtitle, action, children }: {
   title: string; subtitle?: string; action?: ReactNode; children?: ReactNode;
 }) {
   return <Paper component="section" elevation={0} variant="outlined" sx={{
-    minWidth: 0, height: "100%", bgcolor: "background.paper",
-    borderRadius: "var(--hub-radius-lg)", px: { xs: 1.5, md: 2.25 }, py: { xs: 1.5, md: 1.9 },
-    "&::after": { display: "none" },
+    ...cardSurface, height: "100%", containerType: "inline-size", p: "var(--hub-card-pad)",
   }}>
-    <Stack direction={{ xs: "column", sm: "row" }} spacing={1}
-      sx={{ justifyContent: "space-between", alignItems: { sm: "flex-start" }, mb: children ? 1.6 : 0 }}>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography component="h2" variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.35 }}>{title}</Typography>
-        {subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: .35 }}>{subtitle}</Typography>}
-      </Box>
-      {action && <Box sx={{ flexShrink: 0 }}>{action}</Box>}
-    </Stack>
+    <HubCardHeader title={title} subtitle={subtitle}>
+      {action && <Box className="hub-card-actions">{action}</Box>}
+    </HubCardHeader>
     {children}
   </Paper>;
 }
@@ -66,7 +61,7 @@ export function QualityOverview({ summary, criticalIssues, openIssues }: {
         gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))", lg: "repeat(12, minmax(0, 1fr))" },
         "& > *": { gridColumn: { lg: `span ${12 / desktopColumns}` } },
         ...(lastRowSize ? {
-          [`& > :nth-last-child(-n+${lastRowSize})`]: { gridColumn: { lg: `span ${12 / lastRowSize}` } },
+          [`& > :nth-last-of-type(-n+${lastRowSize})`]: { gridColumn: { lg: `span ${12 / lastRowSize}` } },
         } : {}),
       }}>
         {cards.map(row => <KpiCard

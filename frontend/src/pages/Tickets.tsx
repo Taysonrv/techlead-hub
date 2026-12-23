@@ -1,3 +1,6 @@
+import { HubCardHeader } from "../components/HubCardHeader";
+import { MoveToInboxOutlined, PendingActionsOutlined, PauseCircleOutlined, WarningAmberRounded, PersonOffOutlined } from "@mui/icons-material";
+import { separateProtocol } from "../utils/drilldownRows";
 import { TicketColumns } from "../components/TicketColumns";
 import { deadlineLabel, solutionDeadline, inQueue, queueNames, readLocal, remember, variation, writeLocal, type Queue } from "../utils/workspaceTools";
 import { useLocation } from "react-router-dom";
@@ -234,6 +237,7 @@ type QuickFilter =
 type FilterSelectProps = { label: string; value: string[]; options: string[]; onChange: (value: string[]) => void; };
 
 type KpiCardProps = {
+  icon?: React.ReactNode;
   title: string;
   value: number;
   description: string;
@@ -385,7 +389,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
     effectiveStartDate,
     effectiveEndDate,
     clients: globalClients, setClients: setGlobalClients,
-    period, setPeriod, startDate, endDate, setStartDate, setEndDate,
+    period, setPeriod, startDate, endDate,
     analysts: sharedAnalysts,
     setAnalysts: setSharedAnalysts,
   } = useFilters();
@@ -413,9 +417,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
     setFavoritesOnly(v.favoritesOnly);
     setOwner(v.owner);
     setClient(v.client);
-    setPeriod(v.period);
-    setStartDate(v.startDate);
-    setEndDate(v.endDate);
+    setPeriod(v.period, v);
     setPage(0);
   }
   function updateViews(next: typeof savedViews) {
@@ -432,9 +434,8 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
     catch { setCopyMessage("Não foi possível copiar."); }
   }
   const previousCount = useMemo(() => {
-    const start = startOfDay(effectiveStartDate);
-    const previous = new Date(start);
-    previous.setDate(start.getDate() - Math.round((+endOfDay(effectiveEndDate) + 1 - +start) / 86400000));
+    const start = effectiveStartDate;
+    const previous = new Date(+start - (+effectiveEndDate - +start + 1));
     return tickets.filter(t => t.isWithSimer && new Date(t.createdDate) >= previous && new Date(t.createdDate) < start).length;
   }, [tickets, effectiveStartDate, effectiveEndDate]);
 
@@ -443,6 +444,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
      CARREGAMENTO
   ======================================================= */
 
+  const [retryCount, retryTickets] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let refreshing = false;
@@ -463,7 +465,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
     void loadTickets(true);
     const unsubscribe = subscribeTicketSnapshotRefresh(() => { void loadTickets(); });
     return () => { unsubscribe(); controller.abort(); };
-  }, [portfolio]);
+  }, [portfolio, retryCount]);
 
   /* =======================================================
      NAVEGAÇÃO CRUZADA / AZURE
@@ -562,14 +564,10 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
     useMemo(() => {
       if (queue) return tickets.filter(t => inQueue(t, queue, reference));
       const start =
-        startOfDay(
-          effectiveStartDate
-        );
+        effectiveStartDate;
 
       const end =
-        endOfDay(
-          effectiveEndDate
-        );
+        effectiveEndDate;
 
       return tickets.filter(
         (ticket) => {
@@ -967,8 +965,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
       sortMode,
     ]);
 
-  const protocol = selectedTicket?.protocol?.trim();
-  const hasSeparateProtocol = protocol && protocol.replace(/^#\s*/, "") !== String(selectedTicket?.movideskId);
+  const protocol = separateProtocol(selectedTicket);
 
   const paginatedTickets = useMemo(
     () => sortedTickets.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage),
@@ -989,10 +986,8 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
     restored.current = true;
     setSharedAnalysts(initial.owner);
     setGlobalClients(initial.client);
-    setPeriod(initial.period);
-    setStartDate(initial.startDate);
-    setEndDate(initial.endDate);
-  }, [initial, setSharedAnalysts, setGlobalClients, setPeriod, setStartDate, setEndDate]);
+    setPeriod(initial.period, initial);
+  }, [initial, setSharedAnalysts, setGlobalClients, setPeriod]);
   useEffect(() => {
     if (!loading && previousFilter.current !== fingerprint) {
       setPage(0);
@@ -1269,6 +1264,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         status={loading ? "loading" : "error"}
         data={tickets}
         error={error}
+        onRetry={() => retryTickets(n => n + 1)}
         loading={<ContentState kind="loading" title="Carregando tickets" minHeight={360} />}
       >
         {() => null}
@@ -1322,6 +1318,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
 
       <KpiGrid sx={{mb: 1.5}}>
         <KpiCard
+          icon={<MoveToInboxOutlined />}
           title={queue ? queueNames[queue] : "Entradas no período"}
           value={
             executiveGroups
@@ -1341,6 +1338,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         />
 
         <KpiCard
+          icon={<PendingActionsOutlined />}
           title="Abertos"
           value={
             executiveGroups
@@ -1363,6 +1361,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         />
 
         <KpiCard
+          icon={<PauseCircleOutlined />}
           title="Parados"
           value={
             executiveGroups
@@ -1385,6 +1384,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         />
 
         <KpiCard
+          icon={<WarningAmberRounded />}
           title="Alta atenção"
           value={
             executiveGroups
@@ -1411,6 +1411,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         />
 
         <KpiCard
+          icon={<PersonOffOutlined />}
           title="Sem responsável"
           value={
             executiveGroups
@@ -1932,101 +1933,13 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
           TABELA OPERACIONAL
       =================================================== */}
 
-      <Card
-        elevation={0}
-        sx={{
-          border:
-            "1px solid",
-
-          borderColor:
-            "divider",
-
-          borderRadius:
-            2.25,
-
-          overflow:
-            "hidden",
-
-          backgroundColor:
-            "background.paper",
-
-          boxShadow:
-            "0 1px 2px rgba(16,24,40,0.035)",
-        }}
-      >
-        <Box
-          sx={{
-            px:
-              2,
-
-            py:
-              1.35,
-
-            borderBottom:
-              "1px solid",
-
-            borderColor:
-              "divider",
-          }}
-        >
-          <Stack
-            direction={{
-              xs:
-                "column",
-              sm:
-                "row",
-            }}
-            sx={{
-              justifyContent:
-                "space-between",
-
-              alignItems: {
-                xs:
-                  "flex-start",
-                sm:
-                  "center",
-              },
-
-              gap:
-                1,
-            }}
-          >
-            <Box>
-              <Typography
-                sx={{
-                  fontWeight:
-                    800,
-
-                  fontSize:
-                    "1rem",
-                }}
-              >
-                Fila operacional
-              </Typography>
-
-              <Typography
-                variant="caption"
-                color="text.secondary"
-              >
-                Priorização baseada no prazo oficial, urgência e contexto operacional
-              </Typography>
-            </Box>
-
-            <Typography
-              variant="caption"
-              sx={{
-                color:
-                  aliareColors.greenDark,
-
-                fontWeight:
-                  700,
-              }}
-            >
-              Clique em um atendimento para investigar
-            </Typography>
-          </Stack>
+      <Card elevation={0}>
+        <Box sx={{ p: "var(--hub-card-pad)", borderBottom: "1px solid var(--hub-border)", containerType: "inline-size" }}>
+          <HubCardHeader title="Fila operacional" icon={<PendingActionsOutlined />}
+            subtitle="Priorização baseada no prazo oficial, urgência e contexto operacional">
+            <Typography variant="body2" color="text.secondary">Selecione um atendimento para investigar.</Typography>
+          </HubCardHeader>
         </Box>
-
         <TableContainer ref={table} sx={{ maxHeight: "68vh" }}>
           <Table stickyHeader
             size="small"
@@ -2674,7 +2587,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
                   }
                 />
 
-                {hasSeparateProtocol && <TicketField label="Protocolo" value={protocol} />}
+                {protocol && <TicketField label="Protocolo" value={protocol} />}
               </Box>
 
               <Divider
@@ -2978,6 +2891,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
 ========================================================= */
 
 function KpiCard({
+  icon,
   title,
   value,
   description,
@@ -2988,6 +2902,7 @@ function KpiCard({
 }: KpiCardProps) {
   return (
     <ExecutiveKpiCard
+      icon={icon}
       title={title}
       value={value}
       subtitle={description}
@@ -4352,44 +4267,6 @@ function normalize(
     )
     .trim()
     .toLowerCase();
-}
-
-function startOfDay(
-  date:
-    Date
-) {
-  const result =
-    new Date(
-      date
-    );
-
-  result.setHours(
-    0,
-    0,
-    0,
-    0
-  );
-
-  return result;
-}
-
-function endOfDay(
-  date:
-    Date
-) {
-  const result =
-    new Date(
-      date
-    );
-
-  result.setHours(
-    23,
-    59,
-    59,
-    999
-  );
-
-  return result;
 }
 
 function getTicketAgeHours(

@@ -1444,6 +1444,7 @@ export function Versions() {
         status={loading ? "loading" : "error"}
         data={data}
         error={error}
+        onRetry={() => void load()}
         loading={<ContentState kind="loading" title="Carregando versões" minHeight={360} />}
       >
         {() => null}

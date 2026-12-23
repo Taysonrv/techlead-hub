@@ -1,3 +1,4 @@
+import { publishChanges } from "../jobs/ImplementationLive";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -1327,6 +1328,7 @@ export class AzureDevOpsSyncService {
         },
       });
 
+    publishChanges();
     return {
       runId:
         input.runId,

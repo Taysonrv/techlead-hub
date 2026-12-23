@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.0-rc.17 — 2026-12-18
+
+- Central de Implantação SIMER com acesso dedicado, carteira de produção opcional, escala de go-live e resultados por categoria, status, prazo e consultor.
+- Saúde dos projetos, contagem regressiva, indicadores de acompanhamento e análise da estabilização após a virada.
+- Plano de ação com histórico, entregas por projeto e registro manual de homologação e validação do cliente.
+- Avisos exclusivos de abertura, solução, bloqueios, versões, prazos e resumos no Hub. As tarefas compartilhadas aparecem nos projetos autorizados pelo vínculo com o atendimento.
+- Comparativo semanal e exportação para reunião em Excel XML, impressão em PDF e CSV para Monday.
+- Corrigida a leitura e a retomada dos eventos de chat para atualizar os avisos de novas mensagens.
+- Ajustes do pacote de Suporte em SLA mensal, chat, navegação, tickets, clientes e tabelas.
+
+Atualize os servidores e instalações que usam o mesmo banco antes de habilitar os perfis de Implantação. Confira o guia em docs/central-implantacao.md.
+
 ## 2.1.0-rc.16 — 2026-12-15
 
 - **Carteira nos indicadores.** No Dashboard e em Desempenho & SLA, escolha Produção, Implantação ou as duas carteiras juntas. Em Resultados da Equipe, combine carteira, período e responsável.

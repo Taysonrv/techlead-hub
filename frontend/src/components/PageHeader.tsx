@@ -1,3 +1,4 @@
+import { cardSurface } from "../theme/layoutTokens";
 import { Box, Stack, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 
@@ -28,7 +29,6 @@ export function PageHeader({
         justifyContent: "space-between",
         alignItems: { xs: "stretch", lg: "center" },
         gap: 1.25, flexWrap: "wrap",
-        minWidth: 0,
         mb: neutral ? 0 : 1.5,
         position: "relative",
         overflow: "hidden",
@@ -36,20 +36,8 @@ export function PageHeader({
         width: "100%",
         maxWidth: "100%",
         boxSizing: "border-box",
-        borderRadius: "var(--hub-radius-lg)",
-        isolation: "isolate",
-        border: "1px solid",
-        borderColor: "divider",
-        backgroundColor: "var(--hub-surface)",
+        ...cardSurface, "--card-accent": accent,
         boxShadow: neutral ? "none" : "var(--hub-shadow-card)",
-        "&::before": {
-          content: '""',
-          position: "absolute",
-          inset: "0 auto 0 0",
-          width: 3,
-          backgroundColor: neutral ? "var(--hub-info)" : "var(--hub-accent)",
-        },
-
       }}
     >
       <Box sx={{ position: "relative", zIndex: 1, minWidth: 0, flex: { xs: "auto", lg: "1 1 330px" } }}>
@@ -118,7 +106,7 @@ export function PageHeader({
           sx={{
             position: "relative",
             zIndex: 1,
-            flexShrink: 0,
+            flexShrink: 1,
             alignSelf: { xs: "stretch", lg: "center" },
             minWidth: 0,
             maxWidth: "100%",
@@ -130,8 +118,8 @@ export function PageHeader({
             boxShadow: "none",
             backdropFilter: "none",
             "& > *": { maxWidth: "100%", minWidth: 0 },
-            "& > .MuiStack-root": { flexWrap: "wrap", rowGap: 1, alignItems: { sm: "center" } },
-            "& .MuiButton-root": { minHeight: 38, whiteSpace: { sm: "nowrap" }, width: { xs: "100%", sm: "auto" } },
+            "& > .MuiStack-root": { flexWrap: "wrap", rowGap: 1, alignItems: { sm: "center" }, "& > *": { minWidth: 0, maxWidth: "100%" } },
+            "& .MuiButton-root": { minHeight: 38, whiteSpace: "normal", overflowWrap: "break-word", width: { xs: "100%", sm: "auto" } },
           }}
         >
           {action}

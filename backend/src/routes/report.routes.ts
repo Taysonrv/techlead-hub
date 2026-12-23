@@ -8,38 +8,31 @@ import {
 import { ClientSectorReportController } from "../controllers/ClientSectorReportController";
 import { requirePermission } from "../middlewares/roleMiddleware";
 
-const reportRoutes =
-  Router();
-
-const controller =
-  new ReportController();
-
+export const reportEndpoints = Router();
+const controller = new ReportController();
 const clientSector = new ClientSectorReportController();
 
-reportRoutes.use(requirePermission("reports"));
+reportEndpoints.get("/client-sector/options", clientSector.options);
+reportEndpoints.get("/client-sector", clientSector.preview);
+reportEndpoints.get("/client-sector.xlsx", clientSector.excel);
+reportEndpoints.get("/client-sector.pdf", clientSector.pdf);
 
-reportRoutes.get("/client-sector/options", clientSector.options);
-reportRoutes.get("/client-sector", clientSector.preview);
-reportRoutes.get("/client-sector.xlsx", clientSector.excel);
-reportRoutes.get("/client-sector.pdf", clientSector.pdf);
-
-reportRoutes.get(
+reportEndpoints.get(
   "/filters",
   controller.filters,
 );
 
-reportRoutes.get(
+reportEndpoints.get(
   "/:scope.xlsx",
   controller.excelFile,
 );
 
-reportRoutes.get(
+reportEndpoints.get(
   "/:scope.pdf",
   controller.pdfFile,
 );
 
-reportRoutes.get("/:scope", controller.preview);
+reportEndpoints.get("/:scope", controller.preview);
 
-export {
-  reportRoutes,
-};
+export const reportRoutes = Router();
+reportRoutes.use(requirePermission("reports"),reportEndpoints);

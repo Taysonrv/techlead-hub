@@ -4,7 +4,7 @@ import {
   TextField, Typography, useTheme,
 } from "@mui/material";
 import { ChevronRightRounded, LaunchRounded } from "@mui/icons-material";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, getApiErrorMessage } from "../services/api";
 import { DetailDrawer } from "./DetailDrawer";
 import { TicketDrilldownExplorer } from "./TicketDrilldownExplorer";
@@ -65,7 +65,7 @@ const adjustmentSelection = (adjustments: Adjustment[]) => ({
   taskIds: adjustments.flatMap(row => row.taskId === null ? [] : [row.taskId]),
 });
 
-const reportEndpoint = "/reports/client-sector";
+
 const brDateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
 const brMonth = new Intl.DateTimeFormat("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" });
 const number = new Intl.NumberFormat("pt-BR");
@@ -78,7 +78,8 @@ const rowSx = {
   "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "info.main" },
 } as const;
 
-export function ClientSectorFilters({ client, sector, clients, disabled, onClient, onSector }: {
+export function ClientSectorFilters({ portfolioLabel, reportEndpoint, client, sector, clients, disabled, onClient, onSector }: {
+  reportEndpoint: string; portfolioLabel:string;
   client: string; sector: string; clients: string[]; disabled?: boolean;
   onClient: (value: string) => void; onSector: (value: string) => void;
 }) {
@@ -103,12 +104,12 @@ export function ClientSectorFilters({ client, sector, clients, disabled, onClien
         if (!controller.signal.aborted) setFailure({ client, message: getApiErrorMessage(cause, "Não foi possível consultar os setores.") });
       });
     return () => controller.abort();
-  }, [client, retry]);
+  }, [client, retry, reportEndpoint]);
 
   return <>
     <Autocomplete size="small" options={clients} value={client || null} disabled={disabled || !clients.length}
       onChange={(_, value) => { setLoaded(null); setFailure(null); onClient(value ?? ""); }}
-      renderInput={params => <TextField {...params} label="Cliente em produção" placeholder="Selecionar cliente" />} />
+      renderInput={params => <TextField {...params} label={"Cliente em "+portfolioLabel.toLocaleLowerCase("pt-BR")} placeholder="Selecionar cliente" />} />
     <TextField select fullWidth size="small" label="Setor ou serviço" value={choices.some(item => item.key === sector) ? sector : ""}
       onChange={event => onSector(event.target.value)} disabled={!choices.length || disabled}
       helperText={loading ? "Consultando setores e serviços…" : client && !message && !choices.length ? "Nenhum setor ou serviço identificado para este cliente." : undefined}
@@ -124,14 +125,14 @@ export function ClientSectorFilters({ client, sector, clients, disabled, onClien
   </>;
 }
 
-export function ClientSectorReportPreview({ report }: { report: ClientSectorReport }) {
+export function ClientSectorReportPreview({ report,projectPhase }: { report: ClientSectorReport;projectPhase?:string }) {
   const [inspect, setInspect] = useState<Inspect | null>(null);
   return <Stack spacing={2}>
     {report.observedThrough && report.observedThrough < report.scope.to && <Typography variant="caption" color="text.secondary">
       Registros observados até {report.observedThrough.split("-").reverse().join("/")}.
     </Typography>}
     <SectorReportResults report={report} open={setInspect} />
-    {inspect && <SectorRecordsDrawer report={report} inspect={inspect} onClose={() => setInspect(null)} />}
+    {inspect && <SectorRecordsDrawer projectPhase={projectPhase} report={report} inspect={inspect} onClose={() => setInspect(null)} />}
   </Stack>;
 }
 
@@ -301,7 +302,12 @@ function ReportRow({ label, detail, value, onClick }: { label: string; detail?: 
   return onClick ? <ButtonBase onClick={onClick} sx={rowSx}>{content}</ButtonBase> : <Box sx={rowSx}>{content}</Box>;
 }
 
-function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSectorReport; inspect: Inspect; onClose: () => void }) {
+function SectorRecordsDrawer({ report, inspect, onClose,projectPhase }: { projectPhase?:string; report: ClientSectorReport; inspect: Inspect; onClose: () => void }) {
+  const navigate=useNavigate();
+  const central=(kind:"ticket"|"task",id:number)=>"/implantacao?"+new URLSearchParams({
+    [kind]:String(id),cliente:report.scope.client,fase:projectPhase??"implementation",
+  });
+  const openTask=(task:Task)=>projectPhase?central("task",task.id):taskRoute(task);
   const [taskPage, setTaskPage] = useState(0);
   const perPage = 10;
   const allTickets = new Map([...report.tickets, ...report.pending, ...report.critical].map(ticket => [ticket.id, ticket]));
@@ -320,7 +326,8 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSecto
         </Alert>)}
         {tickets.length > 0 && <Stack spacing={1}>
           {tasks.length > 0 && <Typography component="h3" variant="subtitle2" sx={{ fontWeight: 800 }}>Atendimentos Movidesk</Typography>}
-          <TicketDrilldownExplorer tickets={tickets} isOpen={ticket => ticket.open} initialVisible={20} extra={ticket =>
+          <TicketDrilldownExplorer tickets={tickets}
+            onSelect={projectPhase ? ticket=>navigate(central("ticket",ticket.id)) : undefined} isOpen={ticket => ticket.open} initialVisible={20} extra={ticket =>
             <Stack spacing={.4} sx={{ mt: 1 }}>
               <Typography variant="caption" color="text.secondary">
                 {formatDateTime(ticket.openedAt)} · {ticket.routine}
@@ -342,7 +349,7 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSecto
               {ticket.taskIds.length > 0 && <Stack direction="row" useFlexGap spacing={.5} sx={{ flexWrap: "wrap" }}>
                 {ticket.taskIds.map(id => {
                   const task = allTasks.get(id);
-                  return task && <Button key={id} component={Link} color="info" to={taskRoute(task)}>Tarefa #{id}</Button>;
+                  return task && <Button key={id} component={Link} color="info" to={openTask(task)}>Tarefa #{id}</Button>;
                 })}
               </Stack>}
             </Stack>} />
@@ -365,7 +372,7 @@ function SectorRecordsDrawer({ report, inspect, onClose }: { report: ClientSecto
             {task.conflictingVersion && <Typography color="text.secondary" variant="caption" sx={{ display: "block" }}>
               Conferir divergência entre as versões registradas.
             </Typography>}
-            <Box><Button component={Link} color="info" to={taskRoute(task)} endIcon={<LaunchRounded />}>Abrir Tarefa #{task.id}</Button></Box>
+            <Box><Button component={Link} color="info" to={openTask(task)} endIcon={<LaunchRounded />}>Abrir Tarefa #{task.id}</Button></Box>
           </Box>)}
           {tasks.length > perPage && <TablePagination component="div" count={tasks.length} page={taskPage}
             rowsPerPage={perPage} rowsPerPageOptions={[perPage]} onPageChange={(_, value) => setTaskPage(value)} />}

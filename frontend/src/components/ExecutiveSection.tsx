@@ -1,13 +1,10 @@
+import { HubCardHeader } from "./HubCardHeader";
 import {
   Box,
   Card,
   CardContent,
-  Stack,
-  Typography,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
 import type { ReactNode } from "react";
-import { aliareColors } from "../theme/theme";
 import { analyticalPanelSx } from "../theme/layoutTokens";
 
 type ExecutiveSectionProps = {
@@ -27,117 +24,22 @@ export function ExecutiveSection({
   icon,
   action,
   children,
-  accent = aliareColors.cyan,
+  accent = "var(--hub-cyan)",
   compact = false,
   appearance,
 }: ExecutiveSectionProps) {
-  const neutral = appearance === "neutral";
-
+  const padding = compact ? { xs: 1.5, md: 1.85 } : "var(--hub-card-pad)";
   return (
-    <Card
-      elevation={0}
-      sx={{
-        ...analyticalPanelSx,
-        ...(neutral ? { borderColor: "divider", boxShadow: "none" } : {}),
-        maxWidth: "100%",
-        isolation: "isolate",
-        "&::before": {
-          content: '""',
-          position: "absolute",
-          inset: "0 0 auto",
-          height: neutral ? 2 : 4,
-          background:
-            "linear-gradient(90deg, " +
-            accent +
-            ", " +
-            alpha(accent, 0.38) +
-            ", transparent 82%)",
-        },
-      }}
-    >
-      {title || subtitle || action ? (
-        <Box
-          sx={{
-            px: { xs: 1.8, md: 2.5 },
-            pt: { xs: 1.7, md: 2 },
-            pb: 1.4,
-            borderBottom: "1px solid",
-            borderColor: "divider",
-            backgroundColor: "var(--hub-surface-raised)",
-          }}
-        >
-          <Stack
-            direction={{ xs: "column", sm: "row" }}
-            spacing={1.1}
-            sx={{
-              alignItems: { xs: "stretch", sm: "center" },
-              justifyContent: "space-between",
-              minWidth: 0,
-            }}
-          >
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center", minWidth: 0 }}>
-              {icon ? (
-                <Box
-                  sx={{
-                    display: "grid",
-                    placeItems: "center",
-                    width: 40,
-                    height: 40,
-                    flexShrink: 0,
-                    borderRadius: 2,
-                    color: accent,
-                    border: "1px solid",
-                    borderColor: alpha(accent, .28),
-                    backgroundColor: alpha(accent, .08),
-                  }}
-                >
-                  {icon}
-                </Box>
-              ) : null}
-
-              <Box sx={{ minWidth: 0 }}>
-                {title ? (
-                  <Typography
-                    component="h2"
-                    sx={{
-                      fontWeight: 800,
-                      fontSize: "1.13rem",
-                      letterSpacing: "-.01em",
-                      overflowWrap: "anywhere",
-                    }}
-                  >
-                    {title}
-                  </Typography>
-                ) : null}
-                {subtitle ? (
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ lineHeight: 1.4, overflowWrap: "anywhere" }}
-                  >
-                    {subtitle}
-                  </Typography>
-                ) : null}
-              </Box>
-            </Stack>
-
-            {action ? <Box sx={{ minWidth: 0, maxWidth: "100%", flexShrink: { xs: 1, sm: 0 }, "& > *": { maxWidth: "100%" } }}>{action}</Box> : null}
-          </Stack>
-        </Box>
-      ) : null}
-
-      <CardContent
-        sx={{
-          p: compact
-            ? { xs: 1.2, md: 1.35 }
-            : { xs: 1.8, md: 2.3 },
-          "&:last-child": {
-            pb: compact
-              ? { xs: 1.2, md: 1.35 }
-              : { xs: 1.5, md: 1.7 },
-          },
-        }}
-      >
+    <Card elevation={0} sx={{
+      ...analyticalPanelSx, "--card-accent": accent,
+      ...(appearance === "neutral" && { boxShadow: "none" }),
+    }}>
+      <CardContent sx={{ containerType: "inline-size", p: padding, "&:last-child": { pb: padding } }}>
+        {(title || subtitle || action) && (
+          <HubCardHeader title={title} subtitle={subtitle} icon={icon} compact={compact}>
+            {action && <Box className="hub-card-actions">{action}</Box>}
+          </HubCardHeader>
+        )}
         {children}
       </CardContent>
     </Card>

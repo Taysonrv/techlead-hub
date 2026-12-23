@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { inQueue } from "../utils/workspaceTools";
 import { portfolioPath, type Portfolio } from "../utils/portfolio";
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -112,7 +113,7 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0,1.7fr) minmax(300px,.8fr)" }, gap: 2, alignItems: "start" }}>
         <Card variant="outlined" sx={{ borderRadius: 2.5, bgcolor: "background.paper", minWidth: 0 }}>
           <CardContent sx={{ p: { xs: 1.75, md: 2.25 }, "&:last-child": { pb: 2.25 } }}>
-            <Typography sx={{ fontWeight: 850, letterSpacing: "-.015em" }}>O que precisa da sua atenção</Typography>
+            <HubCardHeader title="O que precisa da sua atenção" compact />
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{isManagement ? "Atendimentos críticos ou com prazo próximo" : "Seus atendimentos em aberto"}</Typography>
             {priority.length === 0 ? <Alert severity="success">Nenhuma prioridade identificada no snapshot atual.</Alert> :
               <Stack spacing={1}>{orderedPriority.slice(0,8).map((ticket) =>
@@ -131,7 +132,7 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
         <Stack spacing={2} sx={{ minWidth: 0 }}>
           <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
             <CardContent sx={{ "&:last-child": { pb: 2 } }}>
-              <Typography sx={{ fontWeight: 800 }}>Pulso da operação</Typography>
+              <HubCardHeader title="Pulso da operação" compact />
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
                 Situação atual dos atendimentos SIMER
               </Typography>
@@ -187,7 +188,7 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
           {!embedded && (
           <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
             <CardContent sx={{ "&:last-child": { pb: 2 } }}>
-              <Typography sx={{ fontWeight: 800, mb: 1.5 }}>Acesso rápido</Typography>
+              <HubCardHeader title="Acesso rápido" compact />
               <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", sm: "repeat(2,minmax(0,1fr))", lg: "1fr" }, gap: 1 }}>
                 <Button variant="outlined" size="small" sx={{ justifyContent: "flex-start", minWidth: 0 }} onClick={() => navigate(portfolioPath("/operacao/minha-operacao", portfolio))}>Minha Operação</Button>
                 <Button variant="outlined" size="small" sx={{ justifyContent: "flex-start", minWidth: 0 }} onClick={() => navigate("/visao-operacional/desempenho")}>Desempenho & SLA</Button>

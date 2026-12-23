@@ -1,3 +1,6 @@
+import { HubCardHeader } from "../components/HubCardHeader";
+import { separateProtocol } from "../utils/drilldownRows";
+import { brasiliaDateKey as formatDateForApi } from "../utils/coordinationPeriod";
 import { AnalystTable, AnalystIdentity } from "../components/AnalystTable";
 import { SUPPORT_ANALYSTS } from "../config/supportAnalysts";
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -48,7 +51,7 @@ import { useAuth } from "../context/AuthContext";
 import { useTheme } from "@mui/material/styles";
 
 import { api } from "../services/api";
-import { isOperationallyOpen } from "../utils/operationalMetrics";
+import { isOperationallyOpen, summarizeSurveys } from "../utils/operationalMetrics";
 import { getTicketSnapshot, getTicketSnapshotState, subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { useFilters } from "../context/FiltersContext";
 import { PeriodFilter } from "../components/PeriodFilter";
@@ -130,8 +133,9 @@ type Ticket = {
   lifetimeMinutes: number | null;
   stoppedMinutes: number | null;
   satisfactionScore?: number | null;
-  satisfactionComment?: string | null;
   satisfactionDate?: string | null;
+  surveyResponses?: { value: number; responseDate: string }[];
+  satisfactionComment?: string | null;
 
   taskNumber: number | null;
   taskStatus: string | null;
@@ -453,6 +457,7 @@ export function Analysts() {
      CARREGAMENTO
   ===================================================== */
 
+  const [retryCount, retryTickets] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let refreshing = false;
@@ -479,7 +484,7 @@ export function Analysts() {
     void loadTickets(true);
     const unsubscribe = subscribeTicketSnapshotRefresh(() => { void loadTickets(); });
     return () => { unsubscribe(); controller.abort(); };
-  }, []);
+  }, [retryCount]);
 
   /* =====================================================
      PRODUTIVIDADE AZURE POR AUTOR DA TASK
@@ -565,10 +570,10 @@ export function Analysts() {
 
   const periodTickets = useMemo(() => {
     const start =
-      startOfDay(effectiveStartDate);
+      effectiveStartDate;
 
     const end =
-      endOfDay(effectiveEndDate);
+      effectiveEndDate;
 
     return tickets.filter((ticket) => {
       const created =
@@ -586,8 +591,8 @@ export function Analysts() {
   ]);
 
   const previousPeriodTickets = useMemo(() => {
-    const start = startOfDay(effectiveStartDate);
-    const end = endOfDay(effectiveEndDate);
+    const start = effectiveStartDate;
+    const end = effectiveEndDate;
     const spanMs = Math.max(1, end.getTime() - start.getTime() + 1);
     const previousEnd = new Date(start.getTime() - 1);
     const previousStart = new Date(previousEnd.getTime() - spanMs + 1);
@@ -1035,6 +1040,16 @@ export function Analysts() {
      RESUMO
   ===================================================== */
 
+  // Use response dates, including reviews for tickets opened before the period.
+  const csat = useMemo(() => summarizeSurveys(tickets.filter(ticket =>
+    isOfficialSupportAnalyst(ticket.owner) &&
+    (!selectedAnalyst || ticket.owner === selectedAnalyst) &&
+    (!selectedSquad || (ticket.ownerTeam ?? ticket.team) === selectedSquad) &&
+    (!selectedBusinessArea || ticket.businessArea === selectedBusinessArea) &&
+    (!selectedService || (ticket.serviceSecondLevel ?? ticket.service) === selectedService)
+  ), { start: effectiveStartDate, end: effectiveEndDate }),
+  [tickets, effectiveStartDate, effectiveEndDate, selectedAnalyst, selectedSquad, selectedBusinessArea, selectedService]);
+
   const summary = useMemo(() => {
     const openTickets =
       scopedTickets.filter(
@@ -1070,12 +1085,6 @@ export function Analysts() {
         resolvedTickets.length,
       attentionTickets:
         attentionTickets.length,
-      csatResponses: scopedTickets.filter((ticket) => ticket.satisfactionScore != null).length,
-      csatPositivePct: (() => {
-        const values=scopedTickets.map((ticket)=>ticket.satisfactionScore).filter((value): value is number => typeof value === "number");
-        return values.length ? Math.round(values.filter((value)=>value >= 4).length / values.length * 1000) / 10 : null;
-      })(),
-
       azureTasks: new Set(
         scopedTickets
           .map((ticket) => ticket.azureWorkItem?.id)
@@ -1777,6 +1786,7 @@ export function Analysts() {
         status={loading ? "loading" : "error"}
         data={tickets}
         error={error}
+        onRetry={() => retryTickets(n => n + 1)}
         loading={<ContentState kind="loading" title="Carregando analistas" minHeight={360} />}
       >
         {() => null}
@@ -2176,10 +2186,10 @@ export function Analysts() {
         />
         <MetricCard
           title="CSAT"
-          value={summary.csatPositivePct ?? 0}
-          description={summary.csatPositivePct == null ? "Sem avaliações no recorte" : `${summary.csatResponses} avaliação(ões) · notas 4–5`}
-          info={{ title:"CSAT", summary:"Percentual de avaliações positivas vinculadas aos tickets da equipe.", calculation:"Respostas com nota 4 ou 5 ÷ total de respostas válidas × 100.", source:"Pesquisa de Satisfação Movidesk", reference:"MovideskSurveyResponse → Ticket.movideskId", periodRule:"Respeita período, Squad, Analista, área e serviço selecionados." }}
-          onClick={()=>showTickets("Tickets com avaliação CSAT", scopedTickets.filter((ticket)=>ticket.satisfactionScore != null), "Pesquisa de Satisfação Movidesk")}
+          value={csat.percentage == null ? "—" : csat.percentage.toLocaleString("pt-BR") + "%"}
+          description={csat.percentage == null ? "Sem avaliações no recorte" : `${csat.measured} avaliação(ões) · notas 4–5`}
+          info={{ title:"CSAT", summary:"Percentual de avaliações positivas vinculadas aos tickets da equipe.", calculation:"Respostas com nota 4 ou 5 ÷ total de respostas válidas × 100.", source:"Pesquisa de Satisfação Movidesk", reference:"MovideskSurveyResponse → Ticket.movideskId", periodRule:"Considera cada resposta na data da avaliação, inclusive de chamados anteriores." }}
+          onClick={()=>showTickets("Tickets com avaliação CSAT", csat.tickets, "Pesquisa de Satisfação Movidesk")}
         />
       </KpiGrid>
 
@@ -2187,8 +2197,7 @@ export function Analysts() {
         <CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
           <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.25 }}>
             <Box>
-              <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Leitura rápida da carteira</Typography>
-              <Typography variant="caption" color="text.secondary">Sinais objetivos do recorte atual para orientar a atuação.</Typography>
+              <HubCardHeader compact title="Leitura rápida da carteira" subtitle="Sinais objetivos do recorte atual para orientar a atuação." />
             </Box>
             <Chip size="small" variant="outlined" label={selectedAnalyst ? selectedAnalyst : selectedSquad ? selectedSquad : "Equipe filtrada"} />
           </Stack>
@@ -2207,9 +2216,9 @@ export function Analysts() {
                 severity: summary.attentionTickets ? "error" : "success",
               },
               {
-                title: "Cobertura CSAT",
-                value: summary.csatResponses,
-                detail: summary.csatPositivePct == null ? "Sem avaliações no período" : `${summary.csatPositivePct.toLocaleString("pt-BR")}% positivas`,
+                title: "Avaliações CSAT",
+                value: csat.measured,
+                detail: csat.percentage == null ? "Sem avaliações no período" : `${csat.percentage.toLocaleString("pt-BR")}% positivas`,
                 severity: "default",
               },
               {
@@ -2234,8 +2243,7 @@ export function Analysts() {
           <CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
             <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.25 }}>
               <Box>
-                <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Equilíbrio de carteira</Typography>
-                <Typography variant="caption" color="text.secondary">Compara a distribuição dos tickets abertos entre os analistas do recorte atual.</Typography>
+                <HubCardHeader compact title="Equilíbrio de carteira" subtitle="Compara a distribuição dos tickets abertos entre os analistas do recorte atual." />
               </Box>
               <Chip
                 size="small"
@@ -2289,8 +2297,7 @@ export function Analysts() {
         <CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
           <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.25 }}>
             <Box>
-              <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Tendência operacional</Typography>
-              <Typography variant="caption" color="text.secondary">Compara o período selecionado com o período imediatamente anterior de mesma duração.</Typography>
+              <HubCardHeader compact title="Tendência operacional" subtitle="Compara o período selecionado com o período imediatamente anterior de mesma duração." />
             </Box>
             <Chip size="small" variant="outlined" label="Atual × período anterior" />
           </Stack>
@@ -2516,8 +2523,7 @@ export function Analysts() {
       <Card elevation={0} sx={{ mb: 2, border: "1px solid", borderColor: "divider", borderRadius: 2.25 }}>
         <CardContent>
           <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ justifyContent: "space-between", alignItems: { lg: "flex-start" } }}>
-            <Box><Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Produtividade por horas registradas</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: .35 }}>Compara a jornada prevista com os apontamentos reais de tempo do Movidesk. As horas são atribuídas ao autor de cada apontamento, independentemente do responsável atual do ticket.</Typography></Box>
+            <Box><HubCardHeader compact title="Produtividade por horas registradas" subtitle="Compara a jornada prevista com os apontamentos reais de tempo do Movidesk. As horas são atribuídas ao autor de cada apontamento, independentemente do responsável atual do ticket." /></Box>
             <Chip size="small" variant="outlined" label="Fonte: Movidesk" />
           </Stack>
           {timeProductivityError && <Alert severity="warning" sx={{ mt: 1.5 }}>{timeProductivityError}</Alert>}
@@ -3842,17 +3848,18 @@ export function Analysts() {
       ================================================ */}
 
       <DetailDrawer
+        ModalProps={{ keepMounted: true }}
         open={Boolean(drilldown) && !selectedTicket}
         onClose={() => setDrilldown(null)}
         title={drilldown?.title ?? "Atendimentos"}
         subtitle={drilldown?.subtitle}
         actions={drilldown && <>
-          <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise por analista"} /></Box>
           <Button size="small" onClick={() => navigate("/tickets")}>Ir para Tickets</Button>
         </>}
       >
-        {drilldown && <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
-          onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
+        {drilldown && <TicketDrilldownExplorer initialVisible={30} actions={filtered => <ExportTicketsButton tickets={filtered} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise por analista"} />}
+          key={drilldown.title} tickets={drilldown.tickets}
+          clickableRows onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
       </DetailDrawer>
 
       {/* ===============================================
@@ -3869,7 +3876,7 @@ export function Analysts() {
           )
         }
         title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
-        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
+        subtitle={separateProtocol(selectedTicket)}
       >
         <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
@@ -4784,7 +4791,7 @@ function MetricCard({
   onClick,
 }: {
   title: string;
-  value: number;
+  value: number | string;
   description: string;
   info: ProductivityInfoDefinition;
   severity?: "default" | "error" | "warning";
@@ -5207,32 +5214,6 @@ function formatHours(
   ).toFixed(1)} d`;
 }
 
-function formatDateForApi(
-  value:
-    Date
-): string {
-  const year =
-    value.getFullYear();
-
-  const month =
-    String(
-      value.getMonth() +
-      1
-    ).padStart(
-      2,
-      "0"
-    );
-
-  const day =
-    String(
-      value.getDate()
-    ).padStart(
-      2,
-      "0"
-    );
-
-  return `${year}-${month}-${day}`;
-}
 
 function namesLikelySamePerson(
   first: string | null | undefined,
@@ -5365,38 +5346,6 @@ function normalize(
 /* =====================================================
    PERÍODO
 ===================================================== */
-
-function startOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    0,
-    0,
-    0,
-    0
-  );
-
-  return result;
-}
-
-function endOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    23,
-    59,
-    59,
-    999
-  );
-
-  return result;
-}
 
 /* =====================================================
    TEMPO

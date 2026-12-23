@@ -35,14 +35,14 @@ export function ManagementOverview() {
     return () => { active = false; unsubscribe(); };
   }, []);
   const cohorts = useMemo(() => {
-    const start = new Date(effectiveStartDate); start.setHours(0, 0, 0, 0);
-    const end = new Date(effectiveEndDate); end.setHours(23, 59, 59, 999);
+    const start = effectiveStartDate;
+    const end = effectiveEndDate;
     return buildOperationalCohorts(rows, { start, end });
   }, [rows, effectiveStartDate, effectiveEndDate]);
   const sla = calculateTimestampSla(cohorts.resolved, "solution");
   const metrics = [
     { title: "Entradas no período", value: cohorts.entries.length, description: "Data de abertura no período selecionado", rows: cohorts.entries },
-    { title: "Resolvidos no período", value: cohorts.resolved.length, description: "Inclui entradas de meses anteriores; status resolvido ou fechado", rows: cohorts.resolved },
+    { title: "Resolvidos no período", value: cohorts.resolved.length, description: "Data de solução no período, inclusive de entradas anteriores", rows: cohorts.resolved },
     { title: "Backlog atual", value: cohorts.backlog.length, description: "Estoque ativo atual, independente do período", rows: cohorts.backlog },
     { title: "SLA de solução", value: sla.percentage === null ? "—" : `${sla.percentage}%`, description: `${sla.within} no prazo · ${sla.outside} fora · ${sla.unmeasured} sem medição`, rows: sla.measuredTickets },
   ];
@@ -59,9 +59,9 @@ export function ManagementOverview() {
       open={Boolean(detail)}
       onClose={() => setDetail(null)}
       title={detail?.title ?? "Atendimentos"}
-      actions={detail && <Box><ExportTicketsButton tickets={detail.rows} title={detail.title} /></Box>}
     >
-      {detail && <TicketDrilldownExplorer key={detail.title} tickets={detail.rows} emptyLabel="Nenhum ticket no recorte." />}
+      {detail && <TicketDrilldownExplorer initialVisible={30} actions={filtered => <ExportTicketsButton tickets={filtered} title={detail.title} />}
+          key={detail.title} tickets={detail.rows} emptyLabel="Nenhum ticket no recorte." />}
     </DetailDrawer>
   </Box>;
 }

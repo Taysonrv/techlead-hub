@@ -1,3 +1,5 @@
+import { HubCardHeader } from "../components/HubCardHeader";
+import { separateProtocol } from "../utils/drilldownRows";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
@@ -293,6 +295,7 @@ export function Attention() {
      CARREGAMENTO
   ===================================================== */
 
+  const [retryCount, retryTickets] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     loadRequestRef.current?.abort();
@@ -304,13 +307,13 @@ export function Attention() {
       refreshing = true;
       try {
         if (initial) setLoading(true);
-        setError(null);
+        if (initial) setError(null);
         const response = await api.get<Ticket[]>("/dashboard/pending-tickets", { signal: controller.signal });
         if (!response.data.every(ticket => Array.isArray(ticket.riskEvidence))) {
           if (!controller.signal.aborted) setError("Atualize o backend do Hub para consultar as regras de riscos desta versão.");
           return;
         }
-        if (!controller.signal.aborted) setTickets(response.data);
+        if (!controller.signal.aborted) { setTickets(response.data); setError(null); }
       } catch (err) {
         if (controller.signal.aborted) return;
         console.error("Erro ao carregar pontos de atenção:", err);
@@ -323,9 +326,11 @@ export function Attention() {
 
     void loadTickets(true);
     const unsubscribe = subscribeTicketSnapshotRefresh(() => { void loadTickets(); });
-    api.get<RecurrenceResponse>("/known-problems/candidates").then(r => setRecurrence(r.data)).catch(() => setRecurrence(null));
+    api.get<RecurrenceResponse>("/known-problems/candidates", { signal: controller.signal })
+      .then(r => { if (!controller.signal.aborted) setRecurrence(r.data); })
+      .catch(() => { if (!controller.signal.aborted) setRecurrence(null); });
     return () => { unsubscribe(); controller.abort(); };
-  }, []);
+  }, [retryCount]);
 
   /* =====================================================
      PERÍODO GLOBAL
@@ -333,10 +338,10 @@ export function Attention() {
 
   const periodTickets = useMemo(() => {
     const start =
-      startOfDay(effectiveStartDate);
+      effectiveStartDate;
 
     const end =
-      endOfDay(effectiveEndDate);
+      effectiveEndDate;
 
     return tickets.filter((ticket) => {
       const created =
@@ -614,6 +619,7 @@ export function Attention() {
         status={loading ? "loading" : "error"}
         data={tickets}
         error={error}
+        onRetry={() => retryTickets(n => n + 1)}
         loading={<ContentState kind="loading" title="Carregando pontos de atenção" minHeight={360} />}
       >
         {() => null}
@@ -1258,13 +1264,11 @@ export function Attention() {
                         </Tooltip>
                       </Stack>
 
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                      >
-                        {ticket.protocol ??
-                          "Sem protocolo"}
-                      </Typography>
+                      {separateProtocol(ticket) && (
+                        <Typography variant="caption" color="text.secondary">
+                          {separateProtocol(ticket)}
+                        </Typography>
+                      )}
                     </TableCell>
 
                     <TableCell>
@@ -1416,8 +1420,7 @@ export function Attention() {
           <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ alignItems: { md: "center" }, justifyContent: "space-between", mb: 2 }}>
             <Box>
               <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 750, letterSpacing: 1 }}>INTELIGÊNCIA OPERACIONAL · CARTEIRA DE CLIENTES</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 850, letterSpacing: "-.02em" }}>Solicitações de baixa e cancelamento</Typography>
-              <Typography variant="body2" color="text.secondary">Identifique pedidos de encerramento e acompanhe pendências por equipe responsável.</Typography>
+              <HubCardHeader compact title="Solicitações de baixa e cancelamento" subtitle="Identifique pedidos de encerramento e acompanhe pendências por equipe responsável." />
             </Box>
             <Button variant="contained" disabled={closureBusy} onClick={() => void loadClosureAudit()} sx={{ flexShrink: 0, minHeight: 40 }}>
               {closureBusy ? "Analisando..." : "Atualizar análise"}
@@ -1428,6 +1431,8 @@ export function Attention() {
               <InputLabel>Cliente da carteira</InputLabel>
               <Select disabled={closureBusy} value={closureClient} label="Cliente da carteira" onChange={(event) => { setClosureError(null); setClosureClient(event.target.value); setClosureAudit(null); setClosureMetric(null); setSelectedClosure(null); }}>
                 <MenuItem value="__all__">Toda a carteira SIMER</MenuItem>
+                {closureClient !== "__all__" && !closureClients.includes(closureClient) &&
+                  <MenuItem value={closureClient} disabled>{closureClient}</MenuItem>}
                 {closureClients.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
               </Select>
             </FormControl>
@@ -1532,10 +1537,7 @@ export function Attention() {
           <CardContent sx={{ py: 1.5, "&:last-child": { pb: 1.5 } }}>
             <Stack direction={{ xs:"column", md:"row" }} spacing={1} sx={{ justifyContent:"space-between", alignItems:{md:"center"} }}>
               <Box>
-                <Typography sx={{ fontWeight: 850 }}>Sinais de recorrência operacional</Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {recurrence.summary.high} alta(s) · {recurrence.summary.rising} em crescimento · {recurrence.summary.multiClient} atingindo múltiplos clientes · {recurrence.summary.anomalies} anomalia(s)
-                </Typography>
+                <HubCardHeader compact title="Sinais de recorrência operacional" subtitle={<>{recurrence.summary.high} alta(s) · {recurrence.summary.rising} em crescimento · {recurrence.summary.multiClient} atingindo múltiplos clientes · {recurrence.summary.anomalies} anomalia(s)</>} />
               </Box>
               <Button size="small" variant="outlined" onClick={() => navigate("/problemas-conhecidos")}>Revisar recorrências</Button>
             </Stack>
@@ -1624,7 +1626,7 @@ export function Attention() {
           )
         }
         title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
-        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
+        subtitle={separateProtocol(selectedTicket)}
       >
         <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
@@ -2660,38 +2662,6 @@ function getOfficialRuleLabel(ticket: AttentionTicket) {
 /* =====================================================
    PERÍODO
 ===================================================== */
-
-function startOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    0,
-    0,
-    0,
-    0
-  );
-
-  return result;
-}
-
-function endOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    23,
-    59,
-    59,
-    999
-  );
-
-  return result;
-}
 
 /* =====================================================
    IDADE / TEMPO / DATA

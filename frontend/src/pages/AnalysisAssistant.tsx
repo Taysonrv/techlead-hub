@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Box, Button, Card, CardContent, CircularProgress, Divider, Stack, TextField, Typography } from "@mui/material";
 import { ContentCopyOutlined, OpenInNewOutlined, SearchOutlined } from "@mui/icons-material";
@@ -161,7 +162,7 @@ export function AnalysisAssistant() {
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "minmax(0,1fr) minmax(0,1fr)" }, gap: 2 }}>
       <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
         <CardContent>
-          <Typography sx={{ fontWeight: 850, mb: 1.5 }}>Evidências e validações</Typography>
+          <HubCardHeader title="Evidências e validações" compact />
           <Stack spacing={2}>
             {questions.map((question) =>
               <TextField key={question.key} label={question.title} helperText={question.hint} fullWidth multiline minRows={question.key === "problem" ? 4 : 2}

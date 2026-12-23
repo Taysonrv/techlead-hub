@@ -1,3 +1,4 @@
+import { HubCardHeader } from "./HubCardHeader";
 import { CorrectionTaskTable, type CorrectionTableRow } from "./CorrectionTaskTable";
 import { DetailDrawer } from "./DetailDrawer";
 import { KpiGrid } from "./KpiGrid";
@@ -94,15 +95,8 @@ function InfoButton({ title, description }: { title: string; description: string
 }
 
 function CardHeading({ title, subtitle, info }: { title: string; subtitle?: string; info: string }) {
-  return (
-    <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1 }}>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 850, fontSize: ".98rem" }}>{title}</Typography>
-        {subtitle && <Typography variant="caption" color="text.secondary">{subtitle}</Typography>}
-      </Box>
-      <InfoButton title={title} description={info} />
-    </Box>
-  );
+  return <HubCardHeader title={title} compact subtitle={subtitle}
+    tools={<InfoButton title={title} description={info} />} />;
 }
 
 type Row = CorrectionTableRow & {

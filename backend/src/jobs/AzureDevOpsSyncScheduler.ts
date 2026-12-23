@@ -64,7 +64,15 @@ type AdvisoryLockRow = {
   acquired: boolean;
 };
 
+import { liveInterval,onLiveStart } from "./ImplementationLive";
+
 export class AzureDevOpsSyncScheduler {
+  private unsubscribe?:()=>void;
+  private due=0;
+  private intervalMs(){
+    return liveInterval(this.intervalMinutes*60_000,process.env.AZURE_SYNC_INTERVAL_MINUTES);
+  }
+
   private timer:
     NodeJS.Timeout | null =
     null;
@@ -159,6 +167,11 @@ export class AzureDevOpsSyncScheduler {
       `[azure-sync] Scheduler automático habilitado: incremental a cada ${this.intervalMinutes} minuto(s), overlap de ${this.overlapMinutes} minuto(s).`,
     );
 
+    this.unsubscribe=onLiveStart(()=>{
+      if(!this.timer || this.due<=Date.now()+this.intervalMs())return;
+      clearTimeout(this.timer);
+      this.scheduleNext(this.intervalMs());
+    });
     this.scheduleNext(
       this.initialDelaySeconds *
         1000,
@@ -166,6 +179,7 @@ export class AzureDevOpsSyncScheduler {
   }
 
   public stop(): void {
+    this.unsubscribe?.();
     this.stopped =
       true;
 
@@ -200,6 +214,7 @@ export class AzureDevOpsSyncScheduler {
       return;
     }
 
+    this.due=Date.now()+delayMs;
     this.timer =
       setTimeout(
         () => {
@@ -224,8 +239,7 @@ export class AzureDevOpsSyncScheduler {
       await this.execute();
     } finally {
       this.scheduleNext(
-        this.intervalMinutes *
-          60_000,
+        this.intervalMs(),
       );
     }
   }

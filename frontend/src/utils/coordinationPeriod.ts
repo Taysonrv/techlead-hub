@@ -104,3 +104,12 @@ export function groupCoordinationTimeline<T>(
   }
   return { grain, buckets: buckets.some(bucket => bucket.items.length) ? buckets : [] };
 }
+
+/** The Movidesk business date is independent of the workstation time zone. */
+export function brasiliaDateKey(date: Date) {
+  return dayKey(date.getTime() - brasiliaOffsetMs);
+}
+
+export function validOperationalRange(range: CoordinationRange, today: string) {
+  return coordinationRangeDays(range) > 0 && range.endDate <= today;
+}

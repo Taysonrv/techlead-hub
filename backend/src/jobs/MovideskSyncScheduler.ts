@@ -4,6 +4,8 @@ import { MovideskService } from "../services/MovideskService";
 import { MOVIDESK_RECONCILIATION_DAYS, movideskSyncIntervalMinutes } from "../domain/MovideskSyncPolicy";
 import { clearMovideskApiPriority, releaseMovideskApi, requestMovideskApiPriority, tryAcquireMovideskApi } from "./MovideskSyncCoordinator";
 
+import { liveInterval,onLiveStart } from "./ImplementationLive";
+
 const DEFAULT_INITIAL_DELAY_SECONDS = 5;
 
 export function movideskNextCycleDelay(intervalMs: number, elapsedMs: number) {
@@ -16,6 +18,11 @@ export class MovideskSyncScheduler {
   private running = false;
   private stopped = false;
 
+  private unsubscribe?:()=>void;
+  private due=0;
+  private intervalMs(){
+    return liveInterval(this.intervalMinutes()*60_000,process.env.MOVIDESK_SYNC_INTERVAL_MINUTES);
+  }
   private enabled() {
     const raw = process.env.MOVIDESK_SYNC_SCHEDULER_ENABLED?.trim().toLowerCase();
     if (raw && ["0","false","no","nao","não","off"].includes(raw)) return false;
@@ -34,10 +41,16 @@ export class MovideskSyncScheduler {
     if (this.timer) return;
     this.stopped = false;
     console.log(`[movidesk-sync] Scheduler habilitado: primeira reconciliação em ${DEFAULT_INITIAL_DELAY_SECONDS}s; depois atualização a cada ${this.intervalMinutes()} minuto(s).`);
+    this.unsubscribe=onLiveStart(()=>{
+      if(!this.timer || this.due<=Date.now()+this.intervalMs())return;
+      clearTimeout(this.timer);
+      this.schedule(this.intervalMs());
+    });
     this.schedule(DEFAULT_INITIAL_DELAY_SECONDS * 1000);
   }
 
   stop() {
+    this.unsubscribe?.();
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -46,6 +59,7 @@ export class MovideskSyncScheduler {
 
   private schedule(delay: number) {
     if (this.stopped || !this.enabled()) return;
+    this.due=Date.now()+delay;
     this.timer = setTimeout(() => { this.timer = null; void this.runAndReschedule(); }, delay);
     this.timer.unref();
   }
@@ -55,7 +69,7 @@ export class MovideskSyncScheduler {
     let nextDelay: number | null = null;
     try { nextDelay = await this.execute(); }
     finally {
-      const delay = nextDelay ?? movideskNextCycleDelay(this.intervalMinutes() * 60_000, Date.now() - started);
+      const delay = nextDelay ?? movideskNextCycleDelay(this.intervalMs(), Date.now() - started);
       if (!this.stopped) console.log(`[movidesk-sync] Próxima tentativa em ${Math.ceil(delay / 1000)}s.`);
       this.schedule(delay);
     }

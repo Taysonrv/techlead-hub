@@ -1,3 +1,4 @@
+import { HubCardHeader } from "./HubCardHeader";
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { api, getApiErrorMessage } from "../services/api";
@@ -62,7 +63,7 @@ export function LeadershipOkrPanel() {
   const withoutOwner = items.filter(item => !item.owner.trim());
   return <Stack spacing={2}>
     <Card variant="outlined"><CardContent>
-      <Typography variant="h6" sx={{ fontWeight: 850 }}>OKRs · Qualidade e melhoria contínua</Typography>
+      <HubCardHeader title="OKRs · Qualidade e melhoria contínua" compact />
       <Typography variant="body2" color="text.secondary">Objetivo: tornar o Suporte mais resolutivo, previsível e autônomo. Prazo: 31/12/2026. Os quatro entregáveis apresentados somam 18 pontos de peso; o progresso abaixo é documental, não uma nota oficial do OKR.</Typography>
       {loaded && <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", mt: 1.5 }}>
         <Chip color="primary" label={items.length + " registros de acompanhamento"} />

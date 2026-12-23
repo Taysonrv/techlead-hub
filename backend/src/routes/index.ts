@@ -1,3 +1,4 @@
+import { implementationRoutes, implementationBoundary } from "./implementation.routes";
 import { prisma } from "../database/prisma";
 import {
   Router,
@@ -119,6 +120,8 @@ routes.use(
   authMiddleware,
 );
 
+routes.use("/api/implementation", implementationRoutes);
+routes.use("/api", implementationBoundary);
 routes.use("/api/global", globalRoutes);
 routes.use("/api/knowledge", knowledgeRoutes);
 routes.use("/api/system-settings", systemSettingsRoutes);

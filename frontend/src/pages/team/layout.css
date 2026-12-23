@@ -1,0 +1,37 @@
+/* Keep global navigation below the presentation while allowing MUI drawers and menus above it. */
+body:has(.team-show) #root { isolation: isolate; }
+@media print {
+  body:has(.team-results) { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body:has(.team-results) :is(#root, #root div, main):has(.team-results) {
+    display: block !important; width: 100% !important; max-width: none !important;
+    padding: 0 !important; height: auto !important; overflow: visible !important;
+  }
+  body:has(.team-results) :is(main, div:has(> main), .techlead-page-surface) > :not(:has(.team-results), .team-results),
+  .team-results .team-controls, .team-results .MuiIconButton-root { display: none !important; }
+  .team-results .MuiCard-root { contain: none !important; overflow: visible !important; break-inside: avoid; }
+  .team-results .MuiTableContainer-root { overflow: visible !important; }
+  .team-results table { min-width: 0 !important; }
+  .team-results :is(th, td) { min-width: 0 !important; font-size: 9pt; padding: 3px !important; }
+  .team-results tr { break-inside: avoid; }
+  .team-results h6 { break-after: avoid; }
+  .team-results { display: block !important; }
+  .team-results > section { display: block !important; }
+  .team-results > section:nth-of-type(n+3) { break-before: page; page-break-before: always; }
+  .team-results :is(.MuiCardContent-root,.MuiCardContent-root:last-child) { padding: 10px !important; }
+  .team-results .MuiButton-root { min-height: 20px !important; padding: 3px 6px !important; }
+  .team-results .MuiAutocomplete-root { display: none !important; }
+  .team-results .MuiCard-root, .team-results .MuiPaper-root { box-shadow: none !important; }
+  .team-results #team-results-deliveries > .MuiCard-root { break-inside: auto; }
+  .team-results [data-kpi-grid] { gap: 8px !important; }
+  .team-results [data-kpi-grid] > .MuiCard-root { height: auto !important; min-height: 95px !important; }
+  .team-results :is(#team-results-trend, #team-results-actions, #team-results-comparison, [data-kpi-grid]) { break-inside: avoid; }
+  .team-results :is(#team-results-response-sla, #team-results-solution-sla, #team-results-csat-detail) .MuiButton-root {
+    font-size: 10pt; line-height: 1.25;
+  }
+  .team-results :is(#team-results-response-sla, #team-results-solution-sla, #team-results-csat-detail) .MuiButton-root:first-child {
+    font-size: 18pt;
+  }
+  .team-results :is(#team-results-status, #team-results-by-type) .recharts-responsive-container > div {
+    display: grid !important; place-content: center; width: 100% !important; height: 100% !important;
+  }
+}
