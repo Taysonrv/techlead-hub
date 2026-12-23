@@ -1,3 +1,7 @@
+import { separateProtocol } from "../utils/drilldownRows";
+import { useAnalysisPortfolio } from "../components/AnalysisPortfolio";
+import { api, getApiErrorMessage } from "../services/api";
+import { subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer, type TicketDrilldownFilters } from "../components/TicketDrilldownExplorer";
 import { ClientDeliveryInsights } from "../components/ClientDeliveryInsights";
@@ -8,6 +12,9 @@ import { clientDateBounds } from "../utils/clientPeriods";
 import { formatCoordinationRange } from "../utils/coordinationPeriod";
 import { useClientPeriods } from "../hooks/useClientPeriods";
 import { KpiGrid } from "../components/KpiGrid";
+import { useAuth } from "../context/AuthContext";
+import { useSearchParams } from "react-router-dom";
+import { remember, variation } from "../utils/workspaceTools";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -37,6 +44,7 @@ import {
 } from "@mui/material";
 
 import {
+  AccessTimeOutlined,
   PictureAsPdfOutlined,
   ExpandMoreOutlined,
 } from "@mui/icons-material";
@@ -46,7 +54,7 @@ import { useNavigate } from "react-router-dom";
 import { useTicketSnapshot } from "../hooks/useTicketSnapshot";
 import { calculateTimestampSla } from "../utils/timestampSla";
 import { isOperationallyOpen } from "../utils/operationalMetrics";
-import { PageHeader } from "../components/PageHeader";
+import "./ClientsHeader.css";
 import { ContentState } from "../components/ContentState";
 import { AsyncState } from "../components/AsyncState";
 import { StatusPill } from "../components/StatusPill";
@@ -181,12 +189,54 @@ const PIE_COLORS = [
    COMPONENTE PRINCIPAL
 ========================================================= */
 
+type ClientSource = ReturnType<typeof useAnalysisPortfolio>;
+type ClientSnapshot = Pick<ReturnType<typeof useTicketSnapshot<Ticket>>, "data"|"loading"|"error"|"updatedAt"|"refresh">;
 export function Clients() {
+  const source = useAnalysisPortfolio();
+  return source.scoped ? <ProjectClients key={source.key} source={source}/> : <ProductionClients key={source.key} source={source}/>;
+}
+
+function ProductionClients({source}:{source:ClientSource}) {
+  const snapshot=useTicketSnapshot<Ticket>();
+  return <ClientView source={source} snapshot={snapshot}/>;
+}
+
+function ProjectClients({source}:{source:ClientSource}) {
+  const [revision,reload]=useState(0);
+  const [state,setState]=useState<Omit<ClientSnapshot,"refresh">&{clients:string[]}>({
+    data:null,loading:true,error:null,updatedAt:null,clients:[],
+  });
+  useEffect(()=>{
+    const controller=new AbortController();
+    const {signal}=controller;
+    setState(prev=>({...prev,loading:true,error:null}));
+    void api.get<{clients:string[];tickets:Ticket[];surveysAvailable:boolean}>(source.endpoint+"/clients",{signal,timeout:60000})
+      .then(({data})=>{
+        if(signal.aborted)return;
+        if(!Array.isArray(data.clients)||!Array.isArray(data.tickets)) throw new Error("Resposta de carteira inválida.");
+        setState({clients:data.clients,data:data.tickets,loading:false,
+          error:data.surveysAvailable===false?"Pesquisas de satisfação indisponíveis nesta instalação. Os demais indicadores estão disponíveis.":null,
+          updatedAt:new Date()});
+      }).catch(error=>{
+        if(!signal.aborted)setState({clients:[],data:null,loading:false,updatedAt:null,
+          error:getApiErrorMessage(error,"Não foi possível consultar a carteira.")});
+      });
+    return ()=>controller.abort();
+  },[source.endpoint,revision]);
+  useEffect(()=>subscribeTicketSnapshotRefresh(()=>reload(n=>n+1)),[]);
+  return <ClientView source={source} projects={state.clients} snapshot={{...state,refresh:()=>reload(n=>n+1)}}/>;
+}
+
+function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:ClientSnapshot;projects?:string[]}) {
+  const { user } = useAuth();
+  const [queryParams] = useSearchParams();
+  const requestedClient=queryParams.get("cliente")??"";
+  const initialClient=projects && !projects.includes(requestedClient) ? "" : requestedClient;
   const [clientsPage, setClientsPage] = useState(0);
   const navigate = useNavigate();
   const [exportingPresentation, setExportingPresentation] = useState(false);
 
-  const { data, loading, error, updatedAt, refresh } = useTicketSnapshot<Ticket>();
+  const { data, loading, error, updatedAt, refresh } = snapshot;
   const tickets = useMemo(() => data ?? [], [data]);
   const [printError, setPrintError] = useState<string | null>(null);
 
@@ -195,7 +245,12 @@ export function Clients() {
   const [
     selectedClient,
     setSelectedClient,
-  ] = useState("");
+  ] = useState(initialClient);
+  useEffect(() => { setSelectedClient(initialClient); }, [initialClient]);
+  useEffect(() => {
+    if (selectedClient && tickets.some(t => t.client === selectedClient && t.isWithSimer))
+      remember(user?.id, selectedClient, "/clientes?carteira=" + (source.phase==="implementation"?"implantacao":"producao") + "&cliente=" + encodeURIComponent(selectedClient));
+  }, [selectedClient, user?.id, tickets,source.phase]);
 
   const [
     category,
@@ -206,7 +261,8 @@ export function Clients() {
   const [owner, setOwner] = useState("");
   const [executiveArea, setExecutiveArea] = useState("");
   const [businessArea, setBusinessArea] = useState("");
-  const [advancedFiltersOpen,setAdvancedFiltersOpen]=useState(false);
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
+  const activeFilterCount = [category, status, owner, businessArea, executiveArea].filter(Boolean).length;
 
   /* Drill-down */
 
@@ -261,6 +317,7 @@ export function Clients() {
   ======================================================= */
 
   const clientOptions = useMemo(() => {
+    if (projects) return projects;
     return Array.from(
       new Set(
         tickets.filter((ticket) => ticket.isWithSimer === true)
@@ -283,7 +340,7 @@ export function Clients() {
         "pt-BR"
       )
     );
-  }, [tickets]);
+  }, [tickets,projects]);
 
   /* =======================================================
      FILTRO CLIENTE
@@ -383,6 +440,17 @@ export function Clients() {
   const openedFor = (key: string) => analysisFor(key).opened.currentTickets;
   const generalAnalysis = byRange(periods.general);
   const scopedTickets = generalAnalysis.opened.currentTickets;
+  const repeated = useMemo(() => {
+    const groups = new Map<string, Ticket[]>();
+    for (const ticket of scopedTickets) {
+      const title = normalize(ticket.subject).replace(/\s+/g, " ").trim();
+      if (!title || !ticket.client) continue;
+      const key = JSON.stringify([ticket.client, title]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(ticket);
+    }
+    return [...groups.values()].filter(g => g.length > 1).sort((a, b) => b.length - a.length);
+  }, [scopedTickets]);
   const generalBounds = clientDateBounds(periods.general);
   const tableTickets = openedFor("client-table");
   const tableRange = periods.rangeFor("client-table");
@@ -856,79 +924,79 @@ export function Clients() {
 
       {error && <Alert severity="warning" sx={{ mb: 2 }} action={<Button onClick={refresh} disabled={loading}>Tentar novamente</Button>}>{error}</Alert>}
       {printError && <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setPrintError(null)}>{printError}</Alert>}
-      {updatedAt && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
-        Dados consultados em {updatedAt.toLocaleString("pt-BR")}
-      </Typography>}
-      <Stack direction="row" spacing={2} sx={{ alignItems: "center", mb: 2.5, flexWrap: "wrap" }}>
-        {selectedClient && (
-          <Avatar variant="rounded" sx={{ width: 64, height: 64, bgcolor: aliareColors.greenDark, color: "white", fontSize: "1.1rem", fontWeight: 900, boxShadow: "0 10px 28px rgba(0,91,73,.22)" }}>
-            {clientInitials(selectedClient)}
-          </Avatar>
-        )}
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <PageHeader
-            eyebrow="Carteira"
-            title={selectedClient || "Clientes"}
-            description={selectedClient ? "Painel executivo do cliente: atendimento, SLA, demanda e desenvolvimento" : "Resultados da carteira, qualidade do atendimento e acompanhamento do desenvolvimento"}
-            meta={<>{scopedTickets.length} abertura(s) no período geral · {formatCoordinationRange(periods.general)}</>}
-            action={<Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ alignItems: { md: "center" } }}>
-              {periods.generalControl}
-              <Button className="client-print-hidden" onClick={() => navigate("/tickets?carteira=implantacao")}>Consultar implantação</Button>
-              <Button className="client-print-hidden" variant="contained" startIcon={<PictureAsPdfOutlined />}
-                disabled={exportingPresentation || tickets.length === 0} onClick={() => void exportClientPresentation()}>
-                {exportingPresentation ? "Gerando PDF..." : "Exportar PDF"}
-              </Button>
-            </Stack>}
-          />
-        </Box>
-      </Stack>
-
-
-      {/* Seleção rápida do cliente; critérios adicionais permanecem disponíveis sem ocupar a tela. */}
-      <Card className="client-print-hidden" elevation={0} sx={{border:"1px solid",borderColor:"divider",borderRadius:2.5,mb:2}}>
-        <CardContent sx={{px:{xs:2,md:2.5},py:1.75,"&:last-child":{pb:1.75}}}>
-          <Box sx={{
-            display:"grid",
-            gridTemplateColumns:{
-              xs:"minmax(0,1fr)",
-              md:"minmax(240px, .85fr) minmax(0, 1.15fr)",
-              xl:"minmax(260px, .8fr) minmax(0, 1.2fr)"
-            },
-            gap:{xs:1.4,md:1.7},alignItems:"end",minWidth:0
-          }}>
-            <Box sx={{minWidth:0,width:"100%",maxWidth:{xs:"100%",xl:620}}}>
-              <Autocomplete
-                id="clients-client-selector"
-                fullWidth size="small" options={clientOptions}
-                value={selectedClient||null}
-                onChange={(_,value)=>setSelectedClient(value??"")}
-                noOptionsText="Nenhum cliente da carteira encontrado"
-                clearText="Limpar cliente"
-                openText="Mostrar clientes"
-                closeText="Fechar clientes"
-                slotProps={{paper:{sx:{maxWidth:"min(94vw,640px)","& .MuiAutocomplete-option":{whiteSpace:"normal",overflowWrap:"anywhere"}}}}}
-                renderInput={params=><TextField {...params}
-                  label="Cliente em produção" placeholder="Pesquise ou selecione um cliente"/>}
-              />
+      <Box component="header" className="clients-header" aria-labelledby="clients-title">
+        <Box className="clients-header-summary">
+          <Stack direction="row" sx={{ minWidth: 0, alignItems: "center", gap: 1.5 }}>
+            {selectedClient && (
+              <Avatar variant="rounded" aria-hidden="true" sx={{ width: 44, height: 44, bgcolor: aliareColors.greenDark, color: "white", fontSize: ".9rem", fontWeight: 800 }}>
+                {clientInitials(selectedClient)}
+              </Avatar>
+            )}
+            <Box sx={{ minWidth: 0 }}>
+              <Stack direction="row" sx={{ alignItems: "center", gap: 1.25, flexWrap: "wrap" }}>
+                <Typography component="h1" id="clients-title" sx={{
+                  fontSize: { xs: "1.4rem", sm: "1.75rem" }, fontWeight: 800, lineHeight: 1.15,
+                  letterSpacing: "-.025em", overflowWrap: "anywhere",
+                }}>
+                  {selectedClient || "Clientes"}
+                </Typography>
+                <Box component="span" className="clients-portfolio">{source.label}</Box>
+              </Stack>
+              <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", columnGap: 1.75, rowGap: .5, mt: .75, color: "text.secondary" }}>
+                <Typography variant="caption">
+                  {scopedTickets.length.toLocaleString("pt-BR")} {scopedTickets.length === 1 ? "abertura" : "aberturas"} no período
+                  <Box component="span" sx={{ display: "none", displayPrint: "inline" }}> · {formatCoordinationRange(periods.general)}</Box>
+                </Typography>
+                {updatedAt && (
+                  <Typography component="time" dateTime={updatedAt.toISOString()} variant="caption" sx={{ display: "inline-flex", alignItems: "center", gap: .5 }}>
+                    <AccessTimeOutlined sx={{ fontSize: 14 }} />
+                    Consulta em {updatedAt.toLocaleDateString("pt-BR")} às {updatedAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                  </Typography>
+                )}
+              </Stack>
             </Box>
-            <Stack direction="row" sx={{alignItems:"center",justifyContent:"flex-end",gap:1,flexWrap:"wrap",pb:{xs:0,md:.25}}}>
-              <Button size="small" variant={advancedFiltersOpen?"contained":"outlined"}
-                onClick={()=>setAdvancedFiltersOpen(value=>!value)}
-                endIcon={<ExpandMoreOutlined sx={{transform:advancedFiltersOpen?"rotate(180deg)":"none",transition:"transform .2s"}}/>}
-                aria-expanded={advancedFiltersOpen} aria-controls="clients-advanced-filters"
-                sx={{textTransform:"none",fontWeight:700,minHeight:40}}>
-                {advancedFiltersOpen?"Ocultar filtros":"Mais filtros"}
-                {[category,status,owner,businessArea,executiveArea].filter(Boolean).length>0
-                  ? " ("+[category,status,owner,businessArea,executiveArea].filter(Boolean).length+" ativos)" : ""}
-              </Button>
-              {(selectedClient||category||status||owner||businessArea||executiveArea)&&
-                <Button size="small" variant="text" onClick={clearFilters} sx={{textTransform:"none",minHeight:40}}>Limpar filtros da carteira</Button>}
-            </Stack>
+          </Stack>
+
+          <Box className="clients-header-actions client-print-hidden">
+            {source.switchable ? source.picker : !source.dedicated && <Button className="client-print-hidden" variant="outlined" onClick={() => navigate("/tickets?carteira=implantacao")}>
+              Consultar implantação
+            </Button>}
+            <Button className="client-print-hidden" variant="contained" startIcon={<PictureAsPdfOutlined />}
+              disabled={exportingPresentation || tickets.length === 0} onClick={() => void exportClientPresentation()}>
+              {exportingPresentation ? "Gerando PDF..." : "Exportar PDF"}
+            </Button>
           </Box>
-          <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:.7,ml:.35}}>
-            {selectedClient?"Exibindo somente os atendimentos de "+selectedClient:"Carteira em produção. Selecione um cliente para consultar seus resultados."}
-          </Typography>
-          {!advancedFiltersOpen&&[category,status,owner,businessArea,executiveArea].some(Boolean)&&
+        </Box>
+
+        <Box className="clients-header-filters client-print-hidden">
+          <Box className="clients-header-toolbar">
+            <Autocomplete
+              id="clients-client-selector"
+              fullWidth size="small" options={clientOptions}
+              value={selectedClient || null}
+              onChange={(_, value) => setSelectedClient(value ?? "")}
+              noOptionsText="Nenhum cliente da carteira encontrado"
+              clearText="Limpar cliente"
+              openText="Mostrar clientes"
+              closeText="Fechar clientes"
+              slotProps={{ paper: { sx: { maxWidth: "min(94vw,640px)", "& .MuiAutocomplete-option": { whiteSpace: "normal", overflowWrap: "anywhere" } } } }}
+              renderInput={params => <TextField {...params} label={source.phase==="implementation"?"Cliente em implantação":"Cliente em produção"} placeholder="Pesquise ou selecione um cliente" />}
+            />
+            {periods.generalControl}
+            <Box className="clients-filter-actions">
+              <Button size="small" variant={advancedFiltersOpen ? "contained" : "outlined"}
+                onClick={() => setAdvancedFiltersOpen(value => !value)}
+                endIcon={<ExpandMoreOutlined sx={{ transform: advancedFiltersOpen ? "rotate(180deg)" : "none", transition: "transform .2s" }} />}
+                aria-expanded={advancedFiltersOpen} aria-controls="clients-advanced-filters">
+                {advancedFiltersOpen ? "Ocultar filtros" : "Mais filtros"}
+                {activeFilterCount > 0 && ` (${activeFilterCount})`}
+              </Button>
+              {(selectedClient || activeFilterCount > 0) && (
+                <Button variant="text" onClick={clearFilters} aria-label="Limpar filtros da carteira">Limpar filtros</Button>
+              )}
+            </Box>
+          </Box>
+          {!advancedFiltersOpen && activeFilterCount > 0 &&
             <Stack direction="row" sx={{gap:.5,flexWrap:"wrap",mt:1}}>
               {[
                 ["Categoria",category,()=>setCategory("")],
@@ -938,7 +1006,7 @@ export function Clients() {
                 ["Frente",executiveArea,()=>setExecutiveArea("")],
               ].filter(([,value])=>Boolean(value)).map(([label,value,reset])=>
                 <Chip key={String(label)} size="small" variant="outlined" label={String(label)+": "+String(value)}
-                  onDelete={reset as ()=>void} sx={{maxWidth:320}}/>)}
+                  onDelete={reset as ()=>void} sx={{maxWidth:"min(320px, 100%)"}}/>)}
             </Stack>}
           <Collapse in={advancedFiltersOpen} unmountOnExit>
             <Box id="clients-advanced-filters"
@@ -971,9 +1039,16 @@ export function Clients() {
               </Box>
             </Box>
           </Collapse>
-        </CardContent>
-      </Card>
+        </Box>
+      </Box>
 
+      <Box sx={{ mb: 1.5, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>Demanda e recorrência · período geral</Typography>
+        <Typography variant="body2">{scopedTickets.length} aberturas · {generalAnalysis.opened.previous} no período anterior equivalente · {variation(scopedTickets.length, generalAnalysis.opened.previous)}</Typography>
+        <Typography variant="caption" color="text.secondary">{repeated.length ? "Assuntos repetidos no mesmo cliente. Selecione para conferir os atendimentos." : "Sem assuntos repetidos no mesmo cliente neste recorte."}</Typography>
+        {repeated.slice(0, 5).map(group => <Box key={group[0].movideskId}><Button size="small" sx={{ textAlign: "left" }}
+          onClick={() => showTickets("Assunto recorrente", group, group[0].client ?? "")}>{group.length}× · {group[0].client} · {group[0].subject}</Button></Box>)}
+      </Box>
       <ClientMeetingInsights analysisFor={analysisFor} periods={periods} selectedClient={selectedClient} inspect={inspectCard} />
 
       <ClientDeliveryInsights tickets={clientOperationalTickets} periods={periods} start={generalBounds.start} end={generalBounds.end}
@@ -1675,7 +1750,7 @@ export function Clients() {
           <Chip size="small" variant="outlined" label={drilldown.tickets.filter(ticket => /bug/i.test(ticket.category ?? "")).length + " bug(s)"} />
           <Chip size="small" variant="outlined" label={drilldown.tickets.filter(ticket => ticket.taskNumber || ticket.azureWorkItem).length + " com Task"} />
         </>}
-        footer={<Button size="small" fullWidth variant="outlined" onClick={() => navigate("/tickets")}>Abrir central de Tickets</Button>}
+        footer={<Button size="small" fullWidth variant="outlined" onClick={() => navigate(source.scoped?"/implantacao?"+new URLSearchParams({fase:source.phase,cliente:selectedClient}):"/tickets")}>{source.scoped?"Abrir Central de Implantação":"Abrir central de Tickets"}</Button>}
       >
         {drilldown && <TicketDrilldownExplorer tickets={drilldown.tickets} onSelect={setSelectedTicket} onOpen={openMovideskTicket}
           onCopy={copyTicketNumber} filters={{ value: drilldownFilters, onChange: setDrilldownFilters }}
@@ -1701,7 +1776,7 @@ export function Clients() {
           )
         }
         title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
-        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
+        subtitle={separateProtocol(selectedTicket)}
       >
         <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
@@ -2002,12 +2077,12 @@ export function Clients() {
                   mt: 3,
                 }}
                 onClick={() =>
-                  navigate(
-                    "/tickets"
-                  )
+                  navigate(source.scoped?"/implantacao?"+new URLSearchParams({
+                    ticket:String(selectedTicket.movideskId),cliente:selectedTicket.client??"",fase:source.phase,
+                  }):"/tickets")
                 }
               >
-                Abrir tela de Tickets
+                {source.scoped?"Abrir na Central de Implantação":"Abrir tela de Tickets"}
               </Button>
             </>
           )}

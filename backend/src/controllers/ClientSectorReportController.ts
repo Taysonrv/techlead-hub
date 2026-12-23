@@ -1,3 +1,4 @@
+import { sectorData, sectorReport, type Analytics } from "../services/ImplementationAnalytics";
 import type { Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { coordinationDateBoundary } from "../domain/CoordinationPeriod";
@@ -13,9 +14,11 @@ export class ClientSectorReportController {
   private readonly service = new ClientSectorReportService();
 
   options = async (request: AuthenticatedRequest, response: Response) => {
-    const client = resolveProductionClient(read(request.query, "client"));
+    const data: Analytics | undefined = response.locals.analytics;
+    const selected = read(request.query, "client");
+    const client = data ? data.clients.find(c=>c===selected) : resolveProductionClient(selected);
     if (!client) return response.status(400).json({ message: "Selecione um cliente da carteira SIMER." });
-    return response.json(await this.service.options(client));
+    return response.json(data ? {sectors:sectorData(data,client).sectors} : await this.service.options(client));
   };
 
   preview = (request: AuthenticatedRequest, response: Response) => this.generate(request, response, "json");
@@ -23,7 +26,9 @@ export class ClientSectorReportController {
   pdf = (request: AuthenticatedRequest, response: Response) => this.generate(request, response, "pdf");
 
   private async generate(request: AuthenticatedRequest, response: Response, format: "json" | "xlsx" | "pdf") {
-    const client = resolveProductionClient(read(request.query, "client"));
+    const data: Analytics | undefined = response.locals.analytics;
+    const selected = read(request.query, "client");
+    const client = data ? data.clients.find(c=>c===selected) : resolveProductionClient(selected);
     const sector = read(request.query, "sector");
     const from = read(request.query, "from");
     const to = read(request.query, "to");
@@ -38,13 +43,14 @@ export class ClientSectorReportController {
     if (format === "pdf" && request.query.audience !== undefined && request.query.audience !== "internal") {
       return response.status(400).json({ message: "O PDF está disponível para Diretoria e Coordenação." });
     }
-    const report = await this.service.report({ client, sector, from, to });
+    const params = {client,sector,from,to};
+    const report = data ? await sectorReport(data,params) : await this.service.report(params);
     if (!report) return response.status(400).json({ message: "O setor ou serviço informado não foi identificado para esse cliente. Atualize os filtros." });
     if (format === "json") return response.json(report);
 
     const file = format === "pdf" ? exportClientSectorExecutivePdf(report) : await exportSectorWorkbook(report);
     const profile = format === "pdf" ? "diretoria-coordenacao" : "base-interna";
-    const name = `techlead-hub-diagnostico-setorial-${profile}-${from}-${to}.${format}`;
+    const name = `techlead-hub-${data ? data.phase+"-" : ""}diagnostico-setorial-${profile}-${from}-${to}.${format}`;
     response.setHeader("Content-Type", format === "pdf"
       ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     response.setHeader("Content-Disposition", `attachment; filename="${name}"`);

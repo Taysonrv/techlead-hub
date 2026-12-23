@@ -15,3 +15,17 @@ export function coordinationDayKey(date: Date) {
 export function coordinationMonthKey(date: Date) {
   return coordinationDayKey(date).slice(0, 7);
 }
+
+/** Count today once and include the entire first business date. */
+export function coordinationRollingStart(days: number, now = new Date()) {
+  const count = Number.isFinite(days) ? Math.max(1, Math.trunc(days)) : 1;
+  const today = coordinationDateBoundary(coordinationDayKey(now))!;
+  return new Date(today.getTime() - (count - 1) * dayMs);
+}
+
+export function coordinationMonthStart(months: number, now = new Date()) {
+  const first = coordinationDateBoundary(coordinationMonthKey(now) + "-01")!;
+  const count = Number.isFinite(months) ? Math.max(1, Math.trunc(months)) : 1;
+  first.setUTCMonth(first.getUTCMonth() - count + 1);
+  return first;
+}

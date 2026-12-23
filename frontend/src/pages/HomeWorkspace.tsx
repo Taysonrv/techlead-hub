@@ -1,3 +1,5 @@
+import { HubCardHeader } from "../components/HubCardHeader";
+import { inQueue } from "../utils/workspaceTools";
 import { portfolioPath, type Portfolio } from "../utils/portfolio";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
@@ -22,6 +24,7 @@ const clean = (value: string | null | undefined) => (value ?? "").normalize("NFD
 export function HomeWorkspace({ embedded = false, portfolio = "production" }: { embedded?: boolean; portfolio?: Portfolio }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [reference, setReference] = useState(Date.now);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -30,7 +33,7 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
     let active = true;
     const refresh = () => {
       void getTicketSnapshot<Ticket>(portfolio).then((items) => {
-        if (active) { setTickets(items); setError(""); setLoading(false); }
+        if (active) { setReference(Date.now()); setTickets(items); setError(""); setLoading(false); }
       }).catch(() => {
         if (active) { setError("Não foi possível atualizar a visão operacional. As demais rotinas continuam disponíveis."); setLoading(false); }
       });
@@ -40,15 +43,11 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
     return () => { active = false; unsubscribe(); };
   }, [portfolio]);
 
-  const open = useMemo(() => tickets.filter((ticket) =>
-    ticket.isWithSimer !== false && !["closed","resolved","cancelled","canceled"].includes(clean(ticket.baseStatus))), [tickets]);
+  const open = useMemo(() => tickets.filter(t => inQueue(t, "abertos", reference)), [tickets, reference]);
   const mine = useMemo(() => open.filter((ticket) => Boolean(user?.name) && clean(ticket.owner) === clean(user?.name)), [open, user?.name]);
-  const critical = useMemo(() => open.filter((ticket) => clean(ticket.urgency).includes("critic")), [open]);
-  const stopped = useMemo(() => open.filter((ticket) => clean(ticket.baseStatus) === "stopped"), [open]);
-  const dueSoon = useMemo(() => open.filter((ticket) => {
-    const date = ticket.dueDate ? Date.parse(ticket.dueDate) : NaN;
-    return Number.isFinite(date) && date <= Date.now() + 86400000;
-  }), [open]);
+  const critical = useMemo(() => open.filter(t => inQueue(t, "criticos", reference)), [open, reference]);
+  const stopped = useMemo(() => open.filter(t => inQueue(t, "parados", reference)), [open, reference]);
+  const dueSoon = useMemo(() => open.filter(t => inQueue(t, "prazo", reference)), [open, reference]);
   const isManagement = user?.role === "ADMIN" || user?.role === "COORDENADOR";
   const priority = isManagement ? [...new Map([...critical,...dueSoon].map((item) => [item.movideskId,item])).values()] : mine;
   const orderedPriority = [...priority].sort((left, right) => {
@@ -77,7 +76,7 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
   }, [tickets]);
   const pulseGroups = useMemo(() => {
     const immediate = [...new Map([...critical, ...dueSoon].map(item => [item.movideskId, item])).values()];
-    const progress = open.filter(item => clean(item.baseStatus).replace(/\s+/g, "") === "inprogress" || clean(item.status).includes("andamento"));
+    const progress = open.filter(item => clean(item.baseStatus) === "inattendance" || clean(item.status).includes("andamento"));
     return [
       { key: "immediate" as const, title: "Em atenção imediata", items: immediate, tone: "error.main", description: "Críticos ou com prazo vencido / próximo" },
       { key: "progress" as const, title: "Em andamento", items: progress, tone: "info.main", description: "Atendimentos em andamento" },
@@ -86,10 +85,10 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
   }, [critical, dueSoon, open, stopped]);
   const activePulse = pulseGroups.find(group => group.key === pulseSelection);
   const metrics = [
-    { name: isManagement ? "Backlog atual" : "Minha carteira aberta", value: isManagement ? open.length : mine.length, route: isManagement ? "/operacao/tickets" : "/operacao/minha-operacao", accent: aliareColors.warning, subtitle: isManagement ? "Tickets ativos na carteira SIMER" : "Atendimentos sob minha responsabilidade" },
-    { name: "Críticos", value: critical.length, route: "/pendencias-riscos", accent: aliareColors.error, subtitle: "Urgência crítica ainda em aberto" },
-    { name: "Prazo vencido ou próximo", value: dueSoon.length, route: "/pendencias-riscos", accent: aliareColors.warning, subtitle: "Vencidos ou a vencer em até 24 horas" },
-    { name: "Parados", value: stopped.length, route: "/operacao/tickets", accent: aliareColors.info, subtitle: "Atendimentos em situação de parada" },
+    { name: isManagement ? "Backlog atual" : "Minha carteira aberta", value: isManagement ? open.length : mine.length, route: isManagement ? "/operacao/tickets?fila=abertos" : "/operacao/minha-operacao", accent: aliareColors.warning, subtitle: isManagement ? "Tickets ativos na carteira SIMER" : "Atendimentos sob minha responsabilidade" },
+    { name: "Críticos", value: critical.length, route: "/operacao/tickets?fila=criticos", accent: aliareColors.error, subtitle: "Urgência crítica ainda em aberto" },
+    { name: "Prazo vencido ou próximo", value: dueSoon.length, route: "/operacao/tickets?fila=prazo", accent: aliareColors.warning, subtitle: "Vencidos ou a vencer em até 24 horas, com SLA não pausado" },
+    { name: "Parados", value: stopped.length, route: "/operacao/tickets?fila=parados", accent: aliareColors.info, subtitle: "Atendimentos em situação de parada" },
   ];
 
   return <Box sx={{ minWidth: 0, pb: 3 }}>
@@ -98,7 +97,6 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
       action={<Button variant="outlined" onClick={() => navigate("/visao-operacional")}>Abrir Dashboard Executivo</Button>} />}
     {error && <Alert severity="warning" sx={{ mb: 2 }}>{error}</Alert>}
     {loading ? <Box sx={{ display: "flex", justifyContent: "center", py: 7 }}><CircularProgress /></Box> : <>
-      {!embedded && <>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", lg: "repeat(4,minmax(0,1fr))" }, gap: 1.5, mb: 2 }}>
         {metrics.map((metric) => (
           <KpiCard
@@ -108,15 +106,14 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
             subtitle={metric.subtitle}
             accent={metric.accent}
             info={metric.subtitle}
-            onClick={() => navigate(metric.route === "/operacao/tickets" ? portfolioPath(metric.route, portfolio) : metric.route)}
+            onClick={() => navigate(portfolioPath(metric.route, portfolio), { state: { reference } })}
           />
         ))}
       </Box>
-      </>}
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0,1.7fr) minmax(300px,.8fr)" }, gap: 2, alignItems: "start" }}>
         <Card variant="outlined" sx={{ borderRadius: 2.5, bgcolor: "background.paper", minWidth: 0 }}>
           <CardContent sx={{ p: { xs: 1.75, md: 2.25 }, "&:last-child": { pb: 2.25 } }}>
-            <Typography sx={{ fontWeight: 850, letterSpacing: "-.015em" }}>O que precisa da sua atenção</Typography>
+            <HubCardHeader title="O que precisa da sua atenção" compact />
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{isManagement ? "Atendimentos críticos ou com prazo próximo" : "Seus atendimentos em aberto"}</Typography>
             {priority.length === 0 ? <Alert severity="success">Nenhuma prioridade identificada no snapshot atual.</Alert> :
               <Stack spacing={1}>{orderedPriority.slice(0,8).map((ticket) =>
@@ -135,7 +132,7 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
         <Stack spacing={2} sx={{ minWidth: 0 }}>
           <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
             <CardContent sx={{ "&:last-child": { pb: 2 } }}>
-              <Typography sx={{ fontWeight: 800 }}>Pulso da operação</Typography>
+              <HubCardHeader title="Pulso da operação" compact />
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
                 Situação atual dos atendimentos SIMER
               </Typography>
@@ -191,9 +188,9 @@ export function HomeWorkspace({ embedded = false, portfolio = "production" }: { 
           {!embedded && (
           <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
             <CardContent sx={{ "&:last-child": { pb: 2 } }}>
-              <Typography sx={{ fontWeight: 800, mb: 1.5 }}>Acesso rápido</Typography>
+              <HubCardHeader title="Acesso rápido" compact />
               <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", sm: "repeat(2,minmax(0,1fr))", lg: "1fr" }, gap: 1 }}>
-                <Button variant="outlined" size="small" sx={{ justifyContent: "flex-start", minWidth: 0 }} onClick={() => navigate("/operacao/minha-operacao")}>Minha Operação</Button>
+                <Button variant="outlined" size="small" sx={{ justifyContent: "flex-start", minWidth: 0 }} onClick={() => navigate(portfolioPath("/operacao/minha-operacao", portfolio))}>Minha Operação</Button>
                 <Button variant="outlined" size="small" sx={{ justifyContent: "flex-start", minWidth: 0 }} onClick={() => navigate("/visao-operacional/desempenho")}>Desempenho & SLA</Button>
                 <Button variant="outlined" size="small" sx={{ justifyContent: "flex-start", minWidth: 0 }} onClick={() => navigate("/chat")}>Chat interno</Button>
                 <Button variant="outlined" size="small" sx={{ justifyContent: "flex-start", minWidth: 0 }} onClick={() => navigate("/visao-operacional")}>Dashboard Executivo</Button>

@@ -1,3 +1,4 @@
+import { DesktopFullscreenButton } from "../components/DesktopFullscreenButton";
 import {
   Alert,
   Box,
@@ -688,7 +689,7 @@ export function Login() {
         background:
           colorMode === "dark"
             ? "radial-gradient(circle at 12% 18%, rgba(24,199,122,.11), transparent 30%), radial-gradient(circle at 84% 22%, rgba(39,139,199,.10), transparent 32%), linear-gradient(135deg,#06110E 0%,#071823 48%,#061522 100%)"
-            : "radial-gradient(circle at 12% 18%, rgba(24,199,122,.10), transparent 30%), radial-gradient(circle at 84% 22%, rgba(39,139,199,.08), transparent 32%), linear-gradient(135deg,#F3F8F5 0%,#F5F9FB 52%,#F2F7F6 100%)",
+            : "radial-gradient(circle at 12% 18%, rgba(24,199,122,.10), transparent 30%), radial-gradient(circle at 84% 22%, rgba(39,139,199,.08), transparent 32%), var(--hub-bg)",
         "&::before": {
           content: '""',
           position: "absolute",
@@ -702,6 +703,7 @@ export function Login() {
         },
       }}
     >
+      <DesktopFullscreenButton login />
       {/* ===================================================
           PAINEL INSTITUCIONAL
       =================================================== */}

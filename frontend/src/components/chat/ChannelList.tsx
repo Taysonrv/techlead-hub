@@ -1,5 +1,5 @@
 import { Avatar, Badge, Box, IconButton, List, ListItemButton, Stack, Tooltip, Typography } from "@mui/material";
-import { GroupsOutlined, PushPinOutlined, ReportProblemOutlined, StarRounded } from "@mui/icons-material";
+import { VolumeOffOutlined, GroupsOutlined, PushPinOutlined, ReportProblemOutlined, StarRounded } from "@mui/icons-material";
 import { presenceColor } from "./chatTypes";
 import type { Channel, Presence, RealtimeSnapshot } from "./chatTypes";
 
@@ -74,6 +74,7 @@ export function ChannelList({ channels, drafts, selectedId, favorites, presence,
               </Badge>
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Stack direction="row" spacing={.5} sx={{ alignItems: "center", minWidth: 0 }}>
+                  {channel.mutedAt && <VolumeOffOutlined titleAccess="Conversa silenciada" sx={{ fontSize: 15 }} />}
                   <Typography noWrap sx={{ fontWeight: channel.unread ? 850 : 750, fontSize: ".84rem", flex: 1 }}>{channel.name}</Typography>
                   {favorites.includes(channel.id) && <StarRounded sx={{ fontSize: 14, color: "warning.main" }} />}
                   {latest && <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, fontSize: ".64rem" }}>{relativeTime(latest.createdAt)}</Typography>}

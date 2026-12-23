@@ -5,6 +5,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { api, getApiErrorMessage } from "../services/api";
 import { aliareColors } from "../theme/theme";
 import { useColorMode } from "../context/ColorModeContext";
+import { WorkspaceShortcuts } from "./WorkspaceShortcuts";
+import { DesktopFullscreenButton } from "./DesktopFullscreenButton";
 import { TopBarActionButton } from "./TopBarActionButton";
 
 type SearchItem = {
@@ -343,7 +345,7 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) auto" }, alignItems: "center", gap: { xs: 1, md: 2 } }}>
         <Box ref={searchContainerRef} sx={{ position: "relative", width: "100%", maxWidth: 740, minWidth: 0 }}>
           <TextField id="global-search" inputRef={searchInputRef} fullWidth size="small" value={query}
-            onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Buscar no Hub"
+            onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Buscar no Hub por cliente, ticket, tarefa ou rotina"
             slotProps={{
               htmlInput: { "aria-label": "Busca global do Hub" },
               input: {
@@ -381,6 +383,8 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
           )}
         </Box>
         <Box role="group" aria-label="Ações do Hub" sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: { xs: .5, sm: .75 }, minWidth: 0 }}>
+          <WorkspaceShortcuts />
+          <DesktopFullscreenButton />
           <TopBarActionButton
             title={mode === "dark" ? "Usar modo claro" : "Usar modo escuro"}
             aria-label={mode === "dark" ? "Ativar modo claro" : "Ativar modo escuro"}

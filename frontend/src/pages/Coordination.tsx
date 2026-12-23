@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
@@ -133,14 +134,14 @@ function ticketServicePath(ticket: DetailData["tickets"][number] | IntegrationDe
 const fiveCardGridSx = {
   gridTemplateColumns: { xs: "minmax(0,1fr)", sm: "repeat(2,minmax(0,1fr))", lg: "repeat(6,minmax(0,1fr))", xl: "repeat(5,minmax(0,1fr))" },
   "& > *": { gridColumn: { lg: "span 2", xl: "auto" } },
-  "& > :nth-child(n+4)": { gridColumn: { lg: "span 3", xl: "auto" } },
+  "& > :nth-of-type(n+4)": { gridColumn: { lg: "span 3", xl: "auto" } },
   "& > :last-child": { gridColumn: { sm: "1 / -1", lg: "span 3", xl: "auto" } },
 } as const;
 const fourCardGridSx = { gridTemplateColumns: { lg: "repeat(4,minmax(0,1fr))" } } as const;
 const mainCardGridSx = {
   gridTemplateColumns: { xs: "minmax(0,1fr)", sm: "repeat(2,minmax(0,1fr))", lg: "repeat(12,minmax(0,1fr))" },
   "& > *": { gridColumn: { lg: "span 3" } },
-  "& > :nth-child(n+5)": { gridColumn: { lg: "span 4" } },
+  "& > :nth-of-type(n+5)": { gridColumn: { lg: "span 4" } },
   "& > :last-child": { gridColumn: { sm: "1 / -1", lg: "span 4" } },
 } as const;
 
@@ -720,8 +721,7 @@ export function Coordination() {
                 <CardContent>
                   <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ justifyContent: "space-between", alignItems: { lg: "center" }, mb: 1.5 }}>
                     <Box>
-                      <Typography variant="h6" sx={{ fontWeight: 850 }}>Qualidade da classificação por Serviço · 2º nível</Typography>
-                      <Typography variant="body2" color="text.secondary">Atendimentos abertos da equipe SIMER classificados pelo Serviço de 2º nível sincronizado do Movidesk.</Typography>
+                      <HubCardHeader compact title="Qualidade da classificação por Serviço · 2º nível" subtitle="Atendimentos abertos da equipe SIMER classificados pelo Serviço de 2º nível sincronizado do Movidesk." />
                     </Box>
                     <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
                       <Chip label={`${data.serviceAnalytics.classificationRate}% específicos`} color={data.serviceAnalytics.classificationRate >= 90 ? "success" : data.serviceAnalytics.classificationRate >= 75 ? "warning" : "error"} variant="outlined" />
@@ -759,7 +759,7 @@ export function Coordination() {
                   <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "repeat(2,minmax(0,1fr))" }, gap: 1.5, mt: 2 }}>
                     <Box sx={{ ...analyticalPanelSx, p: 1.75 }}>
                       <Stack direction="row" sx={{justifyContent:"space-between",alignItems:"flex-start",mb:1}}>
-                        <Box><Typography sx={{ fontWeight: 850 }}>Qualidade da classificação · 3º nível</Typography><Typography variant="caption" color="text.secondary">Cobertura das rotinas detalhadas do Serviço no Movidesk.</Typography></Box>
+                        <Box><HubCardHeader compact title="Qualidade da classificação · 3º nível" subtitle="Cobertura das rotinas detalhadas do Serviço no Movidesk." /></Box>
                         <Chip size="small" label={`${data.serviceAnalytics.thirdLevel.rate}% classificados`} color={data.serviceAnalytics.thirdLevel.rate >= 90 ? "success" : data.serviceAnalytics.thirdLevel.rate >= 75 ? "warning" : "error"} variant="outlined"/>
                       </Stack>
                       <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",sm:"180px minmax(0,1fr)"},gap:1,alignItems:"center"}}>
@@ -772,8 +772,7 @@ export function Coordination() {
                       </Box>
                     </Box>
                     <Box sx={{ ...analyticalPanelSx, p: 1.75, minHeight:220 }}>
-                      <Typography sx={{ fontWeight: 850 }}>Top Serviços · 3º nível</Typography>
-                      <Typography variant="caption" color="text.secondary">Clique em uma barra para abrir os atendimentos classificados naquela rotina.</Typography>
+                      <HubCardHeader compact title="Top Serviços · 3º nível" subtitle="Clique em uma barra para abrir os atendimentos classificados naquela rotina." />
                       <Box sx={{height:180,mt:1}}>
                         <ResponsiveContainer width="100%" height="100%"><BarChart data={data.serviceAnalytics.thirdLevel.ranking.slice(0,6)} layout="vertical" margin={{top:2,right:28,left:8,bottom:2}}><CartesianGrid horizontal={false} strokeDasharray="3 3"/><XAxis type="number" allowDecimals={false} axisLine={false} tickLine={false}/><YAxis type="category" dataKey="service" width={120} axisLine={false} tickLine={false} tickFormatter={(v:string)=>v.length>18?`${v.slice(0,17)}…`:v}/><ChartTooltip contentStyle={{borderRadius:12,border:`1px solid ${theme.palette.divider}`,backgroundColor:theme.palette.background.paper,color:theme.palette.text.primary}}/><Bar dataKey="count" radius={[0,6,6,0]} cursor="pointer" onClick={(_,index)=>{const service=data.serviceAnalytics.thirdLevel.ranking[index]?.service;if(service)void openDetails("serviceThirdLevel",`3º nível · ${service}`,undefined,undefined,undefined,service)}}>{data.serviceAnalytics.thirdLevel.ranking.slice(0,6).map((item,index)=><Cell key={`${item.service}-${index}`} fill={chartColors[index % chartColors.length]}/>)}</Bar></BarChart></ResponsiveContainer>
                       </Box>
@@ -782,8 +781,7 @@ export function Coordination() {
 
                   <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "repeat(3,minmax(0,1fr))" }, gap: 1.5, mt: 2 }}>
                     <Box sx={{ ...analyticalPanelSx, p: 1.75 }}>
-                      <Typography sx={{ fontWeight: 850 }}>Módulos mais demandados</Typography>
-                      <Typography variant="caption" color="text.secondary">Distribuição dos atendimentos abertos pelos módulos derivados do Serviço.</Typography>
+                      <HubCardHeader compact title="Módulos mais demandados" subtitle="Distribuição dos atendimentos abertos pelos módulos derivados do Serviço." />
                       <Stack spacing={.75} sx={{ mt: 1.25 }}>
                         {data.serviceAnalytics.moduleRanking.slice(0, 6).map((item,index) => (
                           <Button key={`${item.module}-${index}`} onClick={() => void openDetails("serviceModule", `Serviço · ${item.module}`, undefined, item.module)} sx={rankingRowSx}>
@@ -797,8 +795,7 @@ export function Coordination() {
                     </Box>
 
                     <Box sx={{ ...analyticalPanelSx, p: 1.75 }}>
-                      <Typography sx={{ fontWeight: 850 }}>Qualidade por cliente</Typography>
-                      <Typography variant="caption" color="text.secondary">Clientes com maior quantidade de ausências, classificações genéricas ou divergências sugeridas.</Typography>
+                      <HubCardHeader compact title="Qualidade por cliente" subtitle="Clientes com maior quantidade de ausências, classificações genéricas ou divergências sugeridas." />
                       <Stack spacing={.75} sx={{ mt: 1.25 }}>
                         {data.serviceAnalytics.clientQuality.slice(0, 6).map((item,index) => (
                           <Button key={item.client} onClick={() => void openDetails("serviceClient", `Serviços · ${item.client}`, undefined, undefined, item.client)} sx={rankingRowSx}>
@@ -811,8 +808,7 @@ export function Coordination() {
                     </Box>
 
                     <Box sx={{ ...analyticalPanelSx, p: 1.75 }}>
-                      <Typography sx={{ fontWeight: 850 }}>Qualidade por analista</Typography>
-                      <Typography variant="caption" color="text.secondary">Indicador de apoio à revisão de classificação, sem avaliação individual automática.</Typography>
+                      <HubCardHeader compact title="Qualidade por analista" subtitle="Indicador de apoio à revisão de classificação, sem avaliação individual automática." />
                       <Stack spacing={.75} sx={{ mt: 1.25 }}>
                         {data.serviceAnalytics.analystQuality.slice(0, 6).map((item,index) => (
                           <Button key={item.analyst} onClick={() => void openDetails("serviceAnalyst", `Serviços · ${item.analyst}`, item.analyst)} sx={rankingRowSx}>
@@ -830,7 +826,7 @@ export function Coordination() {
               {capacity && <Card variant="outlined" sx={analyticalPanelSx}>
                 <CardContent>
                   <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" } }}>
-                    <Box><Typography variant="h6" sx={{ fontWeight: 850 }}>Capacidade e horas registradas</Typography><Typography variant="body2" color="text.secondary">Apontamentos estruturados do Movidesk e horas úteis previstas no período.</Typography></Box>
+                    <Box><HubCardHeader compact title="Capacidade e horas registradas" subtitle="Apontamentos estruturados do Movidesk e horas úteis previstas no período." /></Box>
                     <Button variant="outlined" onClick={() => navigate("/analistas")}>Abrir análise completa</Button>
                   </Stack>
                   {capacity.hasRegisteredTimeData === false && <Alert severity="warning" variant="outlined" sx={{mt:1.5}}>A API/snapshot atual não contém apontamentos de tempo utilizáveis para este período. As horas previstas são capacidade teórica; horas registradas não serão inferidas a partir de duração do ticket.</Alert>}
@@ -847,8 +843,7 @@ export function Coordination() {
                 <CardContent>
                   <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.5 }}>
                     <Box>
-                      <Typography variant="h6" sx={{ fontWeight: 850 }}>Distribuição da carga operacional</Typography>
-                      <Typography variant="body2" color="text.secondary">Backlog Movidesk + Work Items Azure atribuídos atualmente a cada analista · {periodLabel}.</Typography>
+                      <HubCardHeader compact title="Distribuição da carga operacional" subtitle={<>Backlog Movidesk + Work Items Azure atribuídos atualmente a cada analista · {periodLabel}.</>} />
                     </Box>
                     <Stack direction="row" spacing={.75} useFlexGap sx={{flexWrap:"wrap"}}><Chip size="small" label={`${workloadSummary.total} itens`} variant="outlined" /><Chip size="small" label={`Média ${workloadSummary.average}/analista`} variant="outlined" /></Stack>
                   </Stack>
@@ -875,12 +870,7 @@ export function Coordination() {
                     sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 2 }}
                   >
                     <Box>
-                      <Typography variant="h6" sx={{ fontWeight: 850 }}>
-                        Carga consolidada por analista
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        Composição da carga por fonte, participação no backlog da equipe e acesso ao recorte individual.
-                      </Typography>
+                      <HubCardHeader compact title="Carga consolidada por analista" subtitle="Composição da carga por fonte, participação no backlog da equipe e acesso ao recorte individual." />
                     </Box>
                     <Stack direction="row" spacing={.75}><Chip size="small" label={`${workloadSummary.tickets} tickets`} variant="outlined" /><Chip size="small" label={`${workloadSummary.workItems} Azure`} variant="outlined" /></Stack>
                   </Stack>
@@ -1046,8 +1036,8 @@ export function Coordination() {
             {details.tickets.length > 0 && <DetailSection title="Atendimentos Movidesk">
               <TicketDrilldownExplorer key={detailTitle} initialVisible={30}
                 tickets={details.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
-                actions={() => <ExportTicketsButton
-                  tickets={details.tickets.map(ticket => ({ ...ticket, service: ticketServicePath(ticket) }))}
+                actions={filtered => <ExportTicketsButton
+                  tickets={filtered}
                   title={detailTitle || "Recorte operacional"} subtitle="Central da Coordenação · recorte para análise" />}
                 extra={ticket => ticket.cause && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .65 }}>{ticket.cause}</Typography>} />
             </DetailSection>}

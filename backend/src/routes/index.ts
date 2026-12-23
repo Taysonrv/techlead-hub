@@ -1,3 +1,4 @@
+import { implementationRoutes, implementationBoundary } from "./implementation.routes";
 import { prisma } from "../database/prisma";
 import {
   Router,
@@ -119,6 +120,8 @@ routes.use(
   authMiddleware,
 );
 
+routes.use("/api/implementation", implementationRoutes);
+routes.use("/api", implementationBoundary);
 routes.use("/api/global", globalRoutes);
 routes.use("/api/knowledge", knowledgeRoutes);
 routes.use("/api/system-settings", systemSettingsRoutes);
@@ -211,7 +214,15 @@ routes.get(
         select: { finishedAt: true },
       }),
     ]);
+    const stale = (finishedAt: Date | null | undefined, interval: string | undefined, fallback: number) => {
+      const minutes = Number(interval);
+      return !finishedAt || Date.now() - finishedAt.getTime() > 3 * 60000 * (Number.isFinite(minutes) && minutes > 0 ? minutes : fallback);
+    };
     response.json({
+      stale: {
+        movidesk: stale(movidesk?.finishedAt, process.env.MOVIDESK_SYNC_INTERVAL_MINUTES, 60),
+        azure: stale(azure?.finishedAt, process.env.AZURE_SYNC_INTERVAL_MINUTES, 15),
+      },
       movidesk: movidesk?.finishedAt ?? null,
       azure: azure?.finishedAt ?? null,
     });

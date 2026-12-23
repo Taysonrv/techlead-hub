@@ -1,10 +1,11 @@
-import { scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
+import { publishChanges } from "../jobs/ImplementationLive";
+import { additionalProjectClients, DEX_SEEDS, portfolioNames, scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
 import axios from "axios";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { MovideskJsonImportService } from "./MovideskJsonImportService";
-import { isSimerClient, isConditionalSupportTicket, SIMER_CLIENTS } from "../domain/OperationalScope";
+import { isSimerClient, isConditionalSupportTicket, isCoopermutumSubject, SIAGRI_ORGANIZATIONS, syncClientScope, SIMER_CLIENTS } from "../domain/OperationalScope";
 import { movideskRateLimiter } from "./MovideskRateLimiter";
 import { hasMovideskApiPriorityRequest } from "../jobs/MovideskSyncCoordinator";
 import { MOVIDESK_SAFETY_LOOKBACK_MINUTES, MOVIDESK_RECONCILIATION_DAYS, movideskSyncAnchor, movideskReconciliationDue, movideskSyncIntervalMinutes } from "../domain/MovideskSyncPolicy";
@@ -14,7 +15,7 @@ const INCREMENTAL_SAFETY_LOOKBACK_MINUTES = MOVIDESK_SAFETY_LOOKBACK_MINUTES;
 const INITIAL_INCREMENTAL_CATCHUP_HOURS = 24;
 // V2 inicia uma reconciliação ampliada após o deploy, recuperando mudanças
 // antigas que ficaram fora da janela curta usada anteriormente.
-const INCREMENTAL_COMPLETED_ACTION = "MOVIDESK_INCREMENTAL_COMPLETED_2026_V2";
+export const INCREMENTAL_COMPLETED_ACTION = "MOVIDESK_INCREMENTAL_COMPLETED_2026_V2";
 const ANALYTICAL_REFRESH_DAYS = 70;
 const ANALYTICAL_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const ANALYTICAL_BATCH_SIZE = 8;
@@ -22,7 +23,7 @@ const ANALYTICAL_DB_YIELD_MS = 350;
 const REQUEST_RETRY_ATTEMPTS = 6;
 const REQUEST_RETRY_BASE_MS = 2_000;
 const BASELINE_CHECKPOINT_ACTION = "MOVIDESK_SCOPED_BASELINE_CHECKPOINT_2026_V5";
-const BASELINE_COMPLETED_ACTION = "MOVIDESK_SCOPED_BASELINE_COMPLETED_2026_V5";
+export const BASELINE_COMPLETED_ACTION = "MOVIDESK_SCOPED_BASELINE_COMPLETED_2026_V5";
 const SYNC_SCOPE_START = new Date("2026-01-01T00:00:00.000Z");
 const BASELINE_FAILED_ACTION = "MOVIDESK_BASELINE_FAILED";
 
@@ -53,6 +54,8 @@ type RemoteTicket = Record<string, unknown>;
 type ScopedRead = {
   since?: Date | null; cursor?: TicketCursor | null; past?: boolean; descending?: boolean;
   select?: string; expand?: string; size?: number;
+  projectBackfill?: string[];
+  titleBackfill?: boolean; dexBackfill?: boolean; backfillOnly?: boolean;
 };
 
 function rowCursor(row: RemoteTicket): TicketCursor {
@@ -165,16 +168,36 @@ export class MovideskService {
     return `'${value.replace(/'/g, "''")}'`;
   }
 
-  private remoteClientScopes() {
+  private siagriScope() {
+    const names = SIAGRI_ORGANIZATIONS.map(name => `c/organization/businessName eq ${this.odataString(name)}`);
+    return `clients/any(c: ${names.join(" or ")})`;
+  }
+
+  private titleScope() {
+    // A busca remota não depende de quem abriu ou assumiu o atendimento.
+    const spellings = ["CooperMutum", "CoperMutum"].flatMap(name =>
+      [name, name.toUpperCase(), name.toLowerCase(), "C" + name.slice(1).toLowerCase()]);
+    const subjects = spellings.map(name => `contains(subject,${this.odataString(name)})`);
+    return `(${this.siagriScope()}) and (${subjects.join(" or ")})`;
+  }
+
+  private dexScope() {
+    const names = portfolioNames(DEX_SEEDS).map(name => `c/organization/businessName eq ${this.odataString(name)}`);
+    return `clients/any(c: ${names.join(" or ")})`;
+  }
+
+  private remoteClientScopes(exclude: string[] = []) {
     // Limita o número de comparações OData inclusive quando há data mínima e cursor.
     const batchSize = 5;
     const filters: string[] = [];
-    for (let i = 0; i < SIMER_CLIENT_SCOPE_NAMES.length; i += batchSize) {
-      const names = SIMER_CLIENT_SCOPE_NAMES.slice(i, i + batchSize);
+    const dex = new Set(portfolioNames(DEX_SEEDS));
+    const clients = SIMER_CLIENT_SCOPE_NAMES.filter(n => !dex.has(n) && !exclude.includes(n));
+    for (let i = 0; i < clients.length; i += batchSize) {
+      const names = clients.slice(i, i + batchSize);
       const matches = names.map(name => `c/organization/businessName eq ${this.odataString(name)}`);
       filters.push(`clients/any(c: ${matches.join(" or ")})`);
     }
-    const siagri = "clients/any(c: c/organization/businessName eq 'SIAGRI SISTEMAS - RIO VERDE-GO (MATRIZ)' or c/organization/businessName eq 'SIAGRI SISTEMAS')";
+    const siagri = this.siagriScope();
     for (let i = 0; i < SUPPORT_ANALYSTS.length; i += batchSize) {
       const names = SUPPORT_ANALYSTS.slice(i, i + batchSize);
       const owners = names.map(name => `owner/businessName eq ${this.odataString(name)}`);
@@ -209,7 +232,21 @@ export class MovideskService {
   private async *scopedPages(options: ScopedRead = {}): AsyncGenerator<RemoteTicket[]> {
     const size = options.size ?? PAGE_SIZE;
     const sign = options.descending ? -1 : 1;
-    const streams = this.remoteClientScopes().map(scope => ({
+    const titleScope = this.titleScope();
+    const dexScope = this.dexScope();
+    const backfill = new Set<string>();
+    if (options.titleBackfill) backfill.add(titleScope);
+    if (options.dexBackfill) backfill.add(dexScope);
+    // Recuperar somente as organizações novas, sem reiniciar o histórico de toda a carteira.
+    const added = options.projectBackfill ?? [];
+    const chunks: string[] = [];
+    for (let i = 0; i < added.length; i += 5) {
+      const terms=added.slice(i,i+5).map(name=>`c/organization/businessName eq ${this.odataString(name)}`);
+      chunks.push(`clients/any(c: ${terms.join(" or ")})`);
+    }
+    for(const clause of chunks) backfill.add(clause);
+    const filters = options.backfillOnly ? [...backfill] : [...this.remoteClientScopes(added), ...chunks, titleScope, dexScope];
+    const streams = filters.map(scope => ({
       scope, cursor: options.cursor ?? null, buffer: [] as { row: RemoteTicket; cursor: TicketCursor }[], done: false,
     }));
     let page: RemoteTicket[] = [];
@@ -217,7 +254,8 @@ export class MovideskService {
       let first: { row: RemoteTicket; cursor: TicketCursor } | undefined;
       for (const stream of streams) {
         if (!stream.buffer.length && !stream.done) {
-          const rows = await this.readScopePage(stream.scope, stream.cursor, options);
+          const recover = backfill.has(stream.scope);
+          const rows = await this.readScopePage(stream.scope, stream.cursor, recover ? { ...options, since: null } : options);
           for (const row of rows) {
             const cursor = rowCursor(row);
             if (stream.cursor && sign * compareCursors(cursor, stream.cursor) <= 0) {
@@ -438,7 +476,7 @@ export class MovideskService {
       where: scopedSyncTicketWhere({
         movideskId: { in: ids },
         createdDate: { gte: SYNC_SCOPE_START },
-        client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" },
+        ...syncClientScope(),
       }),
       select: {
         movideskId: true, createdDate: true, lastUpdate: true, category: true,
@@ -631,11 +669,11 @@ export class MovideskService {
   async diagnoseTicketEnrichment(ticketId?: number | null) {
     const scopedTicket = ticketId
       ? await prisma.ticket.findFirst({
-          where: scopedSyncTicketWhere({ movideskId: ticketId, createdDate: { gte: SYNC_SCOPE_START }, client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } }),
+          where: scopedSyncTicketWhere({ movideskId: ticketId, createdDate: { gte: SYNC_SCOPE_START }, ...syncClientScope() }),
           select: { movideskId: true, client: true, contact: true },
         })
       : await prisma.ticket.findFirst({
-          where: scopedSyncTicketWhere({ createdDate: { gte: SYNC_SCOPE_START }, client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } }),
+          where: scopedSyncTicketWhere({ createdDate: { gte: SYNC_SCOPE_START }, ...syncClientScope() }),
           orderBy: { lastUpdate: "desc" },
           select: { movideskId: true, client: true, contact: true },
         });
@@ -717,14 +755,19 @@ export class MovideskService {
     };
   }
 
+  private previewAllowed(row: RemoteTicket, includeConditional: boolean) {
+    const client = this.ticketClientName(row);
+    const owner = row.owner as { businessName?: string } | null;
+    if (Number(row.type) === 2 && typeof row.subject === "string" && isCoopermutumSubject(client, row.subject)) return true;
+    return isSupportAnalyst(owner?.businessName) && (isSimerClient(client) ||
+      (includeConditional && isConditionalSupportTicket(client, owner?.businessName)));
+  }
+
   async diagnoseScopedClients(limit = 3) {
     const sampleSize = Math.min(Math.max(Math.trunc(limit) || 3, 1), 5);
     const sample = await this.sampleScope({ size: sampleSize, descending: true,
-      select: "id,createdDate,lastUpdate", expand: "owner,clients($expand=organization)" });
-    const rows = sample.filter(row => {
-      const owner = row.owner as { businessName?: string } | null;
-      return (isSimerClient(this.ticketClientName(row)) || isConditionalSupportTicket(this.ticketClientName(row), owner?.businessName)) && isSupportAnalyst(owner?.businessName);
-    });
+      select: "id,type,subject,createdDate,lastUpdate", expand: "owner,clients($expand=organization)" });
+    const rows = sample.filter(row => this.previewAllowed(row, true));
     return {
       readOnly: true,
       filterAccepted: true,
@@ -762,10 +805,7 @@ export class MovideskService {
   async previewTickets(limit = 25) {
     const sampleSize = Math.min(Math.max(Math.trunc(limit) || 25, 1), 25);
     const sample = await this.sampleScope({ size: sampleSize, descending: true });
-    const rows = sample.filter(row => {
-      const owner = row.owner as { businessName?: string } | null;
-      return isSimerClient(this.ticketClientName(row)) && isSupportAnalyst(owner?.businessName);
-    });
+    const rows = sample.filter(row => this.previewAllowed(row, false));
     const required = ["id", "subject", "createdDate"] as const;
     const observed = [
       "id", "subject", "createdDate", "lastUpdate", "owner", "clients", "category",
@@ -825,8 +865,8 @@ export class MovideskService {
       completed = await this.hasCompletedBaseline();
       [tickets, scopedTickets, linkedTasks, lastImport, lastIncremental] = await Promise.all([
         prisma.ticket.count({ where: scopedSyncTicketWhere() }),
-        prisma.ticket.count({ where: scopedSyncTicketWhere({ createdDate: { gte: SYNC_SCOPE_START }, client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } }) }),
-        prisma.ticket.count({ where: scopedSyncTicketWhere({ taskNumber: { not: null }, createdDate: { gte: SYNC_SCOPE_START }, client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } }) }),
+        prisma.ticket.count({ where: scopedSyncTicketWhere({ createdDate: { gte: SYNC_SCOPE_START }, ...syncClientScope() }) }),
+        prisma.ticket.count({ where: scopedSyncTicketWhere({ taskNumber: { not: null }, createdDate: { gte: SYNC_SCOPE_START }, ...syncClientScope() }) }),
         prisma.importRun.findFirst({
           where: { source: "MOVIDESK_API" },
           orderBy: { startedAt: "desc" },
@@ -1009,7 +1049,7 @@ export class MovideskService {
         AND: [
           scopedSyncTicketWhere(),
           { createdDate: { gte: since } },
-          { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
+          syncClientScope(),
           { isDeleted: false },
           {
             OR: [
@@ -1120,7 +1160,7 @@ export class MovideskService {
       where: {
         AND: [
           { createdDate: { gte: SYNC_SCOPE_START } },
-          { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
+          syncClientScope(),
           { category: { in: ["Problema", "Dúvida", "Duvida"], mode: "insensitive" } },
           { rawData: { not: Prisma.JsonNull } },
           { isDeleted: false },
@@ -1166,7 +1206,7 @@ export class MovideskService {
       where: scopedSyncTicketWhere({
         AND: [
           { createdDate: { gte: SYNC_SCOPE_START } },
-          { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
+          syncClientScope(),
           { category: { in: ["Problema", "Dúvida", "Duvida"], mode: "insensitive" } },
           { isDeleted: false },
         ],
@@ -1267,7 +1307,7 @@ export class MovideskService {
     const enrichmentStates = await prisma.ticket.findMany({
       where: scopedSyncTicketWhere({
         createdDate: { gte: SYNC_SCOPE_START },
-        client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" },
+        ...syncClientScope(),
         isDeleted: false,
       }),
       select: {
@@ -1379,7 +1419,12 @@ export class MovideskService {
     const ownerName = owner && typeof owner === "object" && !Array.isArray(owner)
       ? (owner as Record<string, unknown>).businessName
       : null;
-    return names.find((name) => isSimerClient(name) || isConditionalSupportTicket(name, typeof ownerName === "string" ? ownerName : null)) ?? null;
+    const subject = (row as RemoteTicket).subject;
+    return names.find(name => isSimerClient(name))
+      ?? names.find(name => isConditionalSupportTicket(name, typeof ownerName === "string" ? ownerName : null))
+      ?? names.find(name => typeof subject === "string" && Number((row as RemoteTicket).type) === 2 &&
+        isCoopermutumSubject(name, subject))
+      ?? null;
   }
 
   private async reconstructFullCursor(nextSkip: number) {
@@ -1421,7 +1466,11 @@ export class MovideskService {
     const reconciliation = movideskReconciliationDue(movideskSyncAnchor(lastReconciliation), now);
     const incrementalSince = computeMovideskIncrementalSince(movideskSyncAnchor(lastIncremental), now);
     const recoverySince = new Date(Math.max(SYNC_SCOPE_START.getTime(), now.getTime() - MOVIDESK_RECONCILIATION_DAYS * 24 * 60 * 60_000));
-    return { since: reconciliation && recoverySince < incrementalSince ? recoverySince : incrementalSince, reconciliation };
+    const previous = lastIncremental?.metadata as { coopermutumTitles?: boolean; dexSeeds?: boolean; additionalProjects?: string[] } | null;
+    const additionalProjects = additionalProjectClients();
+    const projectBackfill = additionalProjects.filter(c=>!previous?.additionalProjects?.includes(c));
+    return { additionalProjects, projectBackfill, since: reconciliation && recoverySince < incrementalSince ? recoverySince : incrementalSince,
+      reconciliation, titleBackfill: !previous?.coopermutumTitles, dexBackfill: !previous?.dexSeeds };
   }
 
   /** Reconciliação pontual: consulta IDs explícitos, valida carteira e só grava com apply=true. */
@@ -1445,7 +1494,7 @@ export class MovideskService {
       const status = typeof row.status === "string" ? row.status : null;
       const created = typeof row.createdDate === "string" ? new Date(row.createdDate) : null;
       const permitted = Boolean(created && !Number.isNaN(created.getTime()) && created >= SYNC_SCOPE_START &&
-        (isSimerClient(client) || isConditionalSupportTicket(client, owner)));
+        client !== null);
       if (!permitted) { results.push({ id, outcome: "FORA_DO_ESCOPO", client, owner, status }); continue; }
       if (!apply) { results.push({ id, outcome: "APTO_PARA_IMPORTACAO", client, owner, status }); continue; }
       const imported = await new MovideskJsonImportService().execute(
@@ -1494,11 +1543,11 @@ export class MovideskService {
     }
 
     let skip = initialSkip;
-    for await (const rows of this.scopedPages({ since, cursor: fullCursor })) {
+    for await (const rows of this.scopedPages({ since, cursor: fullCursor, titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill, projectBackfill:window?.projectBackfill })) {
       summary.queriedPages = (summary.queriedPages ?? 0) + 1;
       if (!rows.length) break;
 
-      const scopedRows = rows.filter((row) => (isSimerClient(this.ticketClientName(row)) || isConditionalSupportTicket(this.ticketClientName(row), ((row as { owner?: { businessName?: string } | null }).owner)?.businessName)));
+      const scopedRows = rows.filter(row => this.ticketClientName(row) !== null);
       const result = scopedRows.length
         ? await new MovideskJsonImportService().execute(
             Buffer.from(JSON.stringify(scopedRows), "utf8"),
@@ -1538,19 +1587,19 @@ export class MovideskService {
       if (rows.length < PAGE_SIZE) break;
     }
 
-    if (mode === "FULL") {
+    if (mode === "FULL" || window?.titleBackfill || window?.dexBackfill || window?.projectBackfill.length) {
       // /tickets contém somente tickets com lastUpdate recente. A rota
       // /tickets/past completa o baseline com tickets cuja atualização
       // ultrapassou a janela de 90 dias documentada pelo Movidesk.
       let pastSkip = 0;
-      for await (const rows of this.scopedPages({ past: true })) {
+      for await (const rows of this.scopedPages({ past: true, backfillOnly: mode === "INCREMENTAL", titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill, projectBackfill:window?.projectBackfill })) {
         summary.queriedPages = (summary.queriedPages ?? 0) + 1;
         if (!rows.length) break;
-        const scopedRows = rows.filter((row) => isSimerClient(this.ticketClientName(row)) || isConditionalSupportTicket(this.ticketClientName(row), ((row as { owner?: { businessName?: string } | null }).owner)?.businessName));
+        const scopedRows = rows.filter(row => this.ticketClientName(row) !== null);
         const result = scopedRows.length
           ? await new MovideskJsonImportService().execute(
               Buffer.from(JSON.stringify(scopedRows), "utf8"),
-              { fileName: `API Movidesk · FULL histórico · página ${summary.pages + 1}`, userId: userId ?? null, source: "MOVIDESK_API" },
+              { fileName: `API Movidesk · ${mode} histórico · página ${summary.pages + 1}`, userId: userId ?? null, source: "MOVIDESK_API" },
             )
           : { totalRows: 0, created: 0, updated: 0, ignored: 0, errors: 0 };
         summary.pages += 1;
@@ -1559,7 +1608,7 @@ export class MovideskService {
         summary.updated += result.updated;
         summary.ignored += result.ignored;
         summary.errors += result.errors;
-        baselineState.progress = {
+        if (mode === "FULL") baselineState.progress = {
           nextSkip: pastSkip + rows.length,
           pages: summary.pages,
           processedRows: summary.totalRows,
@@ -1569,7 +1618,7 @@ export class MovideskService {
           errors: summary.errors,
           resumed: initialSkip > 0,
         };
-        console.info(`[movidesk-sync] FULL histórico página ${summary.pages} concluída | pastSkip=${pastSkip} | linhas=${rows.length} | processados=${summary.totalRows} | erros=${summary.errors}.`);
+        console.info(`[movidesk-sync] ${mode} histórico página ${summary.pages} concluída | pastSkip=${pastSkip} | linhas=${rows.length} | processados=${summary.totalRows} | erros=${summary.errors}.`);
         pastSkip += rows.length;
         if (rows.length < PAGE_SIZE) break;
       }
@@ -1584,6 +1633,7 @@ export class MovideskService {
           metadata: {
             startedAt: startedAt.toISOString(),
             reconciliation: summary.reconciliation ?? false,
+            coopermutumTitles: true, dexSeeds: true, additionalProjects: window?.additionalProjects ?? [],
             queriedPages: summary.queriedPages ?? 0,
             since: summary.since,
             pages: summary.pages,
@@ -1616,6 +1666,7 @@ export class MovideskService {
         : null;
     }
 
+    publishChanges();
     return summary;
   }
 

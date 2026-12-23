@@ -37,6 +37,8 @@ import type {
   UpdateInfo,
 } from "electron-updater";
 
+import { enableWindowFullscreen } from "./window/fullscreen.js";
+
 import {
   compareAppVersions,
   findBestUpdateRelease,
@@ -837,6 +839,12 @@ function registerIpcHandlers() {
     return { enabled: app.getLoginItemSettings().openAtLogin };
   });
 
+  ipcMain.on("notifications:chat-unread", (event, count: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return;
+    tray?.setToolTip(count ? `${APP_NAME} — ${count} ${count === 1 ? "mensagem não lida" : "mensagens não lidas"} no chat` : APP_NAME);
+  });
+
   ipcMain.handle("notifications:show", (event, input: unknown) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !Notification.isSupported()) return false;
     if (!input || typeof input !== "object") return false;
@@ -863,8 +871,10 @@ function registerIpcHandlers() {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
-      // Abrir o aviso do Windows não confirma leitura. O item permanece
-      // pendente no sino até o usuário abri-lo no Hub.
+      // Forward only scoped keys. The renderer checks the signed-in user and resolves the target.
+      if ((/^chat-message:\d+:\d+:\d+$/.test(key) || /^impl:\d+:(ticket|task|resumo):\d+:[\w.:-]+$/.test(key)) && mainWindow.webContents === event.sender) {
+        mainWindow.webContents.send("notifications:open-chat", key);
+      }
     });
     notification.show();
     return true;
@@ -2711,6 +2721,24 @@ function requestProbe(
   );
 }
 
+async function allowExistingBackend() {
+  if (!app.isPackaged || USE_CENTRAL_SERVER) return true;
+  const probe = await requestProbe(HEALTH_URL + "/live");
+  let version = "";
+  try {
+    const live = JSON.parse(probe.body || "{}");
+    if (typeof live?.version === "string") version = live.version.trim().slice(0, 80);
+  } catch { /* Servidores antigos podem não fornecer a versão. */ }
+  if (version === app.getVersion()) return true;
+  const choice = await dialog.showMessageBox({
+    type: "warning", title: APP_NAME,
+    message: `Outro serviço está usando a porta ${BACKEND_PORT}.`,
+    detail: `Serviço local ${version || "sem versão identificada"} · Aplicativo ${app.getVersion()}\n\nO Hub pode exibir uma versão diferente. Se estiver desenvolvendo pelo VS Code, pare o backend e o frontend nos terminais e abra o Hub novamente.`,
+    buttons: ["Fechar o Hub", "Usar o serviço existente"], defaultId: 0, cancelId: 0,
+  });
+  return choice.response === 1;
+}
+
 async function checkBackendHealth() {
   const probe =
     await requestProbe(
@@ -3048,10 +3076,10 @@ function createWindow() {
       },
     });
 
-  /*
-   * Mantém o layout mais confortável em notebooks menores,
-   * equivalente ao zoom de 90% que já vinha funcionando bem.
-   */
+  if (process.platform === "win32") {
+    enableWindowFullscreen(mainWindow);
+  }
+
   mainWindow.on("close", (event) => {
     if (process.platform === "win32" && tray && !isQuitting) {
       event.preventDefault();
@@ -3059,6 +3087,10 @@ function createWindow() {
     }
   });
 
+  /*
+   * Mantém o layout mais confortável em notebooks menores,
+   * equivalente ao zoom de 90% que já vinha funcionando bem.
+   */
   mainWindow.webContents.setZoomFactor(
     metrics.zoomFactor
   );
@@ -3251,6 +3283,7 @@ async function bootstrap() {
   if (
     backendAlreadyReady
   ) {
+    if (!await allowExistingBackend()) { app.quit(); return; }
     console.log(
       "[desktop] Backend já estava online e conectado ao banco."
     );
@@ -3274,6 +3307,7 @@ async function bootstrap() {
   const backendAlreadyOnline = await checkBackendHealth();
 
   if (backendAlreadyOnline) {
+    if (!await allowExistingBackend()) { app.quit(); return; }
     console.log(
       "[desktop] Backend já está respondendo; aguardando somente a prontidão do banco."
     );

@@ -1,3 +1,5 @@
+import { HubCardHeader } from "../components/HubCardHeader";
+import { useAnalysisPortfolio } from "../components/AnalysisPortfolio";
 import {
   Alert, Box, Button, Card, CardContent, Chip, IconButton, MenuItem, Stack, TextField, Typography, useTheme,
 } from "@mui/material";
@@ -105,6 +107,12 @@ const appliedFilterSx = {
 } as const;
 
 export function Reports() {
+  const source=useAnalysisPortfolio();
+  return <PortfolioReports key={source.key} source={source}/>;
+}
+
+function PortfolioReports({source}:{source:ReturnType<typeof useAnalysisPortfolio>}) {
+  const endpointBase = source.endpoint+"/reports";
   const [calendar] = useState(() => {
     const reference = new Date();
     const recent = reportPeriod("365d", reference);
@@ -124,7 +132,7 @@ export function Reports() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void api.get<FilterOptions>("/reports/filters", { signal: controller.signal })
+    void api.get<FilterOptions>(endpointBase+"/filters", { signal: controller.signal })
       .then(response => {
         if (controller.signal.aborted) return;
         if (!Array.isArray(response.data?.clients)) throw new Error("Resposta de filtros inválida.");
@@ -136,7 +144,7 @@ export function Reports() {
         if (!controller.signal.aborted) setOptionsError(message);
       });
     return () => controller.abort();
-  }, [optionsRetry]);
+  }, [optionsRetry,endpointBase]);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -160,7 +168,7 @@ export function Reports() {
     setPreview({ definition, params, state: "loading" });
     setExportError("");
     try {
-      const endpoint = "/reports/" + definition.scope;
+      const endpoint = endpointBase + "/" + definition.scope;
       const config = { params, signal: controller.signal, timeout: 120_000 };
       let data: PreviewData;
       if (definition.scope === "client-sector") {
@@ -188,8 +196,8 @@ export function Reports() {
     setExporting(format);
     setExportError("");
     try {
-      await downloadReport("/reports/" + definition.scope + "." + format, params,
-        "techlead-hub-" + definition.scope + "-" + params.from + "-" + params.to + "." + format);
+      await downloadReport(endpointBase + "/" + definition.scope + "." + format, params,
+        "techlead-hub-" + (source.scoped?source.phase+"-":"") + definition.scope + "-" + params.from + "-" + params.to + "." + format);
     } catch (cause) {
       const error = await reportErrorMessage(cause);
       if (request.current === generation && !generation?.signal.aborted) setExportError(error);
@@ -205,7 +213,7 @@ export function Reports() {
   }
 
   return <Stack spacing={2.5} sx={{ minWidth: 0 }}>
-    <PageHeader eyebrow="Gestão" title="Relatórios Gerenciais" description="Escolha o período e os filtros no card do relatório. Gere a análise na tela e exporte em Excel ou PDF." />
+    <PageHeader eyebrow={"Gestão · "+source.label} action={source.picker} title="Relatórios Gerenciais" description="Escolha o período e os filtros no card do relatório. Gere a análise na tela e exporte em Excel ou PDF." />
 
     {optionsError && <Alert severity="warning" action={<Button size="small" color="inherit" onClick={() => {
       setOptionsError("");
@@ -216,7 +224,7 @@ export function Reports() {
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))" }, gap: 2 }}>
         {row.map(definition => {
           const expanded = preview?.definition.scope === definition.scope;
-          return <ReportCard key={definition.scope} definition={definition} options={options} calendar={calendar}
+          return <ReportCard key={definition.scope} endpointBase={endpointBase} portfolioLabel={source.label} definition={definition} options={options} calendar={calendar}
             loading={expanded && preview.state === "loading"} expanded={expanded}
             onGenerate={params => void generate(definition, params)} />;
         })}
@@ -225,7 +233,7 @@ export function Reports() {
         <Box ref={resultRef} id={resultId} role="region" aria-label={"Prévia de " + preview.definition.title}
           tabIndex={-1} sx={{ minWidth: 0, scrollMarginTop: 85, outline: "none" }}>
           <ExecutiveSection appearance="neutral" title={preview.definition.title}
-            subtitle={dateLabel(preview.params.from) + " a " + dateLabel(preview.params.to)}
+            subtitle={source.label+" · "+dateLabel(preview.params.from) + " a " + dateLabel(preview.params.to)}
             accent={preview.definition.accent} icon={<preview.definition.icon />}
             action={<IconButton aria-label="Fechar prévia" onClick={closePreview}><CloseRounded /></IconButton>}>
             {preview.state === "loading" && <ContentState kind="loading" title="Consolidando o relatório" />}
@@ -242,7 +250,7 @@ export function Reports() {
                   {preview.data.kind === "sector" && <Chip label={"Setor ou serviço · " + preview.data.report.sectorLabel} size="small" variant="outlined" sx={appliedFilterSx} />}
                   {preview.data.kind === "management" && !Object.keys(preview.params).some(key =>
                     key in filterDefinitions && Boolean(preview.params[key as FilterKey])) &&
-                    <Typography variant="body2" color="text.secondary">Carteira operacional SIMER</Typography>}
+                    <Typography variant="body2" color="text.secondary">Carteira SIMER · {source.label}</Typography>}
                 </Stack>
                 <Box sx={{ display: { xs: "grid", sm: "flex" }, gridTemplateColumns: "minmax(0, 1fr)",
                   flexWrap: "wrap", gap: .75, "& > .MuiButton-root": { whiteSpace: "normal", textAlign: "center" } }}>
@@ -254,7 +262,7 @@ export function Reports() {
                 </Box>
               </Box>
               {exportError && <Alert severity="error" onClose={() => setExportError("")}>{exportError}</Alert>}
-              {preview.data.kind === "sector" ? <ClientSectorReportPreview report={preview.data.report} />
+              {preview.data.kind === "sector" ? <ClientSectorReportPreview projectPhase={source.scoped?source.phase:undefined} report={preview.data.report} />
                 : <ManagementReportPreview report={preview.data.report} accent={preview.definition.accent} />}
             </Stack>}
           </ExecutiveSection>
@@ -263,7 +271,8 @@ export function Reports() {
   </Stack>;
 }
 
-function ReportCard({ definition, options, calendar, expanded, loading, onGenerate }: {
+function ReportCard({ endpointBase, portfolioLabel, definition, options, calendar, expanded, loading, onGenerate }: {
+  endpointBase:string; portfolioLabel:string;
   definition: ReportDefinition; options: FilterOptions; expanded: boolean; loading: boolean;
   calendar: { reference: Date; initial: ReportPeriod; hasLastMonth: boolean };
   onGenerate: (params: Params) => void;
@@ -297,20 +306,10 @@ function ReportCard({ definition, options, calendar, expanded, loading, onGenera
     if (!disabled) onGenerate({ ...filters, from: startDate, to: endDate });
   }} elevation={0} sx={{
     minWidth: 0, height: "100%", position: "relative", border: "1px solid",
-    borderColor: expanded ? alpha(accent, .65) : "divider", borderRadius: 2.5, overflow: "hidden",
-    background: dark ? "linear-gradient(145deg, " + alpha(accent, .09) + ", #111b2b 52%)"
-      : "linear-gradient(145deg, " + alpha(accent, .065) + ", #fff 52%)",
-    "&::before": { content: '""', position: "absolute", inset: "0 0 auto", height: 4, bgcolor: accent },
+    "--card-accent": accent, borderColor: expanded ? alpha(accent, .65) : "divider",
   }}>
     <CardContent sx={{ height: "100%", p: { xs: 1.75, md: 2.4 }, display: "flex", flexDirection: "column", gap: 1.7 }}>
-      <Stack direction="row" spacing={1.4} sx={{ alignItems: "flex-start", minWidth: 0 }}>
-        <Box sx={{ width: 43, height: 43, flexShrink: 0, borderRadius: 2, bgcolor: alpha(accent, dark ? .22 : .12),
-          color: dark ? "text.primary" : accent, display: "grid", placeItems: "center" }}><Icon /></Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography id={titleId} component="h2" variant="h6" sx={{ fontWeight: 800, lineHeight: 1.25 }}>{definition.title}</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: .45 }}>{definition.description}</Typography>
-        </Box>
-      </Stack>
+      <HubCardHeader titleId={titleId} title={definition.title} subtitle={definition.description} icon={<Icon />} />
       <Stack direction="row" useFlexGap spacing={.65} sx={{ flexWrap: "wrap" }}>
         {definition.topics.map(topic => <Chip key={topic} size="small" label={topic}
           sx={{ bgcolor: alpha(accent, dark ? .18 : .085), color: "text.primary", fontWeight: 650 }} />)}
@@ -346,7 +345,7 @@ function ReportCard({ definition, options, calendar, expanded, loading, onGenera
               {periodError}
             </Typography>}
           </>}
-          {sector ? <ClientSectorFilters clients={options.clients} client={filters.client ?? ""} sector={filters.sector ?? ""}
+          {sector ? <ClientSectorFilters portfolioLabel={portfolioLabel} reportEndpoint={endpointBase+"/client-sector"} clients={options.clients} client={filters.client ?? ""} sector={filters.sector ?? ""}
             onClient={client => changeFilters({ client, sector: undefined })} onSector={value => changeFilters({ sector: value })} />
             : definition.fields?.map(field => {
               const [label, list] = filterDefinitions[field];

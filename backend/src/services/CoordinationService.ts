@@ -6,7 +6,7 @@ import { AZURE_SUPPORT_CREATORS, resolveSupportCreator, PRODUCTION_CLIENTS, SUPP
 import { SIMER_SERVICE_CATALOG, suggestSimerService, type SimerServiceCatalogItem } from "../domain/SimerServiceCatalog";
 import { coordinationAzurePriorityPredicate, coordinationOpenAzurePredicate, coordinationOpenTicketPredicate, coordinationTicketPriorityPredicate, type CoordinationPriorityKind } from "../domain/CoordinationPredicates";
 import { productivityExpectedHours, sameOperationalPerson } from "../domain/ProductivityRules";
-import { coordinationDateBoundary, coordinationMonthKey } from "../domain/CoordinationPeriod";
+import { coordinationDateBoundary, coordinationMonthKey, coordinationMonthStart, coordinationRollingStart } from "../domain/CoordinationPeriod";
 
 type CoordinationCacheEntry = { expiresAt: number; value: unknown };
 const coordinationCache = new Map<string, CoordinationCacheEntry>();
@@ -31,7 +31,7 @@ export class CoordinationService {
     // Busca um registro adicional para informar truncamento sem confundir "quantidade carregada" com total real.
     const fetchLimit = Math.min(safeLimit + 1, 501);
     const since = coordinationDateBoundary(startDate)
-      ?? (serviceDays > 0 ? new Date(now.getTime() - Math.min(serviceDays, 730) * 86400000) : null);
+      ?? (serviceDays > 0 ? coordinationRollingStart(Math.min(serviceDays, 730), now) : null);
     const until = coordinationDateBoundary(endDate, true);
     const dates = { ...(since ? { gte: since } : {}), ...(until ? { lte: until } : {}) };
     const periodTickets = since || until ? [{ createdDate: dates }] : [];
@@ -151,7 +151,7 @@ export class CoordinationService {
   async integrationDetails(kind: "tickets" | "links" | "azure" | "services", days = 30, startDate?: string, endDate?: string) {
     const now = new Date();
     const safeDays = Math.min(Math.max(days || 30, 1), 730);
-    const since = coordinationDateBoundary(startDate) ?? new Date(now.getTime() - (safeDays - 1) * 86400000);
+    const since = coordinationDateBoundary(startDate) ?? coordinationRollingStart(safeDays, now);
     const until = coordinationDateBoundary(endDate, true) ?? now;
     const where = scopedTicketWhere({ AND: [ticketOperationalScope(), { isDeleted: false }, { createdDate: { gte: since, lte: until } }] });
     if (kind === "services") {
@@ -193,8 +193,7 @@ export class CoordinationService {
     const safeDays = Math.min(Math.max(days || 730, 1), 730);
     const now = new Date();
     const parsedStart = coordinationDateBoundary(startDate);
-    const since = parsedStart ?? (days > 0 ? new Date(now.getTime() - (safeDays - 1) * 86400000) : new Date("2026-01-01T00:00:00.000Z"));
-    if (!parsedStart) since.setHours(0, 0, 0, 0);
+    const since = parsedStart ?? (days > 0 ? coordinationRollingStart(safeDays, now) : coordinationDateBoundary("2026-01-01")!);
     const until = coordinationDateBoundary(endDate, true) ?? now;
     const ticketScope = ticketOperationalScope();
     const periodTicketScope = { AND: [ticketScope, { isDeleted: false }, { createdDate: { gte: since, lte: until } }] };
@@ -230,7 +229,7 @@ export class CoordinationService {
 
   async csatOverview(days = 180, startDate?: string, endDate?: string, portfolio: PortfolioSelection = "production") {
     const safeDays = Math.min(Math.max(days, 30), 730);
-    const since = coordinationDateBoundary(startDate) ?? new Date(Date.now() - safeDays * 86400000);
+    const since = coordinationDateBoundary(startDate) ?? coordinationRollingStart(safeDays);
     const until = coordinationDateBoundary(endDate, true);
     const responses = await prisma.movideskSurveyResponse.findMany({
       where: { responseDate: { gte: since, ...(until ? { lte: until } : {}) }, ticketId: { not: null }, type: 2, value: {gte:1,lte:5} },
@@ -263,7 +262,7 @@ export class CoordinationService {
     const monthlyMap = new Map<string, number[]>();
     for (const item of scoped) {
       if (!item.responseDate) continue;
-      const month = startDate ? coordinationMonthKey(item.responseDate) : item.responseDate.toISOString().slice(0,7);
+      const month = coordinationMonthKey(item.responseDate);
       monthlyMap.set(month, [...(monthlyMap.get(month) ?? []), item.value as number]);
     }
     const monthly = [...monthlyMap].sort(([a],[b]) => a.localeCompare(b)).map(([month,scores]) => ({ month, responses: scores.length, average: average(scores), positivePct: Math.round(scores.filter((value) => value >= 4).length / scores.length * 1000) / 10 }));
@@ -284,7 +283,7 @@ export class CoordinationService {
 
   async csatDetails(days = 180, filters: { client?: string; analyst?: string; service?: string; value?: number; minValue?: number; commentsOnly?: boolean; openedInPeriod?: boolean } = {}, startDate?: string, endDate?: string) {
     const safeDays = Math.min(Math.max(days, 30), 730);
-    const since = coordinationDateBoundary(startDate) ?? new Date(Date.now() - safeDays * 86400000);
+    const since = coordinationDateBoundary(startDate) ?? coordinationRollingStart(safeDays);
     const until = coordinationDateBoundary(endDate, true);
     const dates = { gte: since, ...(until ? { lte: until } : {}) };
     const responses = await prisma.movideskSurveyResponse.findMany({
@@ -324,7 +323,7 @@ export class CoordinationService {
   async slaDevelopmentFlow(days = 180, startDate?: string, endDate?: string, portfolio: PortfolioSelection = "production") {
     const customStart = coordinationDateBoundary(startDate);
     const customEnd = coordinationDateBoundary(endDate, true);
-    const since = customStart ?? new Date(Date.now() - Math.min(Math.max(days, 1), 730) * 86400000);
+    const since = customStart ?? coordinationRollingStart(Math.min(Math.max(days, 1), 730));
     const until = customEnd ?? new Date();
     const tickets = await prisma.ticket.findMany({
       where: scopedTicketWhere({ createdDate: { gte: since, lte: until } }, false, portfolio),
@@ -445,7 +444,7 @@ export class CoordinationService {
     const byPriority=["P1","P2","P3","P4"].map(priority=>({priority,...summarize(rows.filter(r=>r.urgency===priority)),rows:rows.filter(r=>r.urgency===priority).map(r=>r.movideskId)}));
     const owners=[...new Set(rows.map(r=>r.owner))].map(owner=>({owner,...summarize(rows.filter(r=>r.owner===owner)),rows:rows.filter(r=>r.owner===owner).map(r=>r.movideskId)})).sort((a,b)=>b.total-a.total);
     const clients=[...new Set(rows.map(r=>r.client??"Sem cliente"))].map(client=>({client,...summarize(rows.filter(r=>(r.client??"Sem cliente")===client)),rows:rows.filter(r=>(r.client??"Sem cliente")===client).map(r=>r.movideskId)})).sort((a,b)=>b.total-a.total);
-    const monthKey=(date:Date)=>date.toISOString().slice(0,7);
+    const monthKey = coordinationMonthKey;
     const monthLabel=(key:string)=>{const [year,month]=key.split("-");return new Intl.DateTimeFormat("pt-BR",{month:"short",year:"2-digit",timeZone:"UTC"}).format(new Date(Date.UTC(Number(year),Number(month)-1,1))).replace(".","");};
     const monthly=[...new Set(rows.map(r=>monthKey(r.taskCreatedAt)))].sort().map(month=>{const group=rows.filter(r=>monthKey(r.taskCreatedAt)===month);const completed=group.filter(r=>r.taskConcludedAt);return{month,label:monthLabel(month),total:group.length,concluded:completed.length,avgSupportMinutes:avg(group.map(r=>r.supportMinutes)),avgFactoryMinutes:avg(completed.map(r=>r.factoryMinutes!)),avgTotalMinutes:avg(completed.map(r=>r.totalMinutes!)),supportWithinPct:group.length?Math.round(group.filter(r=>r.supportPct<=100).length/group.length*1000)/10:0,factoryWithinPct:completed.length?Math.round(completed.filter(r=>(r.factoryPct??Infinity)<=100).length/completed.length*1000)/10:0,totalWithinPct:completed.length?Math.round(completed.filter(r=>(r.totalPct??Infinity)<=100).length/completed.length*1000)/10:0}});
     const totals = summarize(rows);
@@ -491,15 +490,10 @@ export class CoordinationService {
 
   async serviceIntelligence(filters: { client?: string; analyst?: string; months?: number; startDate?: string; endDate?: string } = {}) {
     const months = Math.min(Math.max(filters.months ?? 6, 1), 24);
-    const parseDate = (value?: string, endOfDay = false) => {
-      if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-      const date = new Date(`${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}`);
-      return Number.isNaN(date.getTime()) ? null : date;
-    };
-    const customStart = parseDate(filters.startDate);
-    const customEnd = parseDate(filters.endDate, true);
+    const customStart = coordinationDateBoundary(filters.startDate);
+    const customEnd = coordinationDateBoundary(filters.endDate, true);
     const now = new Date();
-    const since = customStart ?? (() => { const d = new Date(now); d.setMonth(d.getMonth() - months + 1); d.setDate(1); d.setHours(0,0,0,0); return d; })();
+    const since = customStart ?? coordinationMonthStart(months, now);
     const until = customEnd ?? now;
     if (since > until) throw new Error("Período inválido: data inicial posterior à final.");
     const periodMs = Math.max(until.getTime() - since.getTime() + 1, 86400000);
@@ -565,7 +559,7 @@ export class CoordinationService {
     let specific = 0, genericCount = 0, withoutService = 0, suspected = 0;
     const samples: Array<{ movideskId: number; subject: string; client: string | null; owner: string | null; currentService: string; suggestedService: string | null; confidence: string | null; evidence: string[]; createdDate: Date }> = [];
     for (const ticket of tickets) {
-      const key = ticket.createdDate.toISOString().slice(0, 7);
+      const key = coordinationMonthKey(ticket.createdDate);
       const month = monthsMap.get(key) ?? { month: key, total: 0, specific: 0, generic: 0, withoutService: 0, suspected: 0 };
       month.total += 1;
       const path = pathOf(ticket);
@@ -673,7 +667,7 @@ export class CoordinationService {
     const now = new Date();
     const ticketScope = ticketOperationalScope();
     const serviceSince = coordinationDateBoundary(startDate)
-      ?? (serviceDays > 0 ? new Date(now.getTime() - Math.min(serviceDays, 730) * 86400000) : null);
+      ?? (serviceDays > 0 ? coordinationRollingStart(Math.min(serviceDays, 730), now) : null);
     const serviceUntil = coordinationDateBoundary(endDate, true) ?? now;
     const periodTicketFilter = serviceSince ? [{ createdDate: { gte: serviceSince, lte: serviceUntil } }] : [];
     const periodAzureFilter = serviceSince ? [{ azureCreatedAt: { gte: serviceSince, lte: serviceUntil } }] : [];

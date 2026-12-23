@@ -1,3 +1,5 @@
+import { HubCardHeader } from "./HubCardHeader";
+import { CorrectionTaskTable, type CorrectionTableRow } from "./CorrectionTaskTable";
 import { DetailDrawer } from "./DetailDrawer";
 import { KpiGrid } from "./KpiGrid";
 import { useEffect, useMemo, useState } from "react";
@@ -18,12 +20,6 @@ import {
   MenuItem,
   Select,
   Stack as MuiStack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   TextField,
   Tooltip as MuiTooltip,
   Typography,
@@ -99,22 +95,12 @@ function InfoButton({ title, description }: { title: string; description: string
 }
 
 function CardHeading({ title, subtitle, info }: { title: string; subtitle?: string; info: string }) {
-  return (
-    <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1 }}>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 850, fontSize: ".98rem" }}>{title}</Typography>
-        {subtitle && <Typography variant="caption" color="text.secondary">{subtitle}</Typography>}
-      </Box>
-      <InfoButton title={title} description={info} />
-    </Box>
-  );
+  return <HubCardHeader title={title} compact subtitle={subtitle}
+    tools={<InfoButton title={title} description={info} />} />;
 }
 
-type Row = {
-  id:number; title:string; client:string|null; createdBy:string|null; createdAt:string|null; status:string;
-  lastStateChangedAt:string|null; urgency:string|null; prioritized:boolean|null; assignedTo:string|null;
-  assignedAtClose?:string|null; assignedToSource?:"local-sync"|"azure-current"|"unavailable";
-  terminalAt:string|null; remoteUrl:string|null; stateAtOpen?:string|null; stateAtClose?:string|null;
+type Row = CorrectionTableRow & {
+  assignedAtClose?:string|null; stateAtOpen?:string|null; stateAtClose?:string|null;
   registeredInPeriod:boolean; deliveredInPeriod:boolean; canceledInPeriod:boolean;
   enteredRegistrationInPeriod:boolean; backlogInitial:boolean; backlogCurrent:boolean;
   inPeriodUniverse?:boolean;
@@ -830,58 +816,17 @@ export function CorrectionMonthlyPanel() {
               </Stack>
             </Stack>
 
-            <TableContainer sx={{mt:1.2,maxHeight:560,border:"1px solid",borderColor:"divider",borderRadius:"10px",overflow:"auto"}}>
-              <Table stickyHeader size="small">
-                <TableHead sx={{"& .MuiTableCell-head":{bgcolor:"background.paper",color:"text.primary",fontWeight:800,borderBottom:"1px solid",borderColor:"divider",whiteSpace:"nowrap",opacity:1}}}>
-                  <TableRow>
-                    {["ID","Título","Cliente","Criado por","Criação","Status","Última mudança","Urgência","Priorizada","Responsável","Conclusão/Cancelamento"].map(header=><TableCell key={header}>{header}</TableCell>)}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {detailed.map(row=>
-                    <TableRow hover key={row.id} onClick={()=>{setSelectedTaskId(row.id);setDrawerTitle(`Task #${row.id}`);setDrawerOpen(true)}} sx={{cursor:"pointer"}}>
-                      <TableCell>
-                        {row.remoteUrl
-                          ? <Button
-                              size="small"
-                              component="a"
-                              href={row.remoteUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              endIcon={<OpenInNewOutlined sx={{fontSize:"14px !important"}}/>}
-                              onClick={event=>event.stopPropagation()}
-                              sx={{fontWeight:850,minWidth:0}}
-                            >
-                              {row.id}
-                            </Button>
-                          : <Button
-                              size="small"
-                              onClick={event=>{
-                                event.stopPropagation();
-                                setDrawerOpen(false);
-                                navigate(`/correcoes?task=${row.id}`);
-                              }}
-                              sx={{fontWeight:850,minWidth:0}}
-                            >
-                              {row.id}
-                            </Button>
-                        }
-                      </TableCell>
-                      <TableCell sx={{minWidth:240,maxWidth:360,fontWeight:650}}>{row.title}</TableCell>
-                      <TableCell>{row.client||"—"}</TableCell>
-                      <TableCell>{row.createdBy||"—"}</TableCell>
-                      <TableCell>{fmt(row.createdAt)}</TableCell>
-                      <TableCell><Chip size="small" label={row.status}/></TableCell>
-                      <TableCell>{fmt(row.lastStateChangedAt)}</TableCell>
-                      <TableCell>{row.urgency||"—"}</TableCell>
-                      <TableCell>{row.prioritized===null?"—":row.prioritized?"Sim":"Não"}</TableCell>
-                      <TableCell><MuiTooltip title={row.assignedToSource==="azure-current"?"Consultado no Azure atual":row.assignedToSource==="local-sync"?"Última sincronização local do Azure":row.assignedToSource==="unavailable"?"Responsável atual não recuperado":""}><span>{row.assignedTo||"—"}</span></MuiTooltip></TableCell>
-                      <TableCell>{TERMINAL.has(row.status)?fmt(row.terminalAt):"—"}</TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </TableContainer>
+            <CorrectionTaskTable rows={detailed}
+              onInspect={id => {
+                setSelectedTaskId(id);
+                setDrawerTitle(`Task #${id}`);
+                setDrawerOpen(true);
+              }}
+              onOpen={id => {
+                setDrawerOpen(false);
+                navigate(`/correcoes?task=${id}`);
+              }}
+            />
             <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:.9}}>
               Fonte: {report.source}. O fechamento histórico não deve ser alterado por movimentações posteriores ao período.
             </Typography>

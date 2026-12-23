@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { SUPPORT_ANALYSTS } from "../config/supportAnalysts";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
@@ -26,7 +27,7 @@ import {
 } from "@mui/material";
 
 import {
-  InfoOutlined, InsightsOutlined,
+  InfoOutlined,
 } from "@mui/icons-material";
 
 import {
@@ -82,6 +83,8 @@ import {
 } from "../utils/serviceLevel";
 import { formatSlaCompliance } from "../utils/coordinationSlaHealth";
 import { calculateTimestampSla } from "../utils/timestampSla";
+import { buildMonthlySla } from "../utils/monthlySla";
+import { SelectableLines } from "../components/ExecutiveChartControls";
 import { auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
 
 const normalizePerson = (value?: string | null) => (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleUpperCase("pt-BR");
@@ -179,18 +182,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
   const navigate = useNavigate();
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
-  const performancePanelSx = {
-    ...analyticalPanelSx,
-    mb: 1.75,
-    borderRadius: { xs: 2.5, md: 3 },
-    borderColor: isDark ? "rgba(80,157,190,.22)" : "rgba(30,96,130,.13)",
-    background: isDark
-      ? "radial-gradient(ellipse at 100% 0%, rgba(32,173,197,.10), transparent 38%), linear-gradient(145deg, #0D2236 0%, #0A192A 100%)"
-      : "radial-gradient(ellipse at 100% 0%, rgba(35,173,191,.07), transparent 38%), linear-gradient(145deg, #FFFFFF 0%, #F5FAFC 100%)",
-    boxShadow: isDark ? "0 16px 40px rgba(0,0,0,.17), inset 0 1px 0 rgba(255,255,255,.025)" : "0 14px 34px rgba(21,54,76,.055), inset 0 1px 0 rgba(255,255,255,.8)",
-    "&:before": { content: '""', position: "absolute", inset: "0 0 auto", height: 2, background: "linear-gradient(90deg, transparent, rgba(42,205,201,.8), rgba(56,189,248,.65), transparent)", opacity: isDark ? .72 : .48 },
-    "&:hover": { borderColor: isDark ? "rgba(56,189,248,.34)" : "rgba(30,140,166,.26)", boxShadow: isDark ? "0 20px 48px rgba(0,0,0,.22)" : "0 18px 40px rgba(21,54,76,.08)" },
-  } as const;
+  const performancePanelSx = { ...analyticalPanelSx, mb: 1.75 } as const;
   const [hiddenTrendSeries, setHiddenTrendSeries] = useState<Set<string>>(() => new Set());
   const [analystsPage, setAnalystsPage] = useState(0);
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -207,6 +199,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
     effectiveEndDate,
   } = useFilters();
 
+  const [retryCount, retryTickets] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     loadRequestRef.current?.abort();
@@ -218,7 +211,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
       refreshing = true;
       try {
         if (initial) setLoading(true);
-        setError(null);
+        if (initial) setError(null);
         const snapshot = await getTicketSnapshot<Ticket>(portfolio);
         if (!controller.signal.aborted) {
           setTickets(snapshot);
@@ -240,7 +233,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
       unsubscribeRefresh();
       controller.abort();
     };
-  }, [portfolio]);
+  }, [portfolio, retryCount]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -255,8 +248,8 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
   }, [qualityRefreshVersion, portfolio]);
 
   const periodBounds = useMemo(() => ({
-    start: startOfDay(effectiveStartDate),
-    end: endOfDay(effectiveEndDate),
+    start: effectiveStartDate,
+    end: effectiveEndDate,
   }), [effectiveStartDate, effectiveEndDate]);
 
   const operationalCohorts = useMemo(
@@ -540,6 +533,11 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
       .sort((a, b) => b.score - a.score);
   }, [evaluatedTickets]);
 
+  const monthlySla = useMemo(
+    () => buildMonthlySla(tickets, periodBounds.end),
+    [tickets, periodBounds.end],
+  );
+
   const trends = useMemo(() => {
     const groups = new Map<string, Ticket[]>();
     periodTickets.forEach((ticket) => {
@@ -626,6 +624,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
         status={loading ? "loading" : "error"}
         data={tickets}
         error={error}
+        onRetry={() => retryTickets(n => n + 1)}
         loading={<ContentState kind="loading" title="Carregando desempenho" minHeight={360} />}
       >
         {() => null}
@@ -933,6 +932,53 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
           }}
         />
       </Box>
+
+      <Card elevation={0} sx={performancePanelSx}>
+        <CardContent>
+          <CardSectionHeader
+            title="Evolução mensal do SLA"
+            subtitle={`12 meses até ${periodBounds.end.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })} · carteira selecionada`}
+            info={{
+              title: "Evolução mensal do SLA",
+              summary: "Compara a primeira resposta e a solução mês a mês, com a mesma metodologia dos indicadores de SLA desta tela.",
+              calculation: "Atendimentos dentro do prazo ÷ atendimentos com medição válida × 100. Os meses sem medição permanecem sem valor.",
+              source: "Movidesk · prazos e timestamps sincronizados",
+              periodRule: "Últimos 12 meses civis, até a data final do filtro. Primeira resposta: mês da abertura. Solução: mês da resolução, inclusive atendimentos abertos em meses anteriores. O mês final pode ser parcial.",
+              notes: "Selecione um ponto para consultar os atendimentos medidos e o total dentro e fora do prazo.",
+            }}
+          />
+          <Box sx={{ mt: 2, minWidth: 0 }}>
+            <SelectableLines
+              embedded
+              title=""
+              description=""
+              percent
+              data={monthlySla.map(({ month, label, response, solution }) => ({
+                month, label, response: response.percentage, solution: solution.percentage,
+              }))}
+              series={[
+                { key: "response", name: "SLA de primeira resposta", color: aliareColors.green },
+                { key: "solution", name: "SLA de solução", color: semanticChartColors.normal },
+              ]}
+              emptyMessage="Sem medições de SLA nos 12 meses da carteira selecionada."
+              onInspect={(month, key) => {
+                const row = monthlySla.find(item => item.month === month);
+                if (!row || (key !== "response" && key !== "solution")) return;
+                const metric = row[key];
+                if (!metric.measured) return;
+                setDrilldown({
+                  title: `SLA de ${key === "response" ? "primeira resposta" : "solução"} · ${row.label}`,
+                  subtitle: `${formatSlaRate(metric.percentage)} · ${metric.within} no prazo · ${metric.outside} fora do prazo · ${metric.measured} medidos`,
+                  tickets: metric.measuredTickets,
+                });
+              }}
+            />
+          </Box>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+            Meses sem medição são exibidos como lacunas. O último mês considera os dados até a data final do filtro.
+          </Typography>
+        </CardContent>
+      </Card>
 
       <Card
         elevation={0}
@@ -1377,9 +1423,9 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
         onClose={() => setDrilldown(null)}
         title={drilldown?.title ?? "Atendimentos"}
         subtitle={drilldown?.subtitle ?? "Atendimentos que compõem este indicador"}
-        actions={drilldown && <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise de desempenho"} /></Box>}
       >
-        {drilldown && <TicketDrilldownExplorer portfolio={portfolio} key={drilldown.title} tickets={drilldown.tickets}
+        {drilldown && <TicketDrilldownExplorer initialVisible={30} actions={filtered => <ExportTicketsButton tickets={filtered} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise de desempenho"} />}
+          portfolio={portfolio} key={drilldown.title} tickets={drilldown.tickets}
         extra={(ticket) => <Stack direction="row" spacing={1} sx={{alignItems:"center",justifyContent:"space-between",mt:1}}>
           <Typography variant="caption" color="text.secondary">Solução: {formatRemainingTime(ticket)}</Typography>
           <DeadlineMiniChip bucket={getDeadlineBucketFromTicket(ticket)}/>
@@ -1820,18 +1866,6 @@ function isOpen(ticket: Ticket) {
   return isOperationallyOpen(ticket);
 }
 
-function startOfDay(date: Date) {
-  const result = new Date(date);
-  result.setHours(0, 0, 0, 0);
-  return result;
-}
-
-function endOfDay(date: Date) {
-  const result = new Date(date);
-  result.setHours(23, 59, 59, 999);
-  return result;
-}
-
 function formatDayKey(value: string) {
   const date = new Date(value);
 
@@ -1988,26 +2022,12 @@ function CardSectionHeader({
   subtitle: string;
   info: CardInfo;
 }) {
-  return (
-    <Stack id={"section-" + encodeURIComponent(title)} direction="row" useFlexGap spacing={1}
-      sx={{ alignItems: "flex-start", justifyContent: "space-between", width: { xs: "100%", sm: "auto" }, maxWidth: "100%", minWidth: 0 }}>
-      <Stack direction="row" spacing={1.1} sx={{ alignItems: "center", minWidth: 0 }}>
-        <Box sx={{ width: { xs: 32, sm: 40 }, height: { xs: 32, sm: 40 }, flex: "0 0 auto", display: "grid", placeItems: "center", borderRadius: 1.8, color: "var(--hub-action-text)", bgcolor: "action.hover", border: "1px solid", borderColor: "divider" }}><InsightsOutlined fontSize="small" /></Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 850, fontSize: "1.02rem", letterSpacing: "-.015em", overflowWrap: "anywhere" }}>
-            {title}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .15, overflowWrap: "anywhere" }}>
-            {subtitle}
-          </Typography>
-        </Box>
-      </Stack>
-      <Stack direction="row" spacing={.4} sx={{ alignItems: "center", flexShrink: 0 }}>
-        <FavoriteAction title={title} targetId={"section-" + encodeURIComponent(title)} />
-        <CardInfoButton info={info} />
-      </Stack>
-    </Stack>
-  );
+  const id = "section-" + encodeURIComponent(title);
+  return <Box id={id} sx={{ minWidth: 0, maxWidth: "100%" }}>
+    <HubCardHeader title={title} subtitle={subtitle} tools={<>
+      <CardInfoButton info={info} /><FavoriteAction title={title} targetId={id} />
+    </>} />
+  </Box>;
 }
 
 function ClickableTableMetric({

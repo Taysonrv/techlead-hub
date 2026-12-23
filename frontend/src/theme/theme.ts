@@ -1,3 +1,4 @@
+import { cardSurface } from "./layoutTokens";
 import { createTheme } from "@mui/material/styles";
 import type { PaletteMode } from "@mui/material";
 
@@ -25,19 +26,19 @@ export const aliareColors = {
     "#DDF8EC",
 
   background:
-    "#F5F6F7",
+    "#E3EBF2",
 
   paper:
     "#FFFFFF",
 
   border:
-    "#E3E6E8",
+    "#D2DEE8",
 
   text:
     "#171717",
 
   textSecondary:
-    "#667085",
+    "#4C6074",
 
   success:
     "#17A673",
@@ -131,21 +132,14 @@ export function createAppTheme(mode: PaletteMode = "light") {
       MuiCard: {
         styleOverrides: {
           root: {
+            ...cardSurface,
             position: "relative",
-            border: `1px solid ${border}`,
-            boxShadow: dark ? "0 6px 20px rgba(0,0,0,.12)" : "0 3px 14px rgba(16,24,40,.045)",
-            borderRadius: "var(--hub-radius-lg)",
             overflow: "hidden",
-            backdropFilter: undefined,
-            background: paper,
-            backgroundColor: paper,
-            transition: "border-color .18s ease, box-shadow .18s ease, transform .18s ease, background-color .18s ease",
-            "&[role='button']:hover, &:has(.MuiCardActionArea-root):hover": {
-              borderColor: dark ? "rgba(70,194,163,.30)" : "rgba(24,199,122,.22)",
-              boxShadow: dark ? "0 18px 46px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.035)" : "0 14px 34px rgba(15,23,42,.075)",
+            "&[role='button']:hover, &:has(.MuiCardActionArea-root):hover, &:focus-within": {
+              borderColor: "var(--card-accent, var(--hub-accent))",
             },
             "&[role='button']:focus-visible": {
-              outline: "2px solid " + aliareColors.green,
+              outline: "2px solid var(--hub-accent)",
               outlineOffset: 2,
             },
           },
@@ -166,9 +160,8 @@ export function createAppTheme(mode: PaletteMode = "light") {
       MuiCardHeader: {
         styleOverrides: {
           root: {
-            padding: "18px 20px 12px",
-            borderBottom: `1px solid ${border}`,
-            backgroundColor: "var(--hub-surface-raised)",
+            padding: "var(--hub-card-pad) var(--hub-card-pad) 0",
+            gap: 10, flexWrap: "wrap",
           },
           title: { fontWeight: 800, letterSpacing: "-.01em" },
           subheader: { color: textSecondary },
@@ -178,7 +171,9 @@ export function createAppTheme(mode: PaletteMode = "light") {
         styleOverrides: {
           root: {
             position: "relative",
-            "&:last-child": { paddingBottom: 20 },
+            minWidth: 0,
+            padding: "var(--hub-card-pad)",
+            "&:last-child": { paddingBottom: "var(--hub-card-pad)" },
           },
         },
       },
@@ -331,6 +326,8 @@ export function createAppTheme(mode: PaletteMode = "light") {
             minWidth: 0,
             overflowX: "auto",
             overscrollBehaviorX: "contain",
+            "@media screen": { "&:has(tbody > tr:nth-of-type(13))": { maxHeight: "68vh" } },
+            "@media print": { maxHeight: "none !important", overflow: "visible !important" },
             backgroundColor: paper,
             "& .MuiTableBody-root .MuiTableRow-root:last-child .MuiTableCell-root": { borderBottom: 0 },
           },
@@ -361,7 +358,9 @@ export function createAppTheme(mode: PaletteMode = "light") {
           },
           body: {
             maxWidth: 420,
-            overflowWrap: "anywhere",
+            overflowWrap: "break-word",
+            wordBreak: "normal",
+            "&:first-of-type:not(.MuiTableCell-paddingCheckbox)": { minWidth: "7ch" },
           },
         },
       },
@@ -393,7 +392,14 @@ export function createAppTheme(mode: PaletteMode = "light") {
       },
       MuiAlert: {
         styleOverrides: {
+          message: { minWidth: 0, overflowWrap: "anywhere" },
+          action: { minWidth: 0, flexWrap: "wrap", maxWidth: "100%" },
           root: {
+            "@media (max-width: 599px)": {
+              flexWrap: "wrap",
+              "& .MuiAlert-message": { flex: "1 1 65%" },
+              "& .MuiAlert-action": { marginRight: 0, paddingLeft: 0 },
+            },
             borderRadius: 10,
             border: `1px solid ${border}`,
             alignItems: "center",

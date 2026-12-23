@@ -1,3 +1,4 @@
+import { cardSurface } from "../theme/layoutTokens";
 import { Box, Stack, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 
@@ -27,32 +28,19 @@ export function PageHeader({
       sx={{
         justifyContent: "space-between",
         alignItems: { xs: "stretch", lg: "center" },
-        gap: { xs: 1.2, sm: 1.4, lg: 2 },
-        minWidth: 0,
-        mb: neutral ? 0 : { xs: 1.75, md: 2.25 },
+        gap: 1.25, flexWrap: "wrap",
+        mb: neutral ? 0 : 1.5,
         position: "relative",
         overflow: "hidden",
-        p: { xs: 1.75, sm: 2.25, md: 2.5 },
+        p: { xs: 1.5, md: 1.75 },
         width: "100%",
         maxWidth: "100%",
         boxSizing: "border-box",
-        borderRadius: "var(--hub-radius-lg)",
-        isolation: "isolate",
-        border: "1px solid",
-        borderColor: "divider",
-        backgroundColor: "var(--hub-surface)",
+        ...cardSurface, "--card-accent": accent,
         boxShadow: neutral ? "none" : "var(--hub-shadow-card)",
-        "&::before": {
-          content: '""',
-          position: "absolute",
-          inset: "0 auto 0 0",
-          width: 3,
-          backgroundColor: neutral ? "var(--hub-info)" : "var(--hub-accent)",
-        },
-
       }}
     >
-      <Box sx={{ position: "relative", zIndex: 1, minWidth: 0, flex: 1 }}>
+      <Box sx={{ position: "relative", zIndex: 1, minWidth: 0, flex: { xs: "auto", lg: "1 1 330px" } }}>
         {eyebrow && (
           <Typography
             variant="caption"
@@ -76,9 +64,8 @@ export function PageHeader({
             letterSpacing: "-.028em",
             fontSize: {
               xs: "clamp(1.4rem, 5.5vw, 1.75rem)",
-              sm: "2rem",
-              md: "2.2rem",
-              xl: "2.35rem",
+              sm: "1.75rem",
+              md: "1.9rem",
             },
             lineHeight: 1.12,
             overflowWrap: "anywhere",
@@ -119,10 +106,10 @@ export function PageHeader({
           sx={{
             position: "relative",
             zIndex: 1,
-            flexShrink: 0,
+            flexShrink: 1,
             alignSelf: { xs: "stretch", lg: "center" },
             minWidth: 0,
-            maxWidth: { xs: "100%", lg: "48%" },
+            maxWidth: "100%",
             p: 0,
             borderRadius: 0,
             border: 0,
@@ -131,7 +118,8 @@ export function PageHeader({
             boxShadow: "none",
             backdropFilter: "none",
             "& > *": { maxWidth: "100%", minWidth: 0 },
-            "& .MuiButton-root": { width: { xs: "100%", sm: "auto" } },
+            "& > .MuiStack-root": { flexWrap: "wrap", rowGap: 1, alignItems: { sm: "center" }, "& > *": { minWidth: 0, maxWidth: "100%" } },
+            "& .MuiButton-root": { minHeight: 38, whiteSpace: "normal", overflowWrap: "break-word", width: { xs: "100%", sm: "auto" } },
           }}
         >
           {action}

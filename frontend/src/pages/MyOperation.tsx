@@ -1,3 +1,6 @@
+import { HubCardHeader } from "../components/HubCardHeader";
+import { portfolioLabels, portfolioPath, type Portfolio } from "../utils/portfolio";
+import { inQueue } from "../utils/workspaceTools";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { Alert, Autocomplete, Box, Button, Card, CardContent, Chip, CircularProgress, FormControl, InputLabel, MenuItem, Select, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
@@ -14,7 +17,7 @@ import { useFilters } from "../context/FiltersContext";
 import { KpiCard } from "../components/KpiCard";
 import { DetailFieldGrid, DetailSection } from "../components/DetailPanel";
 
-type Ticket = { id: number; movideskId: number; subject: string; status: string; client: string | null; taskNumber: number | null; updatedAt: string };
+type Ticket = { baseStatus: string | null; urgency: string | null; dueDate: string | null; id: number; movideskId: number; subject: string; status: string; client: string | null; taskNumber: number | null; updatedAt: string };
 type WorkItem = { id: number; workItemType: string; title: string; state: string; client: string | null; participantClients?: string | string[] | null; assignedToName: string | null; prioritized: boolean | null; blockedProcess: boolean | null; registeredVersion: string | null; deliveredVersion: string | null; movideskTicket: number | null; participantMovideskTickets?: string | number[] | null; azureChangedAt: string | null };
 type VersionGroup = { channel: string; version: string; tasks: Array<Pick<WorkItem, "id" | "workItemType" | "title" | "state" | "deliveredVersion">> };
 type Data = { summary: { tickets: number; openWorkItems: number; concludedRecently: number; prioritized: number; blocked: number }; tickets: Ticket[]; workItems: WorkItem[]; latestVersions: VersionGroup[]; filters: { clients: string[]; types: string[]; analysts: string[]; teams: Array<{ name: string; members: string[] }> } };
@@ -45,7 +48,7 @@ const laneColors: Record<string, string> = {
 };
 const SHAREPOINT_SITE = "https://siagri365.sharepoint.com/sites/cooperativas-agroindustrias-simer";
 
-export function MyOperation() {
+export function MyOperation({ portfolio = "production" }: { portfolio?: Portfolio }) {
   const navigate = useNavigate();
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
@@ -81,10 +84,10 @@ export function MyOperation() {
     requestRef.current = controller;
     try {
       setLoading(true); setError("");
-      const response = await api.get<Data>("/workspace/my-operation", { signal: controller.signal, params: { client: client || undefined, analyst: analyst || undefined, team: team || undefined, type: type || undefined, search: search || undefined } });
+      const response = await api.get<Data>("/workspace/my-operation", { signal: controller.signal, params: { portfolio, client: client || undefined, analyst: analyst || undefined, team: team || undefined, type: type || undefined, search: search || undefined } });
       if (!controller.signal.aborted) setData(response.data);
     } catch { if (!controller.signal.aborted) setError("Não foi possível atualizar sua operação. Os dados anteriores foram preservados."); } finally { if (!controller.signal.aborted) setLoading(false); if (requestRef.current === controller) requestRef.current = null; }
-  }, [client, analyst, team, type, search]);
+  }, [portfolio, client, analyst, team, type, search]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), search ? 550 : 180); return () => { window.clearTimeout(timer); requestRef.current?.abort(); }; }, [load, search]);
 
   useEffect(() => subscribeTicketSnapshotRefresh(() => {
@@ -97,6 +100,9 @@ export function MyOperation() {
     const tasks = data.workItems.map<Unified>((item) => ({ key: `azure-${item.id}`, source: "AZURE", id: item.id, title: item.title, status: item.state, client: item.client, type: item.workItemType, updatedAt: item.azureChangedAt, workItem: item }));
     const sourceItems = sourceView === "tickets" ? tickets : sourceView === "tasks" ? tasks : [...tickets, ...tasks];
     return sourceItems.filter((item) => {
+      if (metric === "today") return item.ticket
+        ? inQueue({ ...item.ticket, isWithSimer: true }, "criticos", Date.now()) || inQueue({ ...item.ticket, isWithSimer: true }, "prazo", Date.now())
+        : Boolean(item.workItem?.blockedProcess && lane(item.status) !== "Concluídos/Fechados");
       if (metric === "tickets") return item.source === "MOVIDESK";
       if (metric === "open") return item.source === "AZURE" && lane(item.status) !== "Concluídos/Fechados";
       if (metric === "concluded") return item.source === "AZURE" && lane(item.status) === "Concluídos/Fechados";
@@ -154,7 +160,7 @@ export function MyOperation() {
 
   const openItem = async (item: Unified) => {
     if (item.ticket) {
-      navigate(`/tickets?movidesk=${item.id}`);
+      navigate(portfolioPath(`/operacao/tickets?movidesk=${item.id}`, portfolio));
       return;
     }
     setSelected(item); setDetail(null);
@@ -167,7 +173,7 @@ export function MyOperation() {
     const status = statusForLane(targetLane);
     try {
       setSavingStatus(true); setError("");
-      await api.patch(`/workspace/my-operation/tickets/${dragged.id}/status`, { status });
+      await api.patch(`/workspace/my-operation/tickets/${dragged.id}/status`, { status }, { params: { portfolio } });
       await load();
     } catch (requestError: unknown) {
       setError(getApiErrorMessage(requestError, "Não foi possível salvar a mudança de status."));
@@ -175,9 +181,9 @@ export function MyOperation() {
   };
 
   return <Box sx={{ pb: 4, minHeight: 0 }}>
-    <PageHeader eyebrow="Operação" title="Minha Operação" description="Seus atendimentos Movidesk e tarefas Azure em uma única experiência operacional." meta={`${items.length} registro(s) no recorte atual`} />
+    <PageHeader eyebrow="Operação" title="Minha Operação" description="Seus atendimentos Movidesk e tarefas Azure em uma única experiência operacional." meta={`${portfolioLabels[portfolio]} · ${items.length} registro(s) no recorte atual`} />
 
-    <Card variant="outlined" sx={{ mt: 2 }}><CardContent><Stack direction={{ xs: "column", md: "row" }} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.5 }}><Box><Typography sx={{ fontWeight: 850 }}>Filtros da operação</Typography><Typography variant="caption" color="text.secondary">Combine o recorte e alterne entre Kanban e lista sem perder o contexto.</Typography></Box><Chip size="small" variant="outlined" label={`${items.length} registro(s)`} /></Stack><Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))", xl: "repeat(3,minmax(0,1fr))" }, "& .MuiFormControl-root": { minWidth: "0 !important", width: "100%" }, "& .MuiSelect-select": { overflow: "hidden", textOverflow: "ellipsis" }, gap: 2 }}>
+    <Card variant="outlined" sx={{ mt: 2 }}><CardContent><Stack direction={{ xs: "column", md: "row" }} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.5 }}><Box><HubCardHeader compact title="Filtros da operação" subtitle="Combine o recorte e alterne entre Kanban e lista sem perder o contexto." /></Box><Chip size="small" variant="outlined" label={`${items.length} registro(s)`} /></Stack><Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))", xl: "repeat(3,minmax(0,1fr))" }, "& .MuiFormControl-root": { minWidth: "0 !important", width: "100%" }, "& .MuiSelect-select": { overflow: "hidden", textOverflow: "ellipsis" }, gap: 2 }}>
       <TextField size="small" label="Pesquisar ticket, tarefa ou assunto" value={search} onChange={(event) => setSearch(event.target.value)} slotProps={{ input: { startAdornment: <SearchOutlined sx={{ mr: 1, color: "text.disabled" }} /> } }} />
       <Autocomplete size="small" options={data?.filters.clients ?? []} value={client || null} onChange={(_, value) => setClient(value ?? "")} renderInput={(params) => <TextField {...params} label="Cliente" />} />
       <Autocomplete size="small" options={data?.filters.analysts ?? []} value={analyst || null} onChange={(_, value) => { setAnalyst(value ?? ""); if (value) setTeam(""); }} renderInput={(params) => <TextField {...params} label="Analista" />} />
@@ -189,6 +195,11 @@ export function MyOperation() {
     <Stack direction={{ xs: "column", md: "row" }} spacing={1} useFlexGap sx={{ mt: 1.5, alignItems: { md: "center" }, flexWrap: "wrap" }}>
       <FormControl size="small" sx={{ minWidth: 170 }}><InputLabel id="myoperation-select-4-label">Ordenação</InputLabel><Select labelId="myoperation-select-4-label" inputProps={{ id: "myoperation-select-4", "aria-labelledby": "myoperation-select-4-label" }} label="Ordenação" value={sort} onChange={(event) => setSort(event.target.value as SortMode)}><MenuItem value="priority">Prioridade operacional</MenuItem><MenuItem value="recent">Mais recentes</MenuItem><MenuItem value="oldest">Mais antigos</MenuItem></Select></FormControl>
       <Button size="small" variant="outlined" startIcon={<BookmarkAddOutlined />} onClick={saveCurrentView}>Salvar visão</Button>
+      <Tooltip title="Críticos, vencidos, a vencer em 24 horas e tarefas bloqueadas no recorte">
+        <Button size="small" variant={metric === "today" ? "contained" : "outlined"} onClick={() => {
+          setSourceView("both"); setMetric(metric === "today" ? "" : "today");
+        }}>O que agir hoje</Button>
+      </Tooltip>
       <Chip
         icon={<FilterAltOutlined />}
         label={metric === "attention" ? `Foco ativo · ${focusItems} item(ns)` : `${focusItems} item(ns) de atenção no recorte`}
@@ -227,7 +238,7 @@ export function MyOperation() {
         })}
       </Box> : <Stack spacing={1} sx={{ mt: 2 }}>{items.map((item) => <OperationCard key={item.key} item={item} draggable={false} onClick={() => void openItem(item)} />)}</Stack>}
 
-    <Card variant="outlined" sx={{ mt: 2 }}><CardContent><Stack direction={{ xs: "column", sm: "row" }} sx={{ justifyContent: "space-between", gap: 1 }}><Box><Typography variant="h6" sx={{ fontWeight: 850 }}>Versões atuais para consulta</Typography><Typography variant="body2" color="text.secondary">Últimas versões LTS, LTE e RC identificadas no Azure, com suas tarefas.</Typography></Box><Button endIcon={<OpenInNewOutlined />} onClick={() => navigate("/versoes")}>Abrir versões</Button></Stack>
+    <Card variant="outlined" sx={{ mt: 2 }}><CardContent><Stack direction={{ xs: "column", sm: "row" }} sx={{ justifyContent: "space-between", gap: 1 }}><Box><HubCardHeader compact title="Versões atuais para consulta" subtitle="Últimas versões LTS, LTE e RC identificadas no Azure, com suas tarefas." /></Box><Button endIcon={<OpenInNewOutlined />} onClick={() => navigate("/versoes")}>Abrir versões</Button></Stack>
       {data?.latestVersions.length ? <Box sx={{ mt: 2, display: "grid", gridTemplateColumns: { xs: "1fr", lg: "repeat(3,1fr)" }, gap: 1.5 }}>{data.latestVersions.map((group) => <Card key={group.channel} variant="outlined"><CardContent><Stack direction="row" sx={{ justifyContent: "space-between" }}><Chip label={group.channel} color="success" size="small" /><Typography sx={{ fontWeight: 850 }}>{group.version}</Typography></Stack><Stack spacing={.7} sx={{ mt: 1.5 }}>{group.tasks.map((task) => <Button key={task.id} onClick={() => navigate(`${route(task.workItemType)}?task=${task.id}`)} sx={{ justifyContent: "flex-start", textTransform: "none", textAlign: "left" }}>#{task.id} · {task.title}</Button>)}</Stack></CardContent></Card>)}</Box> : <Alert severity="info" sx={{ mt: 2 }}>Nenhuma versão LTS, LTE ou RC foi identificada.</Alert>}
     </CardContent></Card>
 
@@ -248,9 +259,9 @@ export function MyOperation() {
       </CardContent></Card>
       <Stack direction="row" spacing={1} sx={{ mt: 3, flexWrap: "wrap" }}><Button variant="outlined" startIcon={<ShareOutlined />} onClick={() => {
         if (!selected) return;
-        const path = selected.source === "MOVIDESK" ? `/tickets?movidesk=${selected.id}` : `${route(selected.type)}?task=${selected.id}`;
-        window.dispatchEvent(new CustomEvent("techlead-hub:share-chat", { detail: { label: selected.type, recordId: selected.id, title: selected.title, client: selected.client, status: selected.status, path } }));
-      }}>Compartilhar no Chat</Button><Button variant="contained" onClick={() => selected && navigate(selected.source === "MOVIDESK" ? `/tickets?movidesk=${selected.id}` : `${route(selected.type)}?task=${selected.id}`)}>Abrir registro completo</Button>{selected?.workItem?.movideskTicket && <Button onClick={() => navigate(`/tickets?movidesk=${selected?.workItem?.movideskTicket}`)}>Abrir atendimento</Button>}</Stack>
+        const path = selected.source === "MOVIDESK" ? `/operacao/tickets?movidesk=${selected.id}` : `${route(selected.type)}?task=${selected.id}`;
+        window.dispatchEvent(new CustomEvent("techlead-hub:share-chat", { detail: { label: selected.type, recordId: selected.id, title: selected.title, client: selected.client, status: selected.status, path: portfolioPath(path, portfolio) } }));
+      }}>Compartilhar no Chat</Button><Button variant="contained" onClick={() => selected && navigate(portfolioPath(selected.source === "MOVIDESK" ? `/operacao/tickets?movidesk=${selected.id}` : `${route(selected.type)}?task=${selected.id}`, portfolio))}>Abrir registro completo</Button>{selected?.workItem?.movideskTicket && <Button onClick={() => navigate(`/operacao/tickets?movidesk=${selected?.workItem?.movideskTicket}`)}>Abrir atendimento</Button>}</Stack>
     </DetailDrawer>
   </Box>;
 }

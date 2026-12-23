@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import {
   Alert,
   Box,
@@ -309,7 +310,7 @@ export function About() {
       {isAdmin && configurationApi && (
         <Card elevation={0} sx={{ mt: 2, border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}>
           <CardContent sx={{ p: 2.25, "&:last-child": { pb: 2.25 } }}>
-            <Typography sx={{ fontWeight: 800 }}>Configuração da aplicação</Typography>
+            <HubCardHeader title="Configuração da aplicação" compact />
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 2 }}>
               Banco e Azure DevOps são protegidos pelo Windows. Os segredos já gravados não são exibidos.
             </Typography>
@@ -520,7 +521,7 @@ export function About() {
           sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2.5 }}
         >
           <CardContent sx={{ p: 2.25, "&:last-child": { pb: 2.25 } }}>
-            <Typography sx={{ fontWeight: 800 }}>Informações da versão</Typography>
+            <HubCardHeader title="Informações da versão" compact />
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1.5 }}>
               Dados úteis para homologação e suporte.
             </Typography>

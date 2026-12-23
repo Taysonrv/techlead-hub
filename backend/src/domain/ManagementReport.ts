@@ -61,6 +61,7 @@ export type ManagementReport = {
 };
 
 export type ManagementTicket = {
+  projectSla?: string;
   movideskId: number;
   subject: string;
   client: string | null;
@@ -147,6 +148,7 @@ function situation(ticket: ManagementTicket) {
 }
 
 function sla(ticket: ManagementTicket): number {
+  if (ticket.projectSla) return ticket.projectSla === "within" ? 0 : ticket.projectSla === "outside" ? 1 : 2;
   const reported = normalize(ticket.solutionSlaIndicator);
   if (/\bnao\s+(?:foi\s+)?cumprid|\bnot met\b|\bexpired\b/.test(reported)) return 1;
   const official = classifyLeadershipSla(ticket.solutionSlaIndicator);

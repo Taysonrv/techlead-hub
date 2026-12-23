@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.1.0-rc.17 — 2026-12-23
+
+### Dashboard e indicadores
+
+- **Backlog diário.** Compare a posição atual com o dia anterior, a média e o pico do período. Selecione um ponto da curva para consultar os tickets. A posição de hoje usa os status em aberto. Os dias anteriores são estimativas.
+- **Resolução por agente.** Compare resolvidos, fechados e avaliações em barras horizontais. Selecione os totais para mostrar ou ocultar séries e clique em um valor para consultar os atendimentos.
+- **Filtro por dia.** Escolha Dia para consultar uma data com um único campo. Use Personalizado para comparar um intervalo. Os filtros se reorganizam conforme o espaço disponível.
+- **Leitura dos cards.** Indicadores, gráficos e rankings compartilham o mesmo padrão visual. O modo claro ganhou um fundo cinza azulado e textos com mais contraste.
+
+### Equipe e operação
+
+- **Resultados da Equipe.** Apresente os comparativos semanais, consulte os detalhes e imprima o relatório com paginação e totais revisados. Em Desempenho e SLA, acompanhe a evolução mensal.
+- **Navegação.** Analistas e Clientes ficam em Análises. O número do atendimento aparece uma só vez nas listas e nos detalhes. Use F11 para alternar a tela cheia no Desktop.
+- **Chat.** Ajustamos a contagem de mensagens, a retomada dos avisos de leitura e as notificações na bandeja do Windows.
+
+### Central de Implantação SIMER
+
+- **Projetos e documentos.** Acompanhe o contrato, a passagem de responsabilidades, a homologação, a entrada em produção e a estabilização. A administração e a liderança de Implantação podem anexar documentos por fase e consultar versões anteriores.
+- **Acompanhamento.** Consulte o plano de ação, os impedimentos, a escala de go-live e o histórico de aceites. Acompanhe tarefas vinculadas, entregas e avisos conforme as permissões da carteira.
+- **Reuniões.** Compare semanas e exporte os resultados para Excel, PDF por impressão ou CSV para importação no Monday. A liderança autorizada também pode consultar a carteira em Clientes e Relatórios.
+
+### Orientação para a administração
+
+Antes de habilitar os perfis de Implantação, confira o backup e o banco de destino. Na raiz do projeto, execute `npm run prisma:migrate:deploy --prefix backend` uma vez por banco para aplicar as migrações pendentes, incluindo `20261223120000_implementation_documents`. Atualize todos os servidores e aplicativos que compartilham o banco. Consulte `docs/central-implantacao.md` para validar acessos e documentos no piloto.
+
 ## 2.1.0-rc.16 — 2026-12-15
 
 - **Carteira nos indicadores.** No Dashboard e em Desempenho & SLA, escolha Produção, Implantação ou as duas carteiras juntas. Em Resultados da Equipe, combine carteira, período e responsável.

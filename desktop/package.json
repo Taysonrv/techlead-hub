@@ -1,6 +1,6 @@
 {
   "name": "techlead-hub-desktop",
-  "version": "2.1.0-rc.16",
+  "version": "2.1.0-rc.17",
   "description": "TechLead Hub - Support Intelligence",
   "main": "dist/main.js",
   "author": "Aliare - Suporte e Sustentação - SIMER",
@@ -122,6 +122,11 @@
       "shortcutName": "TechLead Hub",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
+    }
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
     }
   }
 }

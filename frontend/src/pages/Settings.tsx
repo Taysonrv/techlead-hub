@@ -42,6 +42,8 @@ import { HubUsagePanel } from "../components/HubUsagePanel";
 import { EmailRecoveryConfiguration, Import } from "./Import";
 import { Users } from "./Users";
 import { api, getApiErrorMessage } from "../services/api";
+import ImplementationSettings from "./implementation/ImplementationSettings";
+import { canConfigureImplementation } from "../utils/routineAccess";
 import { useAuth } from "../context/AuthContext";
 import { getLocalNotificationPreferences, saveLocalNotificationPreferences, type LocalNotificationPreferences } from "../utils/notificationSound";
 
@@ -118,10 +120,11 @@ const ROUTINE_PERMISSIONS = [
 const restrictedRoutines = ["coordination", "technical-leadership"];
 const defaultAnalystPermissions = ["dashboard", "tickets", "known-problems", "attention", "clients", "reports", "corrections", "evolutions", "support", "versions", "knowledge"];
 
-type SettingsSection = "" | "#integracoes" | "#dados" | "#equipe" | "#uso";
+type SettingsSection = "" | "#integracoes" | "#dados" | "#equipe" | "#uso" | "#implantacao";
 const sections: Array<HubNavigationItem<SettingsSection> & { adminOnly?: boolean }> = [
   { value: "", label: "Geral", icon: <SettingsOutlined /> },
   { value: "#integracoes", label: "Integrações", icon: <HubOutlined /> },
+  { value: "#implantacao", label: "Central de Implantação", icon: <GroupsOutlined /> },
   { value: "#dados", label: "Sincronizações", icon: <SyncOutlined />, adminOnly: true },
   { value: "#equipe", label: "Equipe e acessos", icon: <GroupsOutlined />, adminOnly: true },
   { value: "#uso", label: "Uso do Hub", icon: <QueryStatsOutlined />, adminOnly: true },
@@ -223,10 +226,10 @@ function IntegrationStatus({ configured }: { configured?: boolean }) {
 }
 
 export function Settings() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const availableSections = sections.filter(item => isAdmin || !item.adminOnly);
+  const availableSections = sections.filter(item => item.value === "#implantacao" ? canConfigureImplementation(user) : isAdmin || !item.adminOnly);
   const reportMonth = new URLSearchParams(location.search).get("reportMonth");
   const requestedSection = location.hash || (reportMonth ? "#integracoes" : "");
   const section = availableSections.find(item => item.value === requestedSection)?.value ?? "";
@@ -281,6 +284,7 @@ export function Settings() {
     ? ROUTINE_PERMISSIONS.map(([key]) => key).filter(key => !restrictedRoutines.includes(key))
     : defaultAnalystPermissions);
 
+  const implementationProfile = selectedPermissions.find(item => item === "implementation-lead" || item === "implementation-consultant");
   const loadConfiguration = useCallback(async () => {
     try {
       setLoading(true);
@@ -733,7 +737,7 @@ export function Settings() {
   return (
     <Box>
       <PageHeader eyebrow="Administração" title="Configurações"
-        description={isAdmin ? "Preferências do dispositivo, integrações e administração da equipe." : "Gerencie suas notificações e consulte a situação das integrações."} />
+        description={section === "#implantacao" ? "Defina os alertas, os critérios de acompanhamento e as equipes da carteira SIMER." : isAdmin ? "Preferências do dispositivo, integrações e administração da equipe." : "Gerencie suas notificações e consulte a situação das integrações."} />
       <Box sx={{ display: { xs: "none", md: "block" } }}>
         <HubNavigation<SettingsSection> value={section} items={availableSections} onChange={openSection}
           ariaLabel="Seções de configurações" />
@@ -747,7 +751,8 @@ export function Settings() {
 
       {section === "#uso" && isAdmin && <HubUsagePanel />}
       {section === "#dados" && isAdmin && <Import embedded />}
-      {section !== "#uso" && section !== "#dados" && <Stack spacing={2}>
+      {section === "#implantacao" && <ImplementationSettings key={user?.id} />}
+      {section !== "#implantacao" && section !== "#uso" && section !== "#dados" && <Stack spacing={2}>
         {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
         {success && <Alert severity="success" onClose={() => setSuccess(null)}>{success}</Alert>}
 
@@ -767,7 +772,26 @@ export function Settings() {
               Administradores possuem acesso a todas as rotinas.
             </Typography>}
             {selectedUser && selectedUser.role !== "ADMIN" && <Stack spacing={1.25} sx={{ mt: 1.5 }}>
-              <Typography variant="body2" color="text.secondary">As permissões são salvas ao alterar cada opção. A troca de perfil redefine as permissões individuais.</Typography>
+              {selectedUser.role === "COORDENADOR" && !implementationProfile &&
+                <Typography variant="body2" color="text.secondary">O coordenador pode consultar e configurar a Central de Implantação sem trocar de área.</Typography>}
+              <TextField label="Área de trabalho" select size="small" disabled={permissionSaving}
+                value={implementationProfile || "standard"} onChange={event => {
+                  const area = event.target.value;
+                  if (window.confirm("Trocar de área substitui as permissões individuais. Ao retornar ao Suporte, libere as rotinas desejadas. Continuar?")) {
+                    void saveUserPermissions(selectedUser.id, area === "standard" ? [] : [area]);
+                  }
+                }}>
+                <MenuItem value="standard">Suporte · rotinas individuais</MenuItem>
+                <MenuItem value="implementation-lead">Implantação · liderança de toda a carteira SIMER</MenuItem>
+                <MenuItem value="implementation-consultant">Implantação · consultor dos projetos vinculados</MenuItem>
+              </TextField>
+              {implementationProfile ? <Stack>
+                <Typography variant="body2">A Central de Implantação será aberta ao entrar. Vincule os consultores nos projetos da Central. O acesso ao chat é mantido.</Typography>
+                {[[ "implementation-production", implementationProfile === "implementation-lead" ? "Consultar a carteira SIMER em produção" : "Permitir consulta após a virada nos projetos vinculados" ],
+                  ["knowledge", "Permitir consulta à Base de Conhecimento compartilhada"]].map(([key, label]) =>
+                  <FormControlLabel key={key} label={label} control={<Switch checked={selectedPermissions.includes(key)} disabled={permissionSaving}
+                    onChange={(_, enabled) => void saveUserPermissions(selectedUser.id, enabled ? [...selectedPermissions, key] : selectedPermissions.filter(v => v !== key))} />} />)}
+              </Stack> :
               <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" }, gap: .75 }}>
                 {ROUTINE_PERMISSIONS.map(([key, label]) => <Box key={key} sx={{ p: .5, px: 1, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
                   <FormControlLabel labelPlacement="start" sx={{ m: 0, width: "100%", justifyContent: "space-between", gap: 1 }}
@@ -779,7 +803,7 @@ export function Settings() {
                       onChange={(_, enabled) => void saveUserPermissions(selectedUser.id, enabled
                         ? [...selectedPermissions, key] : selectedPermissions.filter(item => item !== key))} />} />
                 </Box>)}
-              </Box>
+              </Box>}
             </Stack>}
           </ExecutiveSection>
           <ExecutiveSection title="Sessões autenticadas" subtitle="Encerre o acesso de um dispositivo quando necessário." appearance="neutral">

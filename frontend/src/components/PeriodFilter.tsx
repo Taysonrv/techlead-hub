@@ -1,29 +1,53 @@
-import { MenuItem, Stack, TextField } from "@mui/material";
-import { useId } from "react";
+import { Box, MenuItem, TextField, Typography } from "@mui/material";
+import { useId, useState } from "react";
 import { operationalPeriodOptions, useFilters, type PeriodOption } from "../context/FiltersContext";
+import { formatCoordinationRange, validOperationalRange, type CoordinationRange } from "../utils/coordinationPeriod";
 
 export function PeriodFilter() {
   const id = useId();
-  const { period, setPeriod, startDate, setStartDate, endDate, setEndDate } = useFilters();
-
-  return (
-    <Stack direction={{ xs: "column", sm: "row" }} spacing={1} useFlexGap
-      sx={{ alignItems: { xs: "stretch", sm: "center" }, flexWrap: "wrap", minWidth: 0 }}>
-      <TextField id={`${id}-period`} select label="Período" size="small"
-        value={period} onChange={(event) => setPeriod(event.target.value as PeriodOption)}
-        sx={{ width: { xs: "100%", sm: 184 } }}>
+  const { period, setPeriod, startDate, endDate, today } = useFilters();
+  const [day, setDay] = useState(period === "custom" && startDate === endDate);
+  const single = day && period === "custom" && startDate === endDate;
+  const applied = { startDate, endDate };
+  const [draft, edit] = useState<{ base: string; dates: CoordinationRange } | null>(null);
+  const base = period + startDate + endDate;
+  const pending = draft?.base === base ? draft.dates : null;
+  const dates = pending ?? applied;
+  const update = (next: CoordinationRange) => {
+    if (!validOperationalRange(next, today)) {
+      edit({ base, dates: next });
+      return;
+    }
+    edit(null);
+    setPeriod("custom", next);
+  };
+  const fields = single ? ["endDate"] as const : ["startDate", "endDate"] as const;
+  return <Box className="hub-period" data-mode={single ? "day" : period}>
+    <div className="hub-period-fields">
+      <TextField id={id + "-period"} select label="Período" size="small"
+        value={single ? "day" : period} onChange={event => {
+          const next = event.target.value;
+          edit(null);
+          setDay(next === "day");
+          if (next === "day") setPeriod("custom", { startDate: endDate, endDate });
+          else setPeriod(next as PeriodOption, applied);
+        }}>
+        <MenuItem value="day">Dia</MenuItem>
         {operationalPeriodOptions.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
       </TextField>
-
-      {period === "custom" && (
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={1} useFlexGap
-          sx={{ flex: { sm: "0 1 310px" }, minWidth: 0, width: { xs: "100%", sm: "auto" } }}>
-          <TextField id={`${id}-start-date`} fullWidth size="small" type="date" label="Data inicial" value={startDate}
-            onChange={(event) => setStartDate(event.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-          <TextField id={`${id}-end-date`} fullWidth size="small" type="date" label="Data final" value={endDate}
-            onChange={(event) => setEndDate(event.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-        </Stack>
-      )}
-    </Stack>
-  );
+      {period === "custom" && fields.map(field =>
+        <TextField key={field} id={id + "-" + field} size="small" type="date"
+          label={single ? "Data" : field === "startDate" ? "Data inicial" : "Data final"}
+          value={dates[field]} error={!!pending}
+          onChange={event => {
+            const value = event.target.value;
+            update(single ? { startDate: value, endDate: value } : { ...dates, [field]: value });
+          }}
+          slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: today, "aria-describedby": pending ? id + "-error" : undefined } }}
+        />)}
+    </div>
+    {pending && <Typography role="alert" id={id + "-error"} color="error" variant="caption">
+      {single ? "Escolha uma data até hoje." : "Informe datas válidas em ordem, até hoje."} Período em uso · {formatCoordinationRange(applied)}
+    </Typography>}
+  </Box>;
 }

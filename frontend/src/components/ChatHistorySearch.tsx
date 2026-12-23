@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from "@mui/material";
 import { api } from "../services/api";
 
-type SearchMessage = { id: number; content: string; createdAt: string; author: { name: string } };
+type SearchMessage = { channelId: number; channel: { name: string }; id: number; content: string; createdAt: string; author: { name: string } };
 
-export function ChatHistorySearch({ channelId, open, onClose }: {
-  channelId: number; open: boolean; onClose: () => void;
+export function ChatHistorySearch({ channelId, open, onClose, onSelect }: {
+  channelId?: number; onSelect?: (id: number) => void; open: boolean; onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchMessage[]>([]);
@@ -19,7 +19,7 @@ export function ChatHistorySearch({ channelId, open, onClose }: {
     if (term.length < 2 || term.length > 120) return;
     setLoading(true); setError("");
     try {
-      const response = await api.get<{ messages: SearchMessage[] }>(`/chat/channels/${channelId}/search`, { params: { q: term } });
+      const response = await api.get<{ messages: SearchMessage[] }>(channelId ? `/chat/channels/${channelId}/search` : "/chat/search", { params: { q: term } });
       setResults(response.data.messages);
       setSearched(true);
     } catch {
@@ -28,7 +28,7 @@ export function ChatHistorySearch({ channelId, open, onClose }: {
   }
 
   return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="chat-history-search-title">
-    <DialogTitle id="chat-history-search-title">Pesquisar histórico da conversa</DialogTitle>
+    <DialogTitle id="chat-history-search-title">{channelId ? "Pesquisar histórico da conversa" : "Pesquisar em todas as conversas"}</DialogTitle>
     <DialogContent dividers>
       <Stack spacing={2}>
         <Stack direction="row" spacing={1}>
@@ -43,6 +43,7 @@ export function ChatHistorySearch({ channelId, open, onClose }: {
         {error && <Alert severity="error">{error}</Alert>}
         {!loading && searched && !results.length && <Typography variant="body2">Nenhuma mensagem encontrada.</Typography>}
         {results.map((message) => <Box key={message.id} sx={{ p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
+          {onSelect && <Button size="small" onClick={() => { onSelect(message.channelId); onClose(); }}>Abrir {message.channel?.name || "conversa"}</Button>}
           <Typography variant="caption" color="text.secondary">{message.author.name} · {new Date(message.createdAt).toLocaleString("pt-BR")}</Typography>
           <Typography variant="body2" sx={{ mt: .5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.content}</Typography>
         </Box>)}

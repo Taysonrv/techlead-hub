@@ -35,28 +35,35 @@ export const detailDrawerPaperSx = {
   },
 } as const;
 
-/** Shared base for analytical panels across pages. KPI cards keep their own accent treatment. */
+/** Base shared by MUI cards, analytical panels, and standalone Paper cards. */
+export const cardSurface = {
+  minWidth: 0,
+  border: "1px solid var(--hub-border)",
+  borderRadius: "var(--hub-radius-lg)",
+  boxShadow: "var(--hub-shadow-card)",
+  backgroundColor: "var(--hub-surface)",
+  backgroundImage: "radial-gradient(ellipse at 98% 0%, color-mix(in srgb, var(--card-accent, var(--hub-cyan)) 6%, transparent), transparent 55%)",
+  color: "var(--hub-text)",
+  fontVariantNumeric: "tabular-nums",
+  transition: "border-color var(--hub-motion-fast) ease, box-shadow var(--hub-motion-fast) ease",
+  "@media print": { backgroundImage: "none", boxShadow: "none" },
+} as const;
+
 export const analyticalPanelSx = {
+  ...cardSurface,
   position: "relative",
   minWidth: 0,
   width: "100%",
   height: "100%",
   overflow: "hidden",
-  border: "1px solid var(--hub-border)",
-  borderRadius: "var(--hub-radius-lg)",
-  boxShadow: "var(--hub-shadow-card)",
-  background: "var(--hub-surface)",
-  backgroundImage: "none",
-  color: "var(--hub-text)",
-  transition: "border-color var(--hub-motion-fast) ease, box-shadow var(--hub-motion-fast) ease",
 } as const;
 
 // Mesmas medidas dos indicadores do Resumo Executivo (Dashboard).
 export const kpiLayout = {
   height: { xs: 132, md: 148 },
   padding: { xs: 1.6, md: 2 },
-  titleSize: ".84rem",
-  valueSize: { xs: "1.9rem", md: "2.15rem", xl: "2.35rem" },
+  titleSize: ".9rem",
+  valueSize: { xs: "1.75rem", md: "1.95rem", xl: "2.1rem" },
   columns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))", lg: "repeat(3, minmax(0, 1fr))" },
   gap: { xs: 1.5, md: 2, xl: 2.5 },
 } as const;

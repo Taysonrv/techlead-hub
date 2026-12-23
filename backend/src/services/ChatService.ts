@@ -5,6 +5,10 @@ import { chatEventBus } from "./ChatEventBus";
 
 const memberUserSelect = { id: true, name: true, username: true, role: true, avatarUpdatedAt: true } as const;
 
+export function validDeliveryCursor(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9]{1,20}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+}
+
 export class ChatService {
   async updatePresence(userId: number, input: Record<string, unknown>) {
     const requested = String(input.status ?? "ONLINE").toUpperCase();
@@ -112,24 +116,30 @@ export class ChatService {
     });
     if (!memberships.length) return [];
 
-    const unreadRows = await prisma.$queryRaw<Array<{ channelId: number; unread: bigint }>>`
-      SELECT m."channelId", COUNT(msg."id")::bigint AS unread
+    const unreadRows = await prisma.$queryRaw<Array<{ channelId: number; unread: bigint; latestUnreadId: number | null; latestUnreadAt: Date | null }>>`
+      SELECT m."channelId", COUNT(msg."id")::bigint AS unread,
+             MAX(msg."id") AS "latestUnreadId", MAX(msg."createdAt") AS "latestUnreadAt"
       FROM "ChatChannelMember" m
       LEFT JOIN "ChatMessage" msg
         ON msg."channelId" = m."channelId"
        AND msg."deletedAt" IS NULL
+       AND msg."content" NOT LIKE '[chat-pin]%'
+       AND msg."content" NOT LIKE '[chat-unpin]%'
        AND msg."authorId" <> ${userId}
        AND msg."createdAt" > COALESCE(m."lastReadAt", m."joinedAt")
       WHERE m."userId" = ${userId}
         AND m."channelId" IN (${Prisma.join(memberships.map(({ channel }) => channel.id))})
       GROUP BY m."channelId"
     `;
-    const unreadByChannel = new Map(unreadRows.map((row) => [row.channelId, Number(row.unread)]));
+    const unreadByChannel = new Map(unreadRows.map((row) => [row.channelId, row]));
 
-    return memberships.map(({ channel, lastReadAt }) => ({
+    return memberships.map(({ channel, lastReadAt, mutedAt }) => ({
       ...channel,
       lastReadAt,
-      unread: unreadByChannel.get(channel.id) ?? 0,
+      mutedAt,
+      unread: Number(unreadByChannel.get(channel.id)?.unread ?? 0),
+      latestUnreadId: unreadByChannel.get(channel.id)?.latestUnreadId ?? null,
+      latestUnreadAt: unreadByChannel.get(channel.id)?.latestUnreadAt ?? null,
     }));
   }
 
@@ -222,17 +232,66 @@ export class ChatService {
     return messages.reverse();
   }
 
-  async searchMessages(userId: number, channelId: number, query: string) {
+  async changeInbox(userId: number, channelId: number, action: unknown) {
+    const member = await prisma.chatChannelMember.findFirst({
+      where: { channelId, userId, channel: { archivedAt: null } },
+      select: { joinedAt: true },
+    });
+    if (!member) throw Object.assign(new Error("Conversa indisponível."), { statusCode: 404 });
+    const where = { channelId, userId };
+    if (action === "unread") {
+      const latest = await prisma.chatMessage.findFirst({
+        where: { channelId, authorId: { not: userId }, deletedAt: null, createdAt: { gt: member.joinedAt },
+          NOT: [{ content: { startsWith: "[chat-pin]" } }, { content: { startsWith: "[chat-unpin]" } }] },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { createdAt: true },
+      });
+      if (!latest) throw Object.assign(new Error("Sem mensagens recebidas."), { statusCode: 409 });
+      // Never advance an earlier read cursor when several messages are still pending.
+      await prisma.chatChannelMember.updateMany({
+        where: { ...where, lastReadAt: { gte: latest.createdAt } },
+        data: { lastReadAt: new Date(latest.createdAt.getTime() - 1) },
+      });
+    } else if (action === "mute" || action === "unmute") {
+      await prisma.chatChannelMember.updateMany({ where, data: { mutedAt: action === "mute" ? new Date() : null } });
+    } else throw Object.assign(new Error("Ação inválida."), { statusCode: 400 });
+    await this.notifyChannel(channelId);
+    return { ok: true };
+  }
+
+  async pinnedMessages(userId: number, channelId: number) {
     await this.assertMember(userId, channelId);
+    const events = await prisma.chatMessage.findMany({
+      where: { channelId, deletedAt: null, OR: [{ content: { startsWith: "[chat-pin]" } }, { content: { startsWith: "[chat-unpin]" } }] },
+      orderBy: { id: "asc" }, select: { content: true },
+    });
+    const ids = new Set<number>();
+    for (const event of events) {
+      const match = /^\[chat-(pin|unpin)\](\d{1,10})$/.exec(event.content);
+      if (!match || Number(match[2]) > 2147483647) continue;
+      if (match[1] === "pin") ids.add(Number(match[2]));
+      else ids.delete(Number(match[2]));
+    }
+    if (!ids.size) return [];
+    return prisma.chatMessage.findMany({
+      where: { id: { in: Array.from(ids).slice(-100) }, channelId, deletedAt: null },
+      orderBy: { id: "desc" },
+      select: { id: true, content: true, createdAt: true, author: { select: memberUserSelect } },
+    });
+  }
+
+  async searchMessages(userId: number, channelId: number | undefined, query: string) {
+    if (channelId !== undefined) await this.assertMember(userId, channelId);
     const term = query.trim();
     if (term.length < 2 || term.length > 120) {
       throw Object.assign(new Error("A pesquisa deve ter entre 2 e 120 caracteres."), { statusCode: 400 });
     }
     return prisma.chatMessage.findMany({
-      where: { channelId, deletedAt: null, content: { contains: term, mode: "insensitive" } },
+      where: { channelId, deletedAt: null, channel: { archivedAt: null, members: { some: { userId } } },
+        NOT: [{ content: { startsWith: "[chat-pin]" } }, { content: { startsWith: "[chat-unpin]" } }],
+        content: { contains: term, mode: "insensitive" } },
       orderBy: { id: "desc" },
       take: 50,
-      include: { author: { select: memberUserSelect } },
+      select: { id: true, channelId: true, content: true, createdAt: true, channel: { select: { name: true } }, author: { select: memberUserSelect } },
     });
   }
 
@@ -286,13 +345,26 @@ export class ChatService {
     return attachment;
   }
 
-  async markRead(userId: number, channelId: number) {
+  async markRead(userId: number, channelId: number, throughMessageId?: number) {
     await this.assertMember(userId, channelId);
-    await prisma.chatChannelMember.update({
-      where: { channelId_userId: { channelId, userId } },
-      data: { lastReadAt: new Date() },
+    // Older clients omit the cursor. Bound those receipts to the latest stored message.
+    const message = await prisma.chatMessage.findFirst({
+      where: { channelId, deletedAt: null, id: throughMessageId },
+      orderBy: { id: "desc" },
+      select: { createdAt: true },
     });
-    await this.notifyChannel(channelId);
+    if (!message) {
+      if (throughMessageId !== undefined) throw Object.assign(new Error("Mensagem não encontrada."), { statusCode: 404 });
+      return { ok: true };
+    }
+    const result = await prisma.chatChannelMember.updateMany({
+      where: {
+        channelId, userId, joinedAt: { lt: message.createdAt },
+        OR: [{ lastReadAt: null }, { lastReadAt: { lt: message.createdAt } }],
+      },
+      data: { lastReadAt: message.createdAt },
+    });
+    if (result.count) await this.notifyChannel(channelId);
     return { ok: true };
   }
 
@@ -635,7 +707,7 @@ export class ChatService {
   }
 
   async deliveryChangesSince(userId: number, cursor: string) {
-    if (!/^\\d{1,20}$/.test(cursor)) {
+    if (!validDeliveryCursor(cursor)) {
       throw Object.assign(new Error("Cursor de eventos inválido."), { statusCode: 400 });
     }
     const since = BigInt(cursor);

@@ -77,6 +77,7 @@ type Sample = {
 };
 type Occurrence = Sample & { dimensions: Dimensions; evidence: string };
 type Occurrences = Record<QualityIssue, Occurrence[]>;
+type Assessment = { occurrences: Occurrences; coverage: Array<{ sample: Sample; dimensions: Dimensions; filled: number; total: number }> };
 
 export type DataQualityParams = {
   type?: string | null;
@@ -152,12 +153,12 @@ function searchMatches(row: Sample, query: string) {
 }
 
 export class DataQualityService {
-  private audit?: { day: number; expires: number; result: Promise<Occurrences> };
+  private audit?: { day: number; expires: number; result: Promise<Assessment> };
   private snapshot?: { day: number; result: Promise<void> };
 
   public async analyze(params: DataQualityParams = {}, now = new Date()) {
     const filtersForScope = qualityDimensions({ clients: multi(params.client), users: multi(params.user), types: multi(params.type) });
-    const occurrences = await this.assess(now);
+    const { occurrences, coverage } = await this.assess(now);
     const query = norm(params.search);
     const summary: Record<string, number> = {};
     const selected = multi(params.issue);
@@ -179,6 +180,16 @@ export class DataQualityService {
         }
       }
     }
+    const completion = new Map<string, { name: string; tickets: number; filled: number; total: number }>();
+    for (const row of coverage) {
+      if (!matchesQualityScope(row.dimensions, filtersForScope) || (query && !searchMatches(row.sample, query))) continue;
+      const name = row.sample.assignedToName?.trim() || "Sem responsável";
+      const value = completion.get(name) ?? { name, tickets: 0, filled: 0, total: 0 };
+      value.tickets++;
+      value.filled += row.filled;
+      value.total += row.total;
+      completion.set(name, value);
+    }
     const paging = params.page !== undefined;
     const limit = paging ? 25 : 100;
     const totalPages = Math.max(1, Math.ceil(rows.size / limit));
@@ -187,6 +198,7 @@ export class DataQualityService {
     const result = params.summaryOnly ? [] : [...rows.values()];
     const history = query || paging || params.exportAll ? [] : await this.readTrend(now, filtersForScope);
     return {
+      completion: [...completion.values()].sort((a, b) => a.filled / a.total - b.filled / b.total || a.name.localeCompare(b.name, "pt-BR")),
       summary, samples: params.exportAll ? result : result.slice(offset, offset + limit),
       samplesTotal: rows.size, page, totalPages, filters, trend: history,
       criticalIssues: criticalQualityIssues,
@@ -194,7 +206,7 @@ export class DataQualityService {
   }
 
   public async weeklyReviewItems(now = new Date()) {
-    const occurrences = await this.assess(now);
+    const { occurrences } = await this.assess(now);
     return groupWeeklyQualityItems(occurrences);
   }
 
@@ -208,7 +220,7 @@ export class DataQualityService {
         where: { scopeKey_snapshotDate: snapshotDateKey }, select: { id: true },
       });
       if (existing) return;
-      const cells = qualityHistoryCells(await this.assess(now));
+      const cells = qualityHistoryCells((await this.assess(now)).occurrences);
       await prisma.dataQualitySnapshot.createMany({
         data: [{ ...snapshotDateKey, metrics: { cells } }], skipDuplicates: true,
       });
@@ -255,7 +267,7 @@ export class DataQualityService {
     return result;
   }
 
-  private async evaluate(now: Date): Promise<Occurrences> {
+  private async evaluate(now: Date): Promise<Assessment> {
     const [tickets, tasks] = await Promise.all([
       prisma.ticket.findMany({ where: scopedTicketWhere(), select: ticketSelect, orderBy: { updatedAt: "desc" } }),
       prisma.azureWorkItem.findMany({ where: scopedAzureWhere(), select: taskSelect, orderBy: { azureChangedAt: "desc" } }),
@@ -288,6 +300,7 @@ export class DataQualityService {
     const knownIds = new Set([...taskById.keys(), ...knownTasks.map(item => item.id)]);
     const surveyByTicket = new Map(surveys.map(survey => [survey.ticketId, survey]));
     const catalog = buildServiceCatalog(tickets);
+    const coverage: Assessment["coverage"] = [];
     const occurrences = Object.fromEntries(qualityIssues.map(issue => [issue, []])) as unknown as Occurrences;
 
     for (const ticket of tickets) {
@@ -348,6 +361,10 @@ export class DataQualityService {
         satisfactionScore: survey.value, satisfactionComment: survey.commentary,
       });
       const category = norm(ticket.category);
+      const checks = [hasQualityField(ticket.category, "category"), servicePath(ticket).length > 0];
+      if (category === "problema") checks.push(hasQualityField(ticket.cause, "cause"));
+      if (category === "duvida") checks.push(hasQualityField(ticket.reason, "reason"));
+      coverage.push({ sample: selectedTask, dimensions, filled: checks.filter(Boolean).length, total: checks.length });
       if (!hasQualityField(ticket.category, "category")) add("withoutCategory", "O campo Categoria está vazio ou marcado como não informado.");
       if (category === "problema" && !hasQualityField(ticket.cause, "cause")) add("problemWithoutCause", "Categoria Problema com campo Causa vazio.");
       if (category === "duvida" && !hasQualityField(ticket.reason, "reason")) add("doubtWithoutReason", "Categoria Dúvida com campo Motivo vazio.");
@@ -395,7 +412,7 @@ export class DataQualityService {
         add("supportLinkDivergence", `APOIO #${task.id} aponta para o atendimento #${primaryTicket.movideskId}, que registra o APOIO ativo #${otherSupport.id}.`);
       }
     }
-    return occurrences;
+    return { occurrences, coverage };
   }
 }
 

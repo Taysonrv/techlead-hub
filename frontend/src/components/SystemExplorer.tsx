@@ -1,3 +1,4 @@
+import { HubCardHeader } from "./HubCardHeader";
 import { useEffect, useMemo, useState } from "react";
 import {
   Box,
@@ -841,7 +842,7 @@ export function SystemExplorer({
             {tab === 1 && (
               <Card variant="outlined" sx={{ borderRadius: 3 }}>
                 <CardContent>
-                  <Typography sx={{ fontWeight: 900, mb: 1 }}>Fluxo funcional completo</Typography>
+                  <HubCardHeader title="Fluxo funcional completo" compact />
                   <Box sx={{ display: "flex", gap: 1, overflowX: "auto", pb: 1.5 }}>
                     {detail.nodes.map((node, index) => (
                       <Box
@@ -1139,7 +1140,7 @@ export function SystemExplorer({
 
         <Card variant="outlined" sx={{ borderRadius: 3 }}>
           <CardContent>
-            <Typography sx={{ fontWeight: 900, mb: 1 }}>Rotinas Relacionadas</Typography>
+            <HubCardHeader title="Rotinas Relacionadas" compact />
             {detail?.relatedProcesses?.length ? (
               detail.relatedProcesses.map((process) => (
                 <Box
@@ -1171,7 +1172,7 @@ export function SystemExplorer({
 
         <Card variant="outlined" sx={{ borderRadius: 3 }}>
           <CardContent>
-            <Typography sx={{ fontWeight: 900, mb: 1 }}>Ações Rápidas</Typography>
+            <HubCardHeader title="Ações Rápidas" compact />
             <Stack spacing={0.7}>
               <Button
                 variant="outlined"

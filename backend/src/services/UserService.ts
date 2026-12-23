@@ -1,3 +1,4 @@
+import { roles, validProfile } from "../domain/Implementation";
 import { prisma } from "../database/prisma";
 import { Prisma } from "@prisma/client";
 import { ticketOperationalScope } from "../domain/OperationalScope";
@@ -87,11 +88,13 @@ export class UserService {
       throw new AuthError("Lista de permissões inválida.", 400);
     }
     const allowedPermissions = new Set([
+      ...roles, "implementation-production",
       "dashboard","tickets","my-operation","known-problems","attention","data-quality","clients","analysts",
       "simer-map","performance","reports","corrections","evolutions","support","versions","knowledge",
       "services","technical-leadership","coordination","imports",
     ]);
     const normalized = [...new Set(permissions.map((item) => item.trim()).filter(Boolean))];
+    if (!validProfile(normalized)) throw new AuthError("Escolha um único perfil de Implantação, sem rotinas gerais.", 400);
     const invalid = normalized.filter((item) => !allowedPermissions.has(item));
     if (invalid.length) {
       throw new AuthError(`Permissões inválidas: ${invalid.join(", ")}.`, 400);
@@ -162,7 +165,7 @@ export class UserService {
   async updateUserJobFunction(adminUserId: number, targetUserId: number, value: unknown) {
     await this.ensureAdmin(adminUserId);
     await this.getTargetUser(targetUserId);
-    const allowed = ["COORDENADOR", "LIDER", "SUPORTE_SIMER_N1", "SUPORTE_SIMER_N2", "SUPORTE_SIMER_N3", "BANCO_DE_DADOS"] as const;
+    const allowed = ["COORDENADOR", "LIDER", "LIDER_IMPLANTACAO", "CONSULTOR_IMPLANTACAO", "SUPORTE_SIMER_N1", "SUPORTE_SIMER_N2", "SUPORTE_SIMER_N3", "BANCO_DE_DADOS"] as const;
     if (value !== null && (typeof value !== "string" || !allowed.includes(value as typeof allowed[number]))) {
       throw new AuthError("Função inválida. Selecione uma das funções disponíveis.", 400);
     }
@@ -560,8 +563,10 @@ export class UserService {
       },
       data: {
         role: role as "ADMIN" | "COORDENADOR" | "ANALISTA",
-        // Não herdar permissões específicas do perfil anterior ao trocar de função.
-        permissions: role === "ADMIN" ? [] : Prisma.DbNull,
+        // Mudar de nível dentro da Implantação não libera as rotinas gerais de Suporte.
+        permissions: role === "ADMIN" ? [] :
+          Array.isArray(targetUser.permissions) && targetUser.permissions.some(p => roles.includes(String(p)))
+            ? targetUser.permissions : Prisma.DbNull,
       },
       select: USER_ADMIN_SELECT,
     });
@@ -589,6 +594,7 @@ export class UserService {
       select: {
         id: true,
         role: true,
+        permissions: true,
         active: true,
         approvalStatus: true,
       },

@@ -6,6 +6,8 @@ const page=readFileSync(new URL("../src/pages/Clients.tsx",import.meta.url),"utf
 const meeting=readFileSync(new URL("../src/components/ClientMeetingInsights.tsx",import.meta.url),"utf8");
 const analytics=readFileSync(new URL("../src/utils/clientMeetingAnalytics.ts",import.meta.url),"utf8");
 const periodFilter=readFileSync(new URL("../src/components/ClientPeriodFilter.tsx",import.meta.url),"utf8");
+const header = page.slice(page.indexOf('<Box component="header"'), page.indexOf("<ClientMeetingInsights"));
+const headerStyles = readFileSync(new URL("../src/pages/ClientsHeader.css", import.meta.url), "utf8");
 const occurs=(source,phrase)=>source.split(phrase).length-1;
 
 test("Clientes integra seções abertas e exportação no cabeçalho, sem apresentação separada",()=>{
@@ -86,7 +88,6 @@ test("CSAT e primeiro contato possuem trilha completa do Movidesk ao card",()=>{
 });
 
 test("período geral fica no cabeçalho e escolhas locais permitem voltar a ele",()=>{
- const header=page.slice(page.indexOf("<PageHeader"),page.indexOf("Seleção rápida do cliente"));
  assert.ok(header.includes("periods.generalControl"));
  assert.ok(header.includes("formatCoordinationRange(periods.general)"));
  assert.ok(page.includes('periods.control("client-table"'));
@@ -112,10 +113,27 @@ test("indicadores de SLA mantêm a régua visual do Dashboard",()=>{
  assert.ok(meeting.includes("accent: slaAccent(solution.percentage)"));
  assert.ok(meeting.includes('metadata={{ source: "Movidesk"'));
 });
-test("cliente e período possuem rótulos alinhados e a seleção do cliente não é excessivamente larga",()=>{
- assert.match(page, /<Autocomplete\s+id="clients-client-selector"[\s\S]*?renderInput=\{params=><TextField \{\.\.\.params\}\s+label="Cliente em produção"/);
- assert.ok(page.includes('maxWidth:{xs:"100%",xl:620}'));
- assert.match(page, /gridTemplateColumns:\s*\{\s*xs:\s*"minmax\(0,1fr\)"/);
+test("Clientes separa ações e filtros no mesmo cabeçalho e mantém o período no PDF", () => {
+ const toolbar = header.indexOf('className="clients-header-toolbar"');
+ assert.ok(toolbar > 0);
+ const summary = header.slice(0, toolbar);
+ const filters = header.slice(toolbar);
+ assert.ok(summary.includes("Consultar implantação"));
+ assert.ok(summary.includes("Exportar PDF"));
+ assert.ok(summary.includes('displayPrint: "inline"'));
+ assert.ok(!summary.includes("periods.generalControl"));
+ assert.match(filters, /<Autocomplete\s+id="clients-client-selector"[\s\S]*?label=\{source\.phase==="implementation"\?"Cliente em implantação":"Cliente em produção"\}/);
+ assert.ok(summary.includes("source.picker"));
+ assert.ok(filters.includes("periods.generalControl"));
+ assert.ok(filters.includes("Mais filtros"));
+ assert.equal(occurs(header, "periods.generalControl"), 1);
+ assert.equal(occurs(header, "formatCoordinationRange(periods.general)"), 1);
+});
+
+test("o cabeçalho se adapta à largura disponível e limita a busca por cliente", () => {
+ assert.match(headerStyles, /grid-template-columns:\s*minmax\(0, 620px\)/);
+ assert.match(headerStyles, /@container clients-header[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\);/);
+ assert.match(headerStyles, /\.clients-header-actions \.MuiButton-root[\s\S]*?white-space:\s*nowrap/);
 });
 
 test("encerramento possui largura legível e contexto sem misturar resolução com fechamento",()=>{

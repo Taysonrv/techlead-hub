@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
 import { LeadershipOkrPanel } from "../components/LeadershipOkrPanel";
@@ -138,11 +139,10 @@ const tabInfo: Record<TabKey, string> = {
   okrs: "Acompanhamento compartilhado dos quatro entregáveis de qualidade, com evidências, responsáveis, prazos e histórico no PostgreSQL.",
 };
 
-function AreaTitle({ title, info, icon }: { title: string; info: string; icon?: ReactNode }) {
-  return <Stack direction="row" spacing={1} sx={{ alignItems: "center", justifyContent: "center", width: "100%", textAlign: "center" }}>
-    {icon}<Typography sx={{ fontWeight: 850 }}>{title}</Typography>
+function AreaTitle({ title, info, icon, children }: { title: string; info: string; icon?: ReactNode; children?: ReactNode }) {
+  return <HubCardHeader compact title={title} icon={icon} tools={
     <Tooltip title={info}><IconButton size="small" aria-label={`Informações sobre ${title}`}><InfoOutlined sx={{ fontSize: 16 }} /></IconButton></Tooltip>
-  </Stack>;
+  }>{children}</HubCardHeader>;
 }
 
 function IndicatorPeriodFilter({ value, onChange }: { value: PeriodPreset; onChange: (value: PeriodPreset) => void }) {
@@ -467,10 +467,9 @@ export function TechnicalLeadership() {
 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "1.55fr 1fr" }, gap: 1.5, mb: 1.5 }}>
         <Card><CardContent>
-          <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1 }}>
-            <Box sx={{ flex: 1, textAlign: "center", "& > *": { justifyContent: "center" } }}><AreaTitle title="Entradas, resoluções, reaberturas e backlog" info="Evolução diária do fluxo. O backlog histórico é reconstruído pelas datas de criação, resolução, fechamento e cancelamento disponíveis na base." /></Box>
+          <AreaTitle title="Entradas, resoluções, reaberturas e backlog" info="Evolução diária do fluxo. O backlog histórico é reconstruído pelas datas de criação, resolução, fechamento e cancelamento disponíveis na base.">
             <IndicatorPeriodFilter value={indicatorPeriod("dailyFlow")} onChange={(value) => setIndicatorPeriod("dailyFlow", value)} />
-          </Stack>
+          </AreaTitle>
           <Box sx={{ height: 330, mt: 1.2 }}><ResponsiveContainer width="100%" height="100%"><LineChart data={analyticsFor("dailyFlow")?.daily ?? []}>
             <CartesianGrid strokeDasharray="4 5" vertical={false} stroke={mode === "dark" ? "rgba(148,163,184,.18)" : "rgba(15,23,42,.10)"} />
             <XAxis dataKey="date" tickFormatter={(v) => String(v).slice(5)} tick={{ fontSize: 10 }} minTickGap={20} />
@@ -491,10 +490,9 @@ export function TechnicalLeadership() {
         </CardContent></Card>
 
         <Card><CardContent>
-          <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1 }}>
-            <Box sx={{ flex: 1, textAlign: "center", "& > *": { justifyContent: "center" } }}><AreaTitle title="Aging do backlog" info="Distribui os atendimentos abertos por idade desde a criação para antecipar envelhecimento da fila." /></Box>
+          <AreaTitle title="Aging do backlog" info="Distribui os atendimentos abertos por idade desde a criação para antecipar envelhecimento da fila.">
             <Chip size="small" variant="outlined" label="Snapshot atual" />
-          </Stack>
+          </AreaTitle>
           <Box sx={{ height: 330, mt: 1.2 }}><ResponsiveContainer width="100%" height="100%"><BarChart data={analyticsFor("aging")?.aging ?? []}>
             <CartesianGrid strokeDasharray="4 5" vertical={false} stroke={mode === "dark" ? "rgba(148,163,184,.18)" : "rgba(15,23,42,.10)"} />
             <XAxis dataKey="label" tick={{ fontSize: 11 }} /><YAxis allowDecimals={false} />
@@ -530,13 +528,32 @@ export function TechnicalLeadership() {
           const visibleTotal = visibleRows.reduce((sum, row) => sum + row.total, 0);
           const maxVisible = Math.max(...visibleRows.map((row) => row.total), 1);
           return <Card key={String(title)}><CardContent>
-            <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1 }}>
-              <Box sx={{ flex: 1, textAlign: "center" }}><Typography sx={{ fontWeight: 850 }}>{String(title)}</Typography><Typography variant="caption" color="text.secondary">{visibleTotal} itens visíveis · clique para exibir/ocultar</Typography></Box>
+            <HubCardHeader compact title={String(title)} accent={String(accent)}
+              subtitle={<>{visibleTotal} itens visíveis · selecione uma linha para exibir ou ocultar</>}>
               <IndicatorPeriodFilter value={indicatorPeriod(String(chartKey))} onChange={(value) => setIndicatorPeriod(String(chartKey), value)} />
-            </Stack>
-            <Stack spacing={.8} sx={{ mt: 1.2 }}>{rankingRows.slice(0,8).map((row, index) => {
+            </HubCardHeader>
+            <Stack spacing={.8} sx={{ mt: 1.2 }}>{rankingRows.slice(0,8).map(row => {
               const active = isLeadershipSeriesVisible(String(chartKey), row.label);
-              return <Box key={`${row.label}-${index}`} role="button" tabIndex={0} onClick={() => toggleLeadershipSeries(String(chartKey), row.label, Math.min(rankingRows.length, 8))} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") toggleLeadershipSeries(String(chartKey), row.label, Math.min(rankingRows.length, 8)); }} sx={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 1, alignItems: "center", cursor: "pointer", opacity: active ? 1 : .38, textDecoration: active ? "none" : "line-through", px: .5, py: .35, borderRadius: 1, transition: "all .2s ease", "&:hover": { bgcolor: "action.hover" } }}><Box sx={{ minWidth: 0 }}><Typography variant="body2" noWrap>{row.label}</Typography><Box sx={{ height: 5, borderRadius: 9, bgcolor: "action.hover", mt: .35, overflow: "hidden" }}><Box sx={{ width: active ? `${Math.max(6, row.total / maxVisible * 100)}%` : "0%", height: "100%", bgcolor: String(accent), borderRadius: 9, transition: "width .25s ease" }} /></Box></Box><Typography variant="body2" sx={{ fontWeight: 850 }}>{active ? row.total : "—"}</Typography><Button size="small" variant="text" onClick={(event) => { event.stopPropagation(); const sampleKey = String(chartKey) === "categoryDistribution" ? "categories" : String(chartKey) === "clientDistribution" ? "clients" : "contacts"; const groups = data.analytics.samples[sampleKey] as Record<string, Ticket[]> | undefined; setDrawer({ kind: "radar", key: `${String(chartKey)}-${row.label}`, title: `${String(title)} · ${row.label}`, items: groups?.[row.label] ?? [] }); }}>Ver</Button></Box>;
+              return <Box key={row.label} sx={{ display: "flex", gap: 1, alignItems: "center", borderBottom: "1px solid var(--hub-border)" }}>
+                <Box component="button" type="button" aria-pressed={active}
+                  onClick={() => toggleLeadershipSeries(String(chartKey), row.label, Math.min(rankingRows.length, 8))}
+                  sx={{ display: "grid", flex: 1, minWidth: 0, gridTemplateColumns: "minmax(0,1fr) auto",
+                    gap: 1.5, alignItems: "center", cursor: "pointer", color: active ? "inherit" : "text.secondary",
+                    textAlign: "left", font: "inherit", background: "none", border: 0, py: 1, px: .5,
+                    "&:hover": { bgcolor: "action.hover" }, "--card-accent": String(accent) }}>
+                  <Box component="span" sx={{ minWidth: 0 }}>
+                    <Typography component="span" variant="body2" sx={{ display: "block", overflowWrap: "anywhere", mb: .65,
+                      textDecoration: active ? "none" : "line-through" }}>{row.label}</Typography>
+                    <span className="hub-card-track"><span style={{ width: active ? `${row.total / maxVisible * 100}%` : "0%" }} /></span>
+                  </Box>
+                  <strong>{active ? row.total.toLocaleString("pt-BR") : "—"}</strong>
+                </Box>
+                <Button size="small" aria-label={`Ver tickets de ${row.label}`} onClick={() => {
+                  const sampleKey = String(chartKey) === "categoryDistribution" ? "categories" : String(chartKey) === "clientDistribution" ? "clients" : "contacts";
+                  const groups = data.analytics.samples[sampleKey] as Record<string, Ticket[]> | undefined;
+                  setDrawer({ kind: "radar", key: `${String(chartKey)}-${row.label}`, title: `${String(title)} · ${row.label}`, items: groups?.[row.label] ?? [] });
+                }}>Ver</Button>
+              </Box>;
             })}</Stack>
           </CardContent></Card>;
         })}

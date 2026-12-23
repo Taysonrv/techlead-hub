@@ -15,6 +15,7 @@ export const hubRoutineLabels: Readonly<Record<string, string>> = {
   "/investigacao": "Central de Investigação",
   "/analise-atendimento": "Análise de Atendimento",
   "/problemas-conhecidos": "Problemas conhecidos",
+  "/implantacao": "Central de Implantação",
   "/gestao-inteligencia": "Gestão e Inteligência",
   "/gestao-inteligencia/inteligencia": "Inteligência",
   "/gestao-inteligencia/coordenacao": "Central da Coordenação",

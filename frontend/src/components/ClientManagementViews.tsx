@@ -64,7 +64,7 @@ const rankingGridSx = {
   display: "grid",
   gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(2,minmax(0,1fr))" },
   gap: 2,
-  "& > :last-child:nth-child(odd)": { gridColumn: "1 / -1" },
+  "& > :last-child:nth-of-type(odd)": { gridColumn: "1 / -1" },
 };
 function RankedTable({rows,title,metric="tickets",onInspect}:{rows:ClientManagementTicket[];title:Dimension;metric?:Measure;onInspect?:ClientInspect}){
   const ranking=rankTickets(rows,title,metric);

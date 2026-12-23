@@ -1,5 +1,8 @@
+import { ImplementationSearch } from "./components/ImplementationSearch";
 import {
   Alert,
+  Button,
+  Stack,
   Box,
   CircularProgress,
   Typography,
@@ -15,6 +18,7 @@ import type { ReactNode } from "react";
 
 import {
   BrowserRouter,
+  Link,
   Navigate,
   Route,
   Routes,
@@ -28,7 +32,9 @@ import { GlobalTopBar } from "./components/GlobalTopBar";
 import { HubUsageTracker } from "./components/HubUsageTracker";
 import { ReleaseHighlights } from "./components/ReleaseHighlights";
 import { isBackendUnavailable } from "./services/api";
-import { canAccessRoutine } from "./utils/routineAccess";
+import { SyncStatus } from "./components/WorkspaceShortcuts";
+import { NotificationCenter } from "./components/NotificationCenter";
+import { canAccessRoutine, canConfigureImplementation, isImplementationWorkspace } from "./utils/routineAccess";
 
 import {
   ProtectedRoute,
@@ -43,6 +49,8 @@ import {
   FiltersProvider,
 } from "./context/FiltersContext";
 
+const ImplementationSettings = lazy(() => import("./pages/implementation/ImplementationSettings"));
+const Implementation = lazy(() => import("./pages/implementation/Implementation"));
 const Analysts = lazy(() => import("./pages/Analysts").then((module) => ({ default: module.Analysts })));
 const Clients = lazy(() => import("./pages/Clients").then((module) => ({ default: module.Clients })));
 const About = lazy(() => import("./pages/About").then((module) => ({ default: module.About })));
@@ -122,6 +130,7 @@ function AuthenticatedLayout({
       "/gestao-inteligencia/inteligencia": "Gestão · Inteligência",
       "/gestao-inteligencia/coordenacao": "Gestão · Coordenação",
       "/gestao-inteligencia/lideranca": "Gestão · Liderança Técnica",
+      "/implantacao": "Central de Implantação",
       "/analistas": "Analistas",
       "/visao-operacional/resultados-equipe": "Resultados da Equipe",
       "/clientes": "Clientes",
@@ -209,6 +218,7 @@ function AuthenticatedLayout({
           >
             <Box sx={{ px: workspacePadding, pt: isChat ? { xs: 1.5, sm: 2 } : 0, mb: { xs: 1.5, md: 2 }, minWidth: 0, flexShrink: 0 }}>
               <GlobalTopBar controlsRef={setControlsContainer} />
+              {!fixedWorkspace && location.pathname !== "/implantacao" && <SyncStatus />}
             </Box>
             {backendUnavailable && (
               <Alert severity="error" variant="outlined"
@@ -433,9 +443,54 @@ function AdminOnly({
 ========================================================= */
 
 function App() {
-  return (
-    <BrowserRouter>
-      <AuthProvider>
+  return <BrowserRouter><AuthProvider><HubRoutes /></AuthProvider></BrowserRouter>;
+}
+
+function HubRoutes() {
+  const { user, logout } = useAuth();
+  const location = useLocation();
+  const restricted = user && isImplementationWorkspace(user);
+  const leadAnalytics = restricted && canConfigureImplementation(user);
+  useEffect(() => {
+    if (restricted) document.title = (location.pathname==="/clientes" ? "Clientes" : location.pathname==="/relatorios" ? "Relatórios" : "Implantação")+" | HUB SUPORTE SIMER";
+  }, [restricted,location.pathname]);
+  if (restricted) return <ProtectedRoute><FiltersProvider>
+    <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100dvh", height: location.pathname === "/chat" ? "100dvh" : "auto" }}>
+      <Box component="nav" aria-label="Implantação" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, px: 2, py: 1,
+        borderBottom: 1, borderColor: "divider", bgcolor: "background.paper", displayPrint: "none" }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 900, mr: 2 }}>HUB SIMER</Typography>
+        <ImplementationSearch key={user.id} />
+        <Button component={Link} to="/implantacao">Central de Implantação</Button>
+        {leadAnalytics && <>
+          <Button component={Link} to="/clientes" variant={location.pathname==="/clientes"?"outlined":"text"}>Clientes</Button>
+          <Button component={Link} to="/relatorios" variant={location.pathname==="/relatorios"?"outlined":"text"}>Relatórios</Button>
+        </>}
+        {canConfigureImplementation(user) && <Button component={Link} to="/configuracoes#implantacao">Configurações</Button>}
+        <Button component={Link} to="/chat">Chat</Button>
+        {user.permissions?.includes("knowledge") && <Button component={Link} to="/conhecimento">Conhecimento</Button>}
+        <Box sx={{ ml: "auto" }} />
+        {user.permissions?.includes("implementation-lead") && <NotificationCenter key={user.id} inbox={null} implementation />}
+        <Button component={Link} to="/perfil">{user.name}</Button>
+        <Button color="inherit" onClick={() => void logout()}>Sair</Button>
+      </Box>
+      <Box component="main" sx={{ p: { xs: 1, sm: 2, lg: 3 }, mx: "auto", width: "100%", maxWidth: 1760, minHeight: 0, flex: 1 }}>
+        <Suspense fallback={<CircularProgress />}><Routes>
+          {canConfigureImplementation(user) && <Route path="/configuracoes" element={<Stack spacing={2}>
+            <Typography variant="h5" sx={{fontWeight:800}}>Configurações da Central de Implantação</Typography>
+            <ImplementationSettings key={user.id} />
+          </Stack>} />}
+          {leadAnalytics && <Route path="/clientes" element={<Clients />} />}
+          {leadAnalytics && <Route path="/relatorios" element={<Reports />} />}
+          <Route path="/implantacao" element={<Implementation key={JSON.stringify([user.id, user.permissions])} />} />
+          <Route path="/chat" element={<Chat />} />
+          <Route path="/perfil" element={<Profile />} />
+          {user.permissions?.includes("knowledge") && <Route path="/conhecimento" element={<Knowledge />} />}
+          <Route path="*" element={<Navigate to="/implantacao" replace />} />
+        </Routes></Suspense>
+      </Box>
+    </Box>
+  </FiltersProvider></ProtectedRoute>;
+  return <>
         <HubUsageTracker />
         <Suspense fallback={<Box sx={{ minHeight: "calc(100vh - 96px)", px: { xs: 1.5, md: 3 }, pt: 2 }}><Box sx={{ width: "34%", minWidth: 220, height: 18, borderRadius: 1, bgcolor: "action.hover", mb: 1.25 }} /><Box sx={{ width: "58%", height: 12, borderRadius: 1, bgcolor: "action.hover", mb: 2 }} /><Box sx={{ height: 220, borderRadius: 3, bgcolor: "action.hover" }} /></Box>}>
         <Routes>
@@ -469,6 +524,7 @@ function App() {
           <Route path="/operacao/minha-operacao" element={<RoutineAccess permission="my-operation"><AuthenticatedLayout><OperationsHub /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/pendencias-riscos" element={<RoutineAccess permission="attention"><AuthenticatedLayout><RiskPendingHub /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/pendencias-riscos/qualidade" element={<RoutineAccess permission="data-quality"><AuthenticatedLayout><RiskPendingHub /></AuthenticatedLayout></RoutineAccess>} />
+          <Route path="/implantacao" element={<RoutineAccess permission="implementation"><AuthenticatedLayout><Implementation key={user?.role} /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/chat" element={<AuthenticatedLayout><Chat /></AuthenticatedLayout>} />
           <Route path="/coordenacao" element={<Navigate to="/gestao-inteligencia/coordenacao" replace />} />
           <Route path="/servicos" element={<RoutineAccess permission="services"><AuthenticatedLayout><Services /></AuthenticatedLayout></RoutineAccess>} />
@@ -619,9 +675,7 @@ function App() {
           />
         </Routes>
         </Suspense>
-      </AuthProvider>
-    </BrowserRouter>
-  );
+  </>;
 }
 
 export default App;

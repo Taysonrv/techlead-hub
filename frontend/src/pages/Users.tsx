@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
 import {
   Alert,
@@ -95,6 +96,8 @@ type ManagedUser = {
 const JOB_FUNCTIONS = [
   ["COORDENADOR", "Coordenador"],
   ["LIDER", "Líder"],
+  ["LIDER_IMPLANTACAO", "Líder de projetos · Implantação"],
+  ["CONSULTOR_IMPLANTACAO", "Consultor · Implantação"],
   ["SUPORTE_SIMER_N1", "Suporte SIMER · Nível 1"],
   ["SUPORTE_SIMER_N2", "Suporte SIMER · Nível 2"],
   ["SUPORTE_SIMER_N3", "Suporte SIMER · Nível 3"],
@@ -573,7 +576,7 @@ export function Users({ embedded = false }: { embedded?: boolean } = {}) {
 
       {ownership && <Card variant="outlined" sx={{borderRadius:3}}>
         <CardContent>
-          <Typography variant="h6" sx={{fontWeight:800}}>Atendimentos por função da equipe</Typography>
+          <HubCardHeader title="Atendimentos por função da equipe" compact />
           <Typography variant="body2" color="text.secondary" sx={{mb:2}}>{ownership.note} · {ownership.linkedUsers} de {ownership.totalUsers} usuários vinculados ao Movidesk.</Typography>
           <Box sx={{display:"grid",gridTemplateColumns:{xs:"1fr",md:"repeat(3,minmax(0,1fr))"},gap:1.5}}>
             {ownership.byFunction.map(row => <Box key={row.function} sx={{border:"1px solid",borderColor:"divider",borderRadius:2,p:2}}>

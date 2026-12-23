@@ -17,6 +17,7 @@ import {
   RadarOutlined,
 } from "@mui/icons-material";
 import { useMemo } from "react";
+import { canAccessRoutine } from "../utils/routineAccess";
 import { useAuth } from "../context/AuthContext";
 import { useLocation, useNavigate } from "react-router-dom";
 import { HubNavigation } from "../components/HubNavigation";
@@ -25,13 +26,14 @@ import { Intelligence } from "./Intelligence";
 import { Coordination } from "./Coordination";
 import { TechnicalLeadership } from "./TechnicalLeadership";
 
-type Section = "executive" | "intelligence" | "coordination" | "leadership";
+type Section = "executive" | "intelligence" | "coordination" | "leadership" | "implementation";
 
 const routes: Record<Section, string> = {
   executive: "/gestao-inteligencia",
   intelligence: "/gestao-inteligencia/inteligencia",
   coordination: "/gestao-inteligencia/coordenacao",
   leadership: "/gestao-inteligencia/lideranca",
+  implementation: "/implantacao",
 };
 
 export function ManagementIntelligence() {
@@ -39,7 +41,8 @@ export function ManagementIntelligence() {
   const navigate = useNavigate();
   const theme = useTheme();
   const { user } = useAuth();
-  const canAccess = (permission: string) => user?.role === "ADMIN" || (Array.isArray(user?.permissions) ? user.permissions.includes(permission) : user?.role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission) || ["dashboard","tickets","known-problems","attention","clients","reports","corrections","evolutions","support","versions","knowledge"].includes(permission));
+  const canAccess = (permission: string) => !!user && canAccessRoutine(user, permission);
+  const showImplementation = canAccess("implementation");
   const dark = theme.palette.mode === "dark";
 
   const section: Section = location.pathname.endsWith("/inteligencia")
@@ -76,8 +79,15 @@ export function ManagementIntelligence() {
         eyebrow: "Capacidade",
         icon: <RadarOutlined />,
       },
+      ...(showImplementation ? [{
+        key: "implementation" as Section,
+        title: "Central de Implantação",
+        detail: "Projetos SIMER, atendimentos, riscos e escala de go-live.",
+        eyebrow: "Projetos",
+        icon: <GroupsOutlined />,
+      }] : []),
     ],
-    [],
+    [showImplementation],
   );
 
   const navigation = (
@@ -100,6 +110,11 @@ export function ManagementIntelligence() {
         ...(canAccess("coordination") ? [{
           value: "coordination" as Section,
           label: "Operação & Coordenação",
+          icon: <GroupsOutlined fontSize="small" />,
+        }] : []),
+        ...(showImplementation ? [{
+          value: "implementation" as Section,
+          label: "Implantação",
           icon: <GroupsOutlined fontSize="small" />,
         }] : []),
         ...(canAccess("technical-leadership") ? [{
@@ -168,7 +183,7 @@ export function ManagementIntelligence() {
           gridTemplateColumns: {
             xs: "1fr",
             md: "repeat(2,minmax(0,1fr))",
-            xl: "repeat(3,minmax(0,1fr))",
+            xl: showImplementation ? "repeat(4,minmax(0,1fr))" : "repeat(3,minmax(0,1fr))",
           },
           gap: { xs: 1.25, md: 1.5 },
         }}

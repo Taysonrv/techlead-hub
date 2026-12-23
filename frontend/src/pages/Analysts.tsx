@@ -1,3 +1,7 @@
+import { HubCardHeader } from "../components/HubCardHeader";
+import { separateProtocol } from "../utils/drilldownRows";
+import { brasiliaDateKey as formatDateForApi } from "../utils/coordinationPeriod";
+import { AnalystTable, AnalystIdentity } from "../components/AnalystTable";
 import { SUPPORT_ANALYSTS } from "../config/supportAnalysts";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
@@ -22,11 +26,7 @@ import {
   Select,
   Snackbar,
   Stack,
-  Table,
-  TableBody,
   TableCell,
-  TableContainer,
-  TableHead,
   TablePagination,
   TableRow,
   Typography,
@@ -51,7 +51,7 @@ import { useAuth } from "../context/AuthContext";
 import { useTheme } from "@mui/material/styles";
 
 import { api } from "../services/api";
-import { isOperationallyOpen } from "../utils/operationalMetrics";
+import { isOperationallyOpen, summarizeSurveys } from "../utils/operationalMetrics";
 import { getTicketSnapshot, getTicketSnapshotState, subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { useFilters } from "../context/FiltersContext";
 import { PeriodFilter } from "../components/PeriodFilter";
@@ -133,8 +133,9 @@ type Ticket = {
   lifetimeMinutes: number | null;
   stoppedMinutes: number | null;
   satisfactionScore?: number | null;
-  satisfactionComment?: string | null;
   satisfactionDate?: string | null;
+  surveyResponses?: { value: number; responseDate: string }[];
+  satisfactionComment?: string | null;
 
   taskNumber: number | null;
   taskStatus: string | null;
@@ -456,6 +457,7 @@ export function Analysts() {
      CARREGAMENTO
   ===================================================== */
 
+  const [retryCount, retryTickets] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let refreshing = false;
@@ -482,7 +484,7 @@ export function Analysts() {
     void loadTickets(true);
     const unsubscribe = subscribeTicketSnapshotRefresh(() => { void loadTickets(); });
     return () => { unsubscribe(); controller.abort(); };
-  }, []);
+  }, [retryCount]);
 
   /* =====================================================
      PRODUTIVIDADE AZURE POR AUTOR DA TASK
@@ -568,10 +570,10 @@ export function Analysts() {
 
   const periodTickets = useMemo(() => {
     const start =
-      startOfDay(effectiveStartDate);
+      effectiveStartDate;
 
     const end =
-      endOfDay(effectiveEndDate);
+      effectiveEndDate;
 
     return tickets.filter((ticket) => {
       const created =
@@ -589,8 +591,8 @@ export function Analysts() {
   ]);
 
   const previousPeriodTickets = useMemo(() => {
-    const start = startOfDay(effectiveStartDate);
-    const end = endOfDay(effectiveEndDate);
+    const start = effectiveStartDate;
+    const end = effectiveEndDate;
     const spanMs = Math.max(1, end.getTime() - start.getTime() + 1);
     const previousEnd = new Date(start.getTime() - 1);
     const previousStart = new Date(previousEnd.getTime() - spanMs + 1);
@@ -1038,6 +1040,16 @@ export function Analysts() {
      RESUMO
   ===================================================== */
 
+  // Use response dates, including reviews for tickets opened before the period.
+  const csat = useMemo(() => summarizeSurveys(tickets.filter(ticket =>
+    isOfficialSupportAnalyst(ticket.owner) &&
+    (!selectedAnalyst || ticket.owner === selectedAnalyst) &&
+    (!selectedSquad || (ticket.ownerTeam ?? ticket.team) === selectedSquad) &&
+    (!selectedBusinessArea || ticket.businessArea === selectedBusinessArea) &&
+    (!selectedService || (ticket.serviceSecondLevel ?? ticket.service) === selectedService)
+  ), { start: effectiveStartDate, end: effectiveEndDate }),
+  [tickets, effectiveStartDate, effectiveEndDate, selectedAnalyst, selectedSquad, selectedBusinessArea, selectedService]);
+
   const summary = useMemo(() => {
     const openTickets =
       scopedTickets.filter(
@@ -1073,12 +1085,6 @@ export function Analysts() {
         resolvedTickets.length,
       attentionTickets:
         attentionTickets.length,
-      csatResponses: scopedTickets.filter((ticket) => ticket.satisfactionScore != null).length,
-      csatPositivePct: (() => {
-        const values=scopedTickets.map((ticket)=>ticket.satisfactionScore).filter((value): value is number => typeof value === "number");
-        return values.length ? Math.round(values.filter((value)=>value >= 4).length / values.length * 1000) / 10 : null;
-      })(),
-
       azureTasks: new Set(
         scopedTickets
           .map((ticket) => ticket.azureWorkItem?.id)
@@ -1780,6 +1786,7 @@ export function Analysts() {
         status={loading ? "loading" : "error"}
         data={tickets}
         error={error}
+        onRetry={() => retryTickets(n => n + 1)}
         loading={<ContentState kind="loading" title="Carregando analistas" minHeight={360} />}
       >
         {() => null}
@@ -2179,10 +2186,10 @@ export function Analysts() {
         />
         <MetricCard
           title="CSAT"
-          value={summary.csatPositivePct ?? 0}
-          description={summary.csatPositivePct == null ? "Sem avaliações no recorte" : `${summary.csatResponses} avaliação(ões) · notas 4–5`}
-          info={{ title:"CSAT", summary:"Percentual de avaliações positivas vinculadas aos tickets da equipe.", calculation:"Respostas com nota 4 ou 5 ÷ total de respostas válidas × 100.", source:"Pesquisa de Satisfação Movidesk", reference:"MovideskSurveyResponse → Ticket.movideskId", periodRule:"Respeita período, Squad, Analista, área e serviço selecionados." }}
-          onClick={()=>showTickets("Tickets com avaliação CSAT", scopedTickets.filter((ticket)=>ticket.satisfactionScore != null), "Pesquisa de Satisfação Movidesk")}
+          value={csat.percentage == null ? "—" : csat.percentage.toLocaleString("pt-BR") + "%"}
+          description={csat.percentage == null ? "Sem avaliações no recorte" : `${csat.measured} avaliação(ões) · notas 4–5`}
+          info={{ title:"CSAT", summary:"Percentual de avaliações positivas vinculadas aos tickets da equipe.", calculation:"Respostas com nota 4 ou 5 ÷ total de respostas válidas × 100.", source:"Pesquisa de Satisfação Movidesk", reference:"MovideskSurveyResponse → Ticket.movideskId", periodRule:"Considera cada resposta na data da avaliação, inclusive de chamados anteriores." }}
+          onClick={()=>showTickets("Tickets com avaliação CSAT", csat.tickets, "Pesquisa de Satisfação Movidesk")}
         />
       </KpiGrid>
 
@@ -2190,8 +2197,7 @@ export function Analysts() {
         <CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
           <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.25 }}>
             <Box>
-              <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Leitura rápida da carteira</Typography>
-              <Typography variant="caption" color="text.secondary">Sinais objetivos do recorte atual para orientar a atuação.</Typography>
+              <HubCardHeader compact title="Leitura rápida da carteira" subtitle="Sinais objetivos do recorte atual para orientar a atuação." />
             </Box>
             <Chip size="small" variant="outlined" label={selectedAnalyst ? selectedAnalyst : selectedSquad ? selectedSquad : "Equipe filtrada"} />
           </Stack>
@@ -2210,9 +2216,9 @@ export function Analysts() {
                 severity: summary.attentionTickets ? "error" : "success",
               },
               {
-                title: "Cobertura CSAT",
-                value: summary.csatResponses,
-                detail: summary.csatPositivePct == null ? "Sem avaliações no período" : `${summary.csatPositivePct.toLocaleString("pt-BR")}% positivas`,
+                title: "Avaliações CSAT",
+                value: csat.measured,
+                detail: csat.percentage == null ? "Sem avaliações no período" : `${csat.percentage.toLocaleString("pt-BR")}% positivas`,
                 severity: "default",
               },
               {
@@ -2237,8 +2243,7 @@ export function Analysts() {
           <CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
             <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.25 }}>
               <Box>
-                <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Equilíbrio de carteira</Typography>
-                <Typography variant="caption" color="text.secondary">Compara a distribuição dos tickets abertos entre os analistas do recorte atual.</Typography>
+                <HubCardHeader compact title="Equilíbrio de carteira" subtitle="Compara a distribuição dos tickets abertos entre os analistas do recorte atual." />
               </Box>
               <Chip
                 size="small"
@@ -2292,8 +2297,7 @@ export function Analysts() {
         <CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
           <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.25 }}>
             <Box>
-              <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Tendência operacional</Typography>
-              <Typography variant="caption" color="text.secondary">Compara o período selecionado com o período imediatamente anterior de mesma duração.</Typography>
+              <HubCardHeader compact title="Tendência operacional" subtitle="Compara o período selecionado com o período imediatamente anterior de mesma duração." />
             </Box>
             <Chip size="small" variant="outlined" label="Atual × período anterior" />
           </Stack>
@@ -2519,8 +2523,7 @@ export function Analysts() {
       <Card elevation={0} sx={{ mb: 2, border: "1px solid", borderColor: "divider", borderRadius: 2.25 }}>
         <CardContent>
           <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ justifyContent: "space-between", alignItems: { lg: "flex-start" } }}>
-            <Box><Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Produtividade por horas registradas</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: .35 }}>Compara a jornada prevista com os apontamentos reais de tempo do Movidesk. As horas são atribuídas ao autor de cada apontamento, independentemente do responsável atual do ticket.</Typography></Box>
+            <Box><HubCardHeader compact title="Produtividade por horas registradas" subtitle="Compara a jornada prevista com os apontamentos reais de tempo do Movidesk. As horas são atribuídas ao autor de cada apontamento, independentemente do responsável atual do ticket." /></Box>
             <Chip size="small" variant="outlined" label="Fonte: Movidesk" />
           </Stack>
           {timeProductivityError && <Alert severity="warning" sx={{ mt: 1.5 }}>{timeProductivityError}</Alert>}
@@ -2547,9 +2550,23 @@ export function Analysts() {
                 </CardContent>
               </Card>
             </Box>
-            <TableContainer sx={{ mt: 1.5 }}><Table size="small"><TableHead><TableRow><TableCell>Analista</TableCell><TableCell align="right">Dias úteis</TableCell><TableCell align="right">Horas previstas</TableCell><TableCell align="right">Horas registradas</TableCell><TableCell align="right">Cobertura</TableCell><TableCell align="right">Tickets apontados</TableCell><TableCell align="right">Média h/ticket</TableCell></TableRow></TableHead>
-              <TableBody>{scopedTimeProductivity!.analysts.map((item) => <TableRow key={item.analyst} hover><TableCell><Typography variant="body2" sx={{ fontWeight: 700 }}>{item.analyst}</Typography></TableCell><TableCell align="right">{item.businessDays}</TableCell><TableCell align="right">{item.expectedHours.toLocaleString("pt-BR")}h</TableCell><TableCell align="right">{item.registeredHours.toLocaleString("pt-BR")}h</TableCell><TableCell align="right"><Chip size="small" label={item.coverageRate === null ? "—" : `${item.coverageRate.toLocaleString("pt-BR")}%`} color={item.coverageRate !== null && item.coverageRate >= 80 ? "success" : item.coverageRate !== null && item.coverageRate >= 60 ? "warning" : "default"} variant="outlined"/></TableCell><TableCell align="right">{item.ticketsWithTime}</TableCell><TableCell align="right">{item.averageHoursPerTicket === null ? "—" : `${item.averageHoursPerTicket.toLocaleString("pt-BR")}h`}</TableCell></TableRow>)}</TableBody>
-            </Table></TableContainer>
+            <AnalystTable view="hours">
+              {scopedTimeProductivity!.analysts.map(item => (
+                <TableRow key={item.analyst} hover>
+                  <AnalystIdentity name={item.analyst} />
+                  <TableCell>{item.businessDays}</TableCell>
+                  <TableCell>{item.expectedHours.toLocaleString("pt-BR")}h</TableCell>
+                  <TableCell>{item.registeredHours.toLocaleString("pt-BR")}h</TableCell>
+                  <TableCell>
+                    <Chip size="small" variant="outlined"
+                      label={item.coverageRate === null ? "—" : `${item.coverageRate.toLocaleString("pt-BR")}%`}
+                      color={item.coverageRate !== null && item.coverageRate >= 80 ? "success" : item.coverageRate !== null && item.coverageRate >= 60 ? "warning" : "default"} />
+                  </TableCell>
+                  <TableCell>{item.ticketsWithTime}</TableCell>
+                  <TableCell>{item.averageHoursPerTicket === null ? "—" : `${item.averageHoursPerTicket.toLocaleString("pt-BR")}h`}</TableCell>
+                </TableRow>
+              ))}
+            </AnalystTable>
             {scopedTimeProductivity!.analysts.length === 1 && scopedTimeProductivity!.analysts[0].topTickets.length > 0 && <Box sx={{ mt: 2 }}><Typography variant="subtitle2" sx={{ fontWeight: 800 }}>Atendimentos com maior tempo registrado</Typography><Stack spacing={.6} sx={{ mt: .75 }}>{scopedTimeProductivity!.analysts[0].topTickets.map((ticket) => <Button key={ticket.movideskId} onClick={() => navigate(`/operacao/tickets?movidesk=${ticket.movideskId}`)} sx={{ justifyContent: "space-between", textTransform: "none", color: "text.primary", border: "1px solid", borderColor: "divider" }}><Typography variant="body2" noWrap sx={{ maxWidth: "80%" }}>#{ticket.movideskId} · {ticket.subject}</Typography><Chip size="small" label={`${ticket.hours.toLocaleString("pt-BR")}h`}/></Button>)}</Stack></Box>}
           </>}
         </CardContent>
@@ -2928,55 +2945,7 @@ export function Analysts() {
                 Concluído ou Cancelado. Tasks em andamento ficam fora do denominador.
               </Alert>
 
-              <TableContainer
-                sx={{
-                  mt: 2,
-                }}
-              >
-                <Table
-                  size="small"
-                >
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>
-                        <strong>
-                          Analista
-                        </strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>Abertas</strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>Correções</strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>Evoluções</strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>APOIOs</strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>Concl. c/ versão</strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>Concl. s/ versão</strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>Canceladas</strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>Em andamento</strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>Produtividade</strong>
-                      </TableCell>
-                      <TableCell align="right">
-                        <strong>Tempo médio</strong>
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-
-                  <TableBody>
+              <AnalystTable view="productivity">
                     {productivityAnalysts.slice(productivityPage * 10, productivityPage * 10 + 10).map(
                       (item) => (
                         <TableRow
@@ -2985,28 +2954,8 @@ export function Analysts() {
                           }
                           hover
                         >
-                          <TableCell>
-                            <Button
-                              variant="text"
-                              size="small"
-                              onClick={() =>
-                                showProductivityItems(
-                                  `Tasks abertas por ${item.creator}`,
-                                  item.items
-                                )
-                              }
-                              sx={{
-                                p: 0,
-                                minWidth: 0,
-                                textTransform:
-                                  "none",
-                                fontWeight: 750,
-                                color: "text.primary",
-                              }}
-                            >
-                              {item.creator}
-                            </Button>
-                          </TableCell>
+                          <AnalystIdentity name={item.creator}
+                            onOpen={() => showProductivityItems(`Tasks abertas por ${item.creator}`, item.items)} />
 
                           <TableCell align="right">
                             {item.totalOpened}
@@ -3114,7 +3063,7 @@ export function Analysts() {
                                 item.productivityRate ===
                                 null
                                   ? "—"
-                                  : `${item.productivityRate.toFixed(1)}%`
+                                  : `${item.productivityRate.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`
                               }
                             />
                           </TableCell>
@@ -3159,9 +3108,7 @@ export function Analysts() {
                         </TableCell>
                       </TableRow>
                     )}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+              </AnalystTable>
               <TablePagination
                 component="div"
                 count={productivityAnalysts.length}
@@ -3578,7 +3525,7 @@ export function Analysts() {
                 variant="caption"
                 color="text.secondary"
               >
-                Clique no nome ou nos indicadores para investigar
+                Clique no nome ou nos indicadores para investigar. Expanda os squads para ver a lista.
               </Typography>
             </Box>
 
@@ -3590,98 +3537,7 @@ export function Analysts() {
           </Stack>
         </CardContent>
 
-        <TableContainer>
-          <Table size="small">
-            <TableHead
-              sx={{
-                backgroundColor:
-                  "background.paper",
-
-                "& .MuiTableCell-root":
-                  {
-                    color:
-                      "text.secondary",
-
-                    fontSize:
-                      "0.72rem",
-
-                    letterSpacing:
-                      "0.02em",
-
-                    borderBottomColor:
-                      "divider",
-                  },
-              }}
-            >
-              <TableRow>
-                <TableCell>
-                  <strong>
-                    Analista
-                  </strong>
-                </TableCell>
-
-                <TableCell>
-                  <strong>
-                    Squad
-                  </strong>
-                </TableCell>
-
-                <TableCell>
-                  <strong>
-                    Situação
-                  </strong>
-                </TableCell>
-
-                <TableCell align="right">
-                  <strong>
-                    Total
-                  </strong>
-                </TableCell>
-
-                <TableCell align="right">
-                  <strong>
-                    Abertos
-                  </strong>
-                </TableCell>
-
-                <TableCell align="right">
-                  <strong>
-                    Críticos
-                  </strong>
-                </TableCell>
-
-                <TableCell align="right">
-                  <strong>
-                    Parados
-                  </strong>
-                </TableCell>
-
-                <TableCell align="right">
-                  <strong>
-                    Resolvidos
-                  </strong>
-                </TableCell>
-
-                <TableCell align="right">
-                  <strong>
-                    Clientes
-                  </strong>
-                </TableCell>
-
-                <TableCell align="right"><strong>Tasks</strong></TableCell>
-                <TableCell align="right"><strong>Correções</strong></TableCell>
-                <TableCell align="right"><strong>Evoluções</strong></TableCell>
-                <TableCell align="right"><strong>Risco Azure</strong></TableCell>
-
-                <TableCell align="right">
-                  <strong>
-                    Tempo médio
-                  </strong>
-                </TableCell>
-              </TableRow>
-            </TableHead>
-
-            <TableBody>
+        <AnalystTable view="performance">
               {analysts.slice(analystsPage * 10, analystsPage * 10 + 10).map(
                 (analyst) => {
                   const analystTickets =
@@ -3699,104 +3555,8 @@ export function Analysts() {
                       }
                       hover
                     >
-                      {/* ANALISTA */}
-
-                      <TableCell>
-                        <Button
-                          size="small"
-                          variant="text"
-                          title={
-                            analyst.owner
-                          }
-                          onClick={() =>
-                            showAnalystTickets(
-                              analyst.owner
-                            )
-                          }
-                          sx={{
-                            p: 0,
-
-                            minWidth:
-                              0,
-
-                            maxWidth:
-                              190,
-
-                            fontWeight:
-                              700,
-
-                            justifyContent:
-                              "flex-start",
-
-                            textTransform:
-                              "none",
-
-                            overflow:
-                              "hidden",
-
-                            whiteSpace:
-                              "nowrap",
-
-                            textOverflow:
-                              "ellipsis",
-
-                            display:
-                              "block",
-
-                            color:
-                              aliareColors.greenDark,
-
-                            "&:hover": {
-                              backgroundColor:
-                                "transparent",
-
-                              color:
-                                aliareColors.green,
-                            },
-                          }}
-                        >
-                          {
-                            analyst.owner
-                          }
-                        </Button>
-                      </TableCell>
-
-                      {/* SQUAD */}
-
-                      <TableCell>
-                        <Stack
-                          spacing={
-                            0.25
-                          }
-                        >
-                          {analyst.teams.length >
-                          0 ? (
-                            analyst.teams.map(
-                              (
-                                team
-                              ) => (
-                                <Typography
-                                  key={
-                                    team
-                                  }
-                                  variant="caption"
-                                >
-                                  {
-                                    team
-                                  }
-                                </Typography>
-                              )
-                            )
-                          ) : (
-                            <Typography
-                              variant="caption"
-                              color="text.secondary"
-                            >
-                              —
-                            </Typography>
-                          )}
-                        </Stack>
-                      </TableCell>
+                      <AnalystIdentity name={analyst.owner} teams={analyst.teams}
+                        onOpen={() => showAnalystTickets(analyst.owner)} />
 
                       {/* SITUAÇÃO */}
 
@@ -4019,7 +3779,7 @@ export function Analysts() {
                 0 && (
                 <TableRow>
                   <TableCell
-                    colSpan={14}
+                    colSpan={13}
                     align="center"
                   >
                     <Box
@@ -4043,9 +3803,7 @@ export function Analysts() {
                   </TableCell>
                 </TableRow>
               )}
-            </TableBody>
-          </Table>
-        </TableContainer>
+        </AnalystTable>
               <TablePagination
                 component="div"
                 count={analysts.length}
@@ -4090,17 +3848,18 @@ export function Analysts() {
       ================================================ */}
 
       <DetailDrawer
+        ModalProps={{ keepMounted: true }}
         open={Boolean(drilldown) && !selectedTicket}
         onClose={() => setDrilldown(null)}
         title={drilldown?.title ?? "Atendimentos"}
         subtitle={drilldown?.subtitle}
         actions={drilldown && <>
-          <Box><ExportTicketsButton tickets={drilldown.tickets} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise por analista"} /></Box>
           <Button size="small" onClick={() => navigate("/tickets")}>Ir para Tickets</Button>
         </>}
       >
-        {drilldown && <TicketDrilldownExplorer key={drilldown.title} tickets={drilldown.tickets}
-          onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
+        {drilldown && <TicketDrilldownExplorer initialVisible={30} actions={filtered => <ExportTicketsButton tickets={filtered} title={drilldown.title} subtitle={drilldown.subtitle ?? "Análise por analista"} />}
+          key={drilldown.title} tickets={drilldown.tickets}
+          clickableRows onSelect={setSelectedTicket} onOpen={openMovideskTicket} />}
       </DetailDrawer>
 
       {/* ===============================================
@@ -4117,7 +3876,7 @@ export function Analysts() {
           )
         }
         title={selectedTicket ? "Ticket #" + selectedTicket.movideskId : "Atendimento"}
-        subtitle={selectedTicket?.protocol ?? "Sem protocolo"}
+        subtitle={separateProtocol(selectedTicket)}
       >
         <Box sx={{ minWidth: 0 }}>
           {selectedTicket && (
@@ -5032,7 +4791,7 @@ function MetricCard({
   onClick,
 }: {
   title: string;
-  value: number;
+  value: number | string;
   description: string;
   info: ProductivityInfoDefinition;
   severity?: "default" | "error" | "warning";
@@ -5455,32 +5214,6 @@ function formatHours(
   ).toFixed(1)} d`;
 }
 
-function formatDateForApi(
-  value:
-    Date
-): string {
-  const year =
-    value.getFullYear();
-
-  const month =
-    String(
-      value.getMonth() +
-      1
-    ).padStart(
-      2,
-      "0"
-    );
-
-  const day =
-    String(
-      value.getDate()
-    ).padStart(
-      2,
-      "0"
-    );
-
-  return `${year}-${month}-${day}`;
-}
 
 function namesLikelySamePerson(
   first: string | null | undefined,
@@ -5613,38 +5346,6 @@ function normalize(
 /* =====================================================
    PERÍODO
 ===================================================== */
-
-function startOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    0,
-    0,
-    0,
-    0
-  );
-
-  return result;
-}
-
-function endOfDay(
-  date: Date
-) {
-  const result =
-    new Date(date);
-
-  result.setHours(
-    23,
-    59,
-    59,
-    999
-  );
-
-  return result;
-}
 
 /* =====================================================
    TEMPO

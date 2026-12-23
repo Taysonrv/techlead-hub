@@ -1,3 +1,4 @@
+import { portfolioFromUrl, portfolioPath } from "../utils/portfolio";
 import { Box } from "@mui/material";
 import { ConfirmationNumberOutlined, ViewKanbanOutlined } from "@mui/icons-material";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -9,6 +10,7 @@ type Section = "tickets" | "mine";
 
 export function OperationsHub() {
   const location = useLocation();
+  const portfolio = portfolioFromUrl(new URLSearchParams(location.search).get("carteira"));
   const navigate = useNavigate();
   const section: Section = location.pathname.endsWith("/minha-operacao")
     ? "mine"
@@ -22,9 +24,9 @@ export function OperationsHub() {
         caption="OPERAÇÃO"
         onChange={(value) =>
           navigate(
-            value === "mine"
+            portfolioPath(value === "mine"
               ? "/operacao/minha-operacao"
-              : "/operacao/tickets",
+              : "/operacao/tickets", portfolio),
           )
         }
         items={[
@@ -41,7 +43,7 @@ export function OperationsHub() {
         ]}
       />
 
-      {section === "mine" ? <MyOperation /> : <Tickets />}
+      {section === "mine" ? <MyOperation key={portfolio} portfolio={portfolio} /> : <Tickets />}
     </Box>
   );
 }

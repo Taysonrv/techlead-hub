@@ -1036,7 +1036,7 @@ export class DashboardController {
               contact: true, owner: true, ownerTeam: true, service: true,
               department: true, serviceFirstLevel: true,
               serviceSecondLevel: true, serviceThirdLevel: true,
-              businessArea: true, createdDate: true, dueDate: true,
+              businessArea: true, createdDate: true, dueDate: true, slaSolutionDueDate: true, slaPaused: true,
               firstResponseDueDate: true, firstResponseDate: true,
               resolvedDate: true, closedDate: true, canceledDate: true,
               reopenedDate: true, lastActionDate: true, lastUpdate: true,
@@ -1263,8 +1263,9 @@ export class DashboardController {
             createdDate:
               ticket.createdDate,
 
-            dueDate:
-              ticket.dueDate,
+            dueDate: ticket.dueDate,
+            slaSolutionDueDate: ticket.slaSolutionDueDate,
+            slaPaused: ticket.slaPaused,
 
             firstResponseDueDate:
               ticket.firstResponseDueDate,

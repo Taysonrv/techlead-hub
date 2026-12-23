@@ -1,3 +1,4 @@
+import { coordinationDayKey, coordinationMonthStart, coordinationRollingStart } from "../domain/CoordinationPeriod";
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import { prisma } from "../database/prisma";
 
@@ -7,17 +8,16 @@ const percent=(part:number,total:number)=>total?Math.round(part/total*1000)/10:0
 
 export class OperationalIntelligenceService {
   async overview(days=90, period?: "month"){
-    const safeDays=Math.max(30,Math.min(days,730));
-    const now=new Date();
-    const since=period==="month"?new Date(now.getFullYear(),now.getMonth(),1):new Date(now);
-    if(period!=="month") since.setDate(since.getDate()-safeDays);
-    const effectiveDays=period==="month"?now.getDate():safeDays;
-    const previousSince=new Date(since); previousSince.setDate(previousSince.getDate()-effectiveDays);
+    const safeDays = Number.isFinite(days) ? Math.max(30, Math.min(Math.trunc(days), 730)) : 90;
+    const now = new Date();
+    const since = period === "month" ? coordinationMonthStart(1, now) : coordinationRollingStart(safeDays, now);
+    const effectiveDays = period === "month" ? Number(coordinationDayKey(now).slice(-2)) : safeDays;
+    const previousSince = new Date(since.getTime() - effectiveDays * 86_400_000);
 
     const [tickets,previous,azure,lastAzureRun,lastImportRun,lastCatalog,lastSurvey]=await Promise.all([
-      prisma.ticket.findMany({where:scopedTicketWhere({createdDate:{gte:since}}),select:{movideskId:true,subject:true,client:true,category:true,cause:true,service:true,serviceFirstLevel:true,serviceSecondLevel:true,serviceThirdLevel:true,taskNumber:true,registeredVersion:true,deliveredVersion:true,createdDate:true}}),
+      prisma.ticket.findMany({where:scopedTicketWhere({createdDate:{gte:since,lte:now}}),select:{movideskId:true,subject:true,client:true,category:true,cause:true,service:true,serviceFirstLevel:true,serviceSecondLevel:true,serviceThirdLevel:true,taskNumber:true,registeredVersion:true,deliveredVersion:true,createdDate:true}}),
       prisma.ticket.findMany({where:scopedTicketWhere({createdDate:{gte:previousSince,lt:since}}),select:{service:true,serviceFirstLevel:true,serviceSecondLevel:true,serviceThirdLevel:true}}),
-      prisma.azureWorkItem.findMany({where:scopedAzureWhere({azureChangedAt:{gte:since}}),select:{id:true,workItemType:true,state:true,client:true,movideskTicket:true,deliveredVersion:true,registeredVersion:true,azureChangedAt:true}}),
+      prisma.azureWorkItem.findMany({where:scopedAzureWhere({azureChangedAt:{gte:since,lte:now}}),select:{id:true,workItemType:true,state:true,client:true,movideskTicket:true,deliveredVersion:true,registeredVersion:true,azureChangedAt:true}}),
       prisma.azureSyncRun.findFirst({orderBy:{startedAt:"desc"},select:{status:true,source:true,totalItems:true,errorItems:true,startedAt:true,finishedAt:true,message:true}}),
       prisma.importRun.findFirst({orderBy:{startedAt:"desc"},select:{status:true,source:true,totalRows:true,errorRows:true,startedAt:true,finishedAt:true,message:true}}),
       prisma.movideskServiceCatalog.aggregate({_max:{syncedAt:true},_count:{id:true}}),

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 
@@ -109,6 +110,27 @@ export class MovideskJsonImportService {
     const services = new Set<string>();
     const errorDetails: { row: number; message: string }[] = [];
     const seen = new Set<number>();
+    // A janela de segurança lê várias vezes os mesmos tickets. Só dispense a
+    // transação se tanto o JSON quanto todos os campos projetados coincidirem.
+    const unchanged = new Set<number>();
+    if(source==="MOVIDESK_API" && options.workflowEventSince) {
+      const candidates = new Map<number,ReturnType<MovideskJsonImportService["mapTicket"]>>();
+      for(const row of rows){
+        try {
+          const ticket=this.mapTicket(row);
+          if(!candidates.has(ticket.movideskId))candidates.set(ticket.movideskId,ticket);
+        } catch { /* a validação por linha abaixo registra o erro */ }
+      }
+      const ids=[...candidates.keys()];
+      for(let offset=0;offset<ids.length;offset+=100){
+        const stored=await prisma.ticket.findMany({where:{movideskId:{in:ids.slice(offset,offset+100)},importSource:source}});
+        for(const row of stored) {
+          const next=candidates.get(row.movideskId);
+          if(next && Object.entries(next).every(([k,v])=>isDeepStrictEqual(row[k as keyof typeof row],v)))
+            unchanged.add(row.movideskId);
+        }
+      }
+    }
 
     for (let index = 0; index < rows.length; index += 1) {
       try {
@@ -128,6 +150,7 @@ export class MovideskJsonImportService {
         if (ticket.category) categories.add(ticket.category);
         if (ticket.service) services.add(ticket.service);
 
+        if(unchanged.has(ticket.movideskId)){ ignored++; continue; }
         const existing = await prisma.$transaction(async (tx) => {
           const previous = await tx.ticket.findUnique({
             where: { movideskId: ticket.movideskId },

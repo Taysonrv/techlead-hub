@@ -1,3 +1,4 @@
+import { readPortfolio } from "./services/ImplementationService";
 import {
   prisma,
 } from "./database/prisma";
@@ -101,6 +102,7 @@ function scheduleDatabaseRecovery() {
     try {
       await prisma.$queryRaw`SELECT 1`;
       process.env.APP_DATABASE_READY = "true";
+      await readPortfolio();
       databaseRecoveryAttempts = 0;
       try {
         await systemConfigurationService.loadIntoEnvironment();
@@ -152,6 +154,7 @@ async function start() {
   let databaseReady = false;
   try {
     await ensureApplicationSchema();
+    await readPortfolio();
     databaseReady = true;
     process.env.APP_DATABASE_READY = "true";
     try {
@@ -173,6 +176,11 @@ async function start() {
    * indisponível. Isso permite health-check, diagnóstico e recuperação sem
    * transformar uma indisponibilidade do PostgreSQL em falha de processo.
    */
+  // Desktop installations can share the same PostgreSQL database.
+  setInterval(() => {
+    if (process.env.APP_DATABASE_READY === "true") void readPortfolio().catch(() =>
+      console.warn("[implantação] Não foi possível atualizar a carteira."));
+  }, 60_000).unref();
   const appModule = await import("./app.js");
   const exported = appModule.default as unknown as { default?: Express };
   const app = (exported.default ?? exported) as Express;
