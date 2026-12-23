@@ -1,10 +1,16 @@
+import { InfoPopover } from "../components/InfoPopover";
+import {
+  MoveToInboxOutlined, HourglassEmptyRounded, PendingActionsOutlined, TaskAltRounded,
+  LockOutlined, ForumOutlined, TimerOutlined, SentimentSatisfiedAltRounded,
+} from "@mui/icons-material";
 import { separateProtocol } from "../utils/drilldownRows";
 import { brasiliaDateKey as formatIsoDate } from "../utils/coordinationPeriod";
-import { CardBase, DonutAnalysisCard } from "../components/DashboardCards";
+import { CardBase, CardPeriodHeader, DonutAnalysisCard } from "../components/DashboardCards";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { TicketDrilldownExplorer } from "../components/TicketDrilldownExplorer";
 import { KpiGrid } from "../components/KpiGrid";
-import { FavoriteAction } from "../components/FavoriteAction";
+import { CardMetrics } from "../components/CardMetrics";
+import { RankingCard } from "../components/RankingCard";
 import { TeamDashboardCards } from "../components/TeamDashboardCards";
 import { HomeWorkspace } from "./HomeWorkspace";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -22,13 +28,10 @@ import {
   Snackbar,
   Stack,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
-import { useTheme } from "@mui/material/styles";
+
 
 import {
-  Bar,
-  BarChart,
   CartesianGrid,
   Area,
   AreaChart,
@@ -238,17 +241,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
     boxShadow: isDark ? "0 14px 34px rgba(0,0,0,.38)" : "0 12px 28px rgba(16,24,40,.12)",
     color: isDark ? "#EAF4FF" : "#101828",
   };
-  const dashboardSurfaceSx = {
-    ...analyticalPanelSx,
-    borderRadius: { xs: 2.5, md: 3 },
-    borderColor: isDark ? "rgba(80,157,190,.22)" : "rgba(30,96,130,.13)",
-    background: isDark
-      ? "radial-gradient(ellipse at 100% 0%, rgba(32,173,197,.10), transparent 38%), linear-gradient(145deg, #0D2236 0%, #0A192A 100%)"
-      : "radial-gradient(ellipse at 100% 0%, rgba(35,173,191,.07), transparent 38%), linear-gradient(145deg, #FFFFFF 0%, #F5FAFC 100%)",
-    boxShadow: isDark ? "0 16px 40px rgba(0,0,0,.17), inset 0 1px 0 rgba(255,255,255,.025)" : "0 14px 34px rgba(21,54,76,.055), inset 0 1px 0 rgba(255,255,255,.8)",
-    "&:before": { content: '""', position: "absolute", inset: "0 0 auto", height: 2, background: "linear-gradient(90deg, transparent, rgba(42,205,201,.8), rgba(56,189,248,.65), transparent)", opacity: isDark ? .72 : .48 },
-    "&:hover": { borderColor: isDark ? "rgba(56,189,248,.34)" : "rgba(30,140,166,.26)", boxShadow: isDark ? "0 20px 48px rgba(0,0,0,.22)" : "0 18px 40px rgba(21,54,76,.08)" },
-  } as const;
+  const dashboardSurfaceSx = analyticalPanelSx;
 
   const [tickets, setTickets] =
     useState<Ticket[]>([]);
@@ -988,6 +981,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
 
   const cards = [
     {
+      icon: <MoveToInboxOutlined />,
       title: "Abertos no Período",
       value: summary.abertosNoPeriodo,
       description: `Atendimentos públicos · ${portfolioLabels[portfolio]}`,
@@ -1003,6 +997,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       onClick: () => showTickets("Abertos no Período", openedInPeriod, `Atendimentos públicos · ${portfolioLabels[portfolio]}`),
     },
     {
+      icon: <HourglassEmptyRounded />,
       title: "Pendentes no Período",
       value: summary.pendentesNoPeriodo,
       description: "Tickets públicos ainda pendentes, abertos no período selecionado",
@@ -1019,6 +1014,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       onClick: () => showTickets("Pendentes no Período", pendingInPeriod, "Tickets públicos ainda pendentes, abertos no período selecionado"),
     },
     {
+      icon: <PendingActionsOutlined />,
       title: "Backlog atual",
       value: summary.pendentes,
       description: "Estoque atual de tickets públicos ativos",
@@ -1035,6 +1031,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       onClick: () => showTickets("Backlog atual", pendingTickets, "Tickets públicos que permanecem ativos neste momento"),
     },
     {
+      icon: <TaskAltRounded />,
       title: "Resolvidos",
       value: summary.resolvidosNoPeriodo,
       description: "Resolvidos no período, incluindo entradas de meses anteriores",
@@ -1051,6 +1048,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       onClick: () => showTickets("Tickets resolvidos no período", resolvedInPeriod, "Data de resolução dentro do período selecionado"),
     },
     {
+      icon: <LockOutlined />,
       title: "Fechados",
       value: summary.fechadosNoPeriodo,
       description: "Fechados no período, incluindo entradas de meses anteriores",
@@ -1066,6 +1064,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       onClick: () => showTickets("Tickets fechados no período", closedInPeriod, "Resolução no período e situação Fechado"),
     },
     {
+      icon: <ForumOutlined />,
       title: "SLA 1ª Resposta",
       value: formatSlaPercentage(responseSla),
       description: formatSlaDescription(responseSla),
@@ -1082,6 +1081,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       onClick: () => showTickets("SLA de primeira resposta", responseSla.measuredTickets, `${responseSla.within} dentro • ${responseSla.outside} fora • ${responseSla.unmeasured} sem medição`),
     },
     {
+      icon: <TimerOutlined />,
       title: "SLA Solução",
       value: formatSlaPercentage(solutionSla),
       description: formatSlaDescription(solutionSla),
@@ -1098,6 +1098,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       onClick: () => showTickets("SLA de solução", solutionSla.measuredTickets, `${solutionSla.within} dentro • ${solutionSla.outside} fora • ${solutionSla.unmeasured} sem medição`),
     },
     {
+      icon: <SentimentSatisfiedAltRounded />,
       title: "CSAT",
       value: csat.percentage === null ? "—" : `${csat.percentage.toLocaleString("pt-BR")}%`,
       description: `${csat.measured} avaliações no período · ${csat.positive} positivas`,
@@ -1193,6 +1194,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
             <Box key={card.title} id={"kpi-" + card.title} sx={{ position: "relative", minWidth: 0, scrollMarginTop: "100px" }}>
             <KpiCard
               key={card.title}
+              icon={card.icon}
               title={
                 card.title
               }
@@ -1226,27 +1228,39 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
           <Typography variant="h6" sx={{ fontWeight: 850, mb: 1.5, letterSpacing: "-.025em" }}>Evolução dos tickets</Typography>
           <Box className="techlead-dashboard-featured" sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 2, alignItems: "stretch" }}>
             <CardBase>
-              <Stack direction={{ xs: "column", sm: "row" }} sx={{ justifyContent: "space-between", alignItems: { xs: "flex-start", sm: "center" }, gap: 1 }}>
-                <Box sx={{ textAlign: "left" }}>
-                  <Typography sx={{ fontWeight: 850, fontSize: "1.05rem" }}>
-                    Abertos × Resolvidos × Fechados
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Fluxo diário da Operação SIMER • entrada, resolução e fechamento no período
-                  </Typography>
-                </Box>
-              </Stack>
+              <CardPeriodHeader title="Abertos × Resolvidos × Fechados"
+                subtitle={`Fluxo diário · ${formatShortDate(formatIsoDate(effectiveStartDate))} a ${formatShortDate(formatIsoDate(effectiveEndDate))}`} />
+              <CardMetrics label="Séries do fluxo diário" items={([
+                ["opened", "Abertos", "var(--hub-cyan)", openedInPeriod],
+                ["resolved", "Resolvidos", "var(--hub-green)", resolvedInPeriod],
+                ["closed", "Fechados", closedFlowColor, closedInPeriod],
+              ] as const).map(([key, label, color, rows]) => ({
+                label, color, value: rows.length, active: dailyFlow.length === 1 ? undefined : !flowHidden.has(key),
+                onClick: () => {
+                  if (dailyFlow.length === 1) {
+                    showTickets(label, rows, "Fluxo do dia selecionado");
+                    return;
+                  }
+                  setFlowHidden(current => {
+                    const next = new Set(current);
+                    if (next.has(key)) next.delete(key);
+                    else if (current.size < 2) next.add(key);
+                    return next;
+                  });
+                },
+              }))} />
+              {dailyFlow.length > 1 && (
               <Box sx={{ height: { xs: 260, sm: 300, md: 340 }, mt: 1.5, minWidth: 0 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={dailyFlow} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
                     <defs>
                       <linearGradient id="openedFlow" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={semanticChartColors.normal} stopOpacity={0.24} />
-                        <stop offset="95%" stopColor={semanticChartColors.normal} stopOpacity={0.01} />
+                        <stop offset="5%" stopColor="var(--hub-cyan)" stopOpacity={0.24} />
+                        <stop offset="95%" stopColor="var(--hub-cyan)" stopOpacity={0.01} />
                       </linearGradient>
                       <linearGradient id="resolvedFlow" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={semanticChartColors.positive} stopOpacity={0.20} />
-                        <stop offset="95%" stopColor={semanticChartColors.positive} stopOpacity={0.01} />
+                        <stop offset="5%" stopColor="var(--hub-green)" stopOpacity={0.20} />
+                        <stop offset="95%" stopColor="var(--hub-green)" stopOpacity={0.01} />
                       </linearGradient>
                       <linearGradient id="closedFlow" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor={closedFlowColor} stopOpacity={0.24} />
@@ -1254,34 +1268,25 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={chartGrid} />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} minTickGap={24} interval="preserveStartEnd" tickMargin={8} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 10 }} width={42} />
+                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: "var(--hub-text-secondary)" }} minTickGap={24} interval="preserveStartEnd" tickMargin={8} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: "var(--hub-text-secondary)" }} width={42} />
                     <Tooltip contentStyle={chartTooltipStyle} />
                     {!flowHidden.has("opened") && (
-                      <Area type="linear" dataKey="opened" name="Abertos" stroke={semanticChartColors.normal} strokeWidth={2.4} fill="url(#openedFlow)" activeDot={{ r: 6, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Abertos em ${formatShortDate(day)}`, openedInPeriod.filter((ticket) => formatIsoDate(new Date(ticket.createdDate)) === day), "Tickets abertos no dia selecionado"); } }} />
+                      <Area type="monotone" isAnimationActive={false} dataKey="opened" name="Abertos" stroke="var(--hub-cyan)" strokeWidth={2.4} fill="url(#openedFlow)" activeDot={{ r: 6, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Abertos em ${formatShortDate(day)}`, openedInPeriod.filter((ticket) => formatIsoDate(new Date(ticket.createdDate)) === day), "Tickets abertos no dia selecionado"); } }} />
                     )}
                     {!flowHidden.has("resolved") && (
-                      <Area type="linear" dataKey="resolved" name="Resolvidos" stroke={semanticChartColors.positive} strokeWidth={2.4} fill="url(#resolvedFlow)" activeDot={{ r: 6, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Resolvidos em ${formatShortDate(day)}`, resolvedInPeriod.filter((ticket) => Boolean(ticket.resolvedDate) && formatIsoDate(new Date(ticket.resolvedDate!)) === day), "Tickets resolvidos no dia selecionado"); } }} />
+                      <Area type="monotone" isAnimationActive={false} dataKey="resolved" name="Resolvidos" stroke="var(--hub-green)" strokeWidth={2.4} fill="url(#resolvedFlow)" activeDot={{ r: 6, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Resolvidos em ${formatShortDate(day)}`, resolvedInPeriod.filter((ticket) => Boolean(ticket.resolvedDate) && formatIsoDate(new Date(ticket.resolvedDate!)) === day), "Tickets resolvidos no dia selecionado"); } }} />
                     )}
                     {!flowHidden.has("closed") && (
-                      <Area type="linear" dataKey="closed" name="Fechados" stroke={closedFlowColor} strokeWidth={2.8} fill="url(#closedFlow)" activeDot={{ r: 6, fill: closedFlowColor, stroke: isDark ? "#0A192A" : "#FFFFFF", strokeWidth: 2, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Fechados em ${formatShortDate(day)}`, closedInPeriod.filter((ticket) => Boolean(ticket.resolvedDate) && formatIsoDate(new Date(ticket.resolvedDate!)) === day), "Tickets fechados no dia selecionado"); } }} />
+                      <Area type="monotone" isAnimationActive={false} dataKey="closed" name="Fechados" stroke={closedFlowColor} strokeWidth={2.8} fill="url(#closedFlow)" activeDot={{ r: 6, fill: closedFlowColor, stroke: isDark ? "#0A192A" : "#FFFFFF", strokeWidth: 2, cursor: "pointer", onClick: (_event, payload: any) => { const day = payload?.payload?.sortDate; if (day) showTickets(`Fechados em ${formatShortDate(day)}`, closedInPeriod.filter((ticket) => Boolean(ticket.resolvedDate) && formatIsoDate(new Date(ticket.resolvedDate!)) === day), "Tickets fechados no dia selecionado"); } }} />
                     )}
                   </AreaChart>
                 </ResponsiveContainer>
               </Box>
-              <Stack direction="row" spacing={1} useFlexGap sx={{ mt: .5, justifyContent: "center", alignItems: "center", flexWrap: "wrap" }}>
-                {([
-                  ["opened","Abertos",semanticChartColors.normal],
-                  ["resolved","Resolvidos",semanticChartColors.positive],
-                  ["closed","Fechados",closedFlowColor],
-                ] as const).map(([key,label,color]) => {
-                  const active = !flowHidden.has(key);
-                  return <Chip key={key} size="small" clickable variant={active ? "filled" : "outlined"} label={label}
-                    icon={<Box component="span" sx={{ width: 9, height: 9, borderRadius: "50%", bgcolor: active ? color : "text.disabled", display: "inline-block" }} />}
-                    onClick={() => setFlowHidden((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else if (current.size < 2) next.add(key); return next; })}
-                    sx={{ color: active ? color : "text.disabled", borderColor: active ? `${color}70` : "divider", bgcolor: active ? `${color}18` : "transparent", fontWeight: 800, opacity: active ? 1 : .58, "&:hover": { bgcolor: active ? `${color}28` : "action.hover" }, "& .MuiChip-icon": { ml: 1 } }} />;
-                })}
-              </Stack>
+              )}
+              <div className="hub-card-footer">{dailyFlow.length === 1
+                ? "Selecione um total para consultar os tickets do dia."
+                : "Selecione os totais para comparar as séries ou um ponto para consultar os tickets."}</div>
             </CardBase>
           </Box>
 
@@ -1575,45 +1580,16 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
           ============================================== */}
 
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "repeat(2, minmax(0, 1fr))" }, gap: 2, mb: 2 }}>
-            <CardBase>
-              <Box sx={{ textAlign: "center" }}><Typography sx={{ fontWeight: 850, fontSize: "1.05rem" }}>
-                Principais causas
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                Somente categoria Problema • causas mais frequentes no período
-              </Typography>
-              {<Typography variant="caption" color="text.secondary" sx={{ display:"block", mt:.35 }}>Cobertura: {classificationCoverage.problemClassified}/{classificationCoverage.problemTotal} tickets classificados{classificationCoverage.recoveredFromRaw > 0 ? ` • ${classificationCoverage.recoveredFromRaw} recuperados do payload` : ""}</Typography>}</Box>
-              {causes.length ? <Box sx={{ height: Math.max(250, Math.min(330, causes.slice(0, 6).length * 44 + 64)), mt: 1.25 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={causes.slice(0, 6)} layout="vertical" margin={{ left: 10, right: 34, top: 4, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={chartGrid} />
-                    <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10, fill: isDark ? "rgba(226,232,240,.72)" : "rgba(51,65,85,.72)" }} axisLine={{ stroke: chartGrid }} tickLine={false} />
-                    <YAxis type="category" dataKey="label" width={142} tick={{ fontSize: 10, fill: isDark ? "rgba(226,232,240,.76)" : "rgba(51,65,85,.76)" }} axisLine={false} tickLine={false} />
-                    <Tooltip
-                      contentStyle={chartTooltipStyle}
-                      cursor={{ fill: isDark ? "rgba(255,183,3,.05)" : "rgba(15,23,42,.035)" }}
-                      formatter={(value) => {
-                        const total = typeof value === "number" ? value : Number(value ?? 0);
-                        return [`${total} ticket${total === 1 ? "" : "s"}`, "Volume"];
-                      }}
-                    />
-                    <Bar dataKey="total" name="Tickets" fill={semanticChartColors.attention} radius={[0, 7, 7, 0]} barSize={18} cursor="pointer" minPointSize={3}
-                      label={{ position: "right", fontSize: 10, fontWeight: 800, fill: isDark ? "rgba(226,232,240,.86)" : "rgba(30,41,59,.86)" }}
-                      onClick={(_, index) => {
-                        const cause = causes.slice(0, 6)[index]?.label;
-                        if (cause) {
-                           const ids = new Set(classificationData.causes.find((item) => item.label === cause)?.ticketIds ?? []);
-                           showTickets(`Causa: ${cause}`, openedInPeriod.filter((ticket) => ids.has(ticket.id)), "Tickets classificados com a causa selecionada");
-                         }
-                      }} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </Box> : <Box sx={{ minHeight: 250, display: "grid", placeItems: "center", px: 2 }}>
-                <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>{classificationCoverage.problemTotal > 0 ? `Existem ${classificationCoverage.problemTotal} tickets de categoria Problema no período, mas a causa ainda não está disponível nos dados sincronizados.` : "Nenhum ticket de categoria Problema no período selecionado."}</Typography>
-              </Box>}
-            </CardBase>
+            <RankingCard title="Principais causas" color="var(--hub-warning)"
+              subtitle={`Categoria Problema · ${classificationCoverage.problemClassified}/${classificationCoverage.problemTotal} tickets classificados${classificationCoverage.recoveredFromRaw > 0 ? " · " + classificationCoverage.recoveredFromRaw + " recuperados do payload" : ""}`}
+              data={causes}
+              emptyMessage={classificationCoverage.problemTotal > 0 ? `Existem ${classificationCoverage.problemTotal} tickets de categoria Problema no período, mas a causa ainda não está disponível nos dados sincronizados.` : "Nenhum ticket de categoria Problema no período selecionado."}
+              onItemClick={cause => {
+                const ids = new Set(classificationData.causes.find(item => item.label === cause)?.ticketIds ?? []);
+                showTickets(`Causa: ${cause}`, openedInPeriod.filter(ticket => ids.has(ticket.id)), "Tickets classificados com a causa selecionada");
+              }} />
 
-            <OperationalRankingCard
+            <RankingCard limit={Infinity}
               title="Motivos das dúvidas"
               subtitle={`Somente categoria Dúvida • motivo informado no Movidesk • cobertura ${classificationCoverage.doubtClassified}/${classificationCoverage.doubtTotal}`}
               data={reasons}
@@ -1626,7 +1602,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
           </Box>
 
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "repeat(2, minmax(0, 1fr))" }, gap: 1.5 }}>
-            <OperationalRankingCard
+            <RankingCard limit={Infinity}
               title="Áreas de negócio"
               subtitle={`Área de negócio informada no Movidesk • cobertura ${businessAreaCoverage.filled}/${businessAreaCoverage.total} • sem fallback para Serviço`}
               data={businessAreas}
@@ -1637,7 +1613,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
                 "Tickets da área de negócio selecionada",
               )}
             />
-            <OperationalRankingCard
+            <RankingCard limit={Infinity}
               title="Serviços mais acionados"
               subtitle="Serviço N2 do Movidesk • clique para abrir os tickets relacionados"
               data={serviceDistribution}
@@ -2482,6 +2458,7 @@ function DevelopmentMetric({
 }
 function KpiCard({
   title,
+  icon,
   value,
   description,
   info,
@@ -2491,6 +2468,7 @@ function KpiCard({
   onToggleFavorite,
 }: {
   title: string;
+  icon?: ReactNode;
   value: ReactNode;
   description: string;
   info: MetricInfoDefinition;
@@ -2506,11 +2484,12 @@ function KpiCard({
       ? semanticChartColors.attention
       : severity === "success"
       ? semanticChartColors.positive
-      : aliareColors.green;
+      : "var(--hub-cyan)";
 
   return (
     <StandardMetricCard
       title={title}
+      icon={icon}
       value={value}
       description={description}
       info={info}
@@ -2524,6 +2503,7 @@ function KpiCard({
 
 function StandardMetricCard({
   title,
+  icon,
   value,
   description,
   info,
@@ -2533,6 +2513,7 @@ function StandardMetricCard({
   onToggleFavorite,
 }: {
   title: string;
+  icon?: ReactNode;
   value: ReactNode;
   description: string;
   info: MetricInfoDefinition;
@@ -2544,9 +2525,10 @@ function StandardMetricCard({
   return (
     <ExecutiveKpiCard
       title={title}
+      icon={icon}
       value={value}
       subtitle={description}
-      info={`${info.summary} • ${info.periodRule}`}
+      infoContent={<InfoPopover info={info} />}
       accent={accentColor}
       onClick={onClick}
       favorite={favorite}
@@ -2560,55 +2542,6 @@ function StandardMetricCard({
 /* =========================================================
    CARD BASE
 ========================================================= */
-
-function OperationalRankingCard({
-  title,
-  subtitle,
-  data,
-  emptyMessage,
-  onItemClick,
-}: {
-  title: string;
-  subtitle: string;
-  data: RankingItem[];
-  emptyMessage: string;
-  onItemClick: (label: string) => void;
-}) {
-  const theme = useTheme();
-  const compactChart = useMediaQuery(theme.breakpoints.down("sm"));
-  return (
-    <CardBase>
-      <Box id={"section-" + encodeURIComponent(title)} sx={{ textAlign: "center" }}>
-        <Stack direction="row" spacing={.5} sx={{ justifyContent: "center", alignItems: "center" }}><Typography sx={{ fontWeight: 850, fontSize: "1.05rem" }}>{title}</Typography><FavoriteAction title={title} targetId={"section-" + encodeURIComponent(title)} /></Stack>
-        <Typography variant="caption" color="text.secondary">{subtitle}</Typography>
-      </Box>
-      {data.length ? (
-        <Box sx={{ height: Math.max(250, Math.min(330, data.length * 44 + 64)), mt: 1.25, minWidth: 0 }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} layout="vertical" margin={{ left: compactChart ? 2 : 10, right: compactChart ? 12 : 34, top: 4, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={theme.palette.divider} />
-              <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false} />
-              <YAxis type="category" dataKey="label" width={compactChart ? 96 : 150}
-                tickFormatter={(label: string) => compactChart && label.length > 15 ? label.slice(0, 14) + "…" : label}
-                tick={{ fontSize: 10, fill: theme.palette.text.secondary }} axisLine={false} tickLine={false} />
-              <Tooltip cursor={false} contentStyle={{ backgroundColor: theme.palette.background.paper, color: theme.palette.text.primary, border: `1px solid ${theme.palette.divider}`, borderRadius: 10 }} />
-              <Bar dataKey="total" name="Tickets" fill={aliareColors.green} radius={[0, 7, 7, 0]} barSize={18} cursor="pointer" minPointSize={3}
-                onClick={(_, index) => {
-                  const item = data[index];
-                  if (item) onItemClick(item.label);
-                }}
-              />
-            </BarChart>
-          </ResponsiveContainer>
-        </Box>
-      ) : (
-        <Box sx={{ minHeight: 250, display: "grid", placeItems: "center", px: 2 }}>
-          <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>{emptyMessage}</Typography>
-        </Box>
-      )}
-    </CardBase>
-  );
-}
 
 /* =========================================================
    STATUS

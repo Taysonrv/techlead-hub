@@ -1,3 +1,5 @@
+import { cardSurface } from "../../theme/layoutTokens";
+import { HubCardHeader } from "../../components/HubCardHeader";
 import { Box, Button, Chip, LinearProgress, Paper, Tooltip, Typography } from "@mui/material";
 import { ArrowForwardRounded, EventOutlined } from "@mui/icons-material";
 import { formatDate, short, type Project, type Explore } from "./portfolio";
@@ -22,21 +24,19 @@ export function ProjectCards({ projects, today, canEdit, canView, plan, stabiliz
       const accent = danger ? "error" : warning ? "warning" : p.live ? "info" : "primary";
       const title = p.journey?.name || short(p.client);
       return <Paper component="article" key={p.client} variant="outlined" sx={{
-        minWidth:0, display:"flex", flexDirection:"column", gap:1.5, p:{xs:1.5,sm:2}, borderRadius:"var(--hub-radius-lg)",
-        borderTop:3, borderTopColor:accent+".main", overflowWrap:"anywhere",
+        ...cardSurface, containerType:"inline-size", display:"flex", flexDirection:"column", gap:1.5,
+        p:"var(--hub-card-pad)", overflowWrap:"anywhere",
+        "--card-accent": danger ? "var(--hub-error)" : warning ? "var(--hub-warning)" : p.live ? "var(--hub-cyan)" : "var(--hub-green)",
       }}>
-        <Box sx={{ ...row, alignItems:"start", justifyContent:"space-between" }}>
-          <Box sx={{ flex:"1 1 190px" }}>
-            <Typography variant="h6" sx={{fontWeight:850,lineHeight:1.25}}>{title}</Typography>
-            <Typography variant="caption" color="text.secondary">{title !== p.client ? p.client + " · " : ""}{p.lead ? name(p.lead) || "Líder inativo" : "Sem líder definido"}</Typography>
-          </Box>
+        <HubCardHeader title={title} compact icon={<EventOutlined />}
+          subtitle={(title !== p.client ? p.client + " · " : "") + (p.lead ? name(p.lead) || "Líder inativo" : "Sem líder definido")}>
           <Tooltip title={reasons.join(" · ")}><Chip size="small" variant="outlined" color={level==="Sem previsão" || level==="A confirmar" ? "default" : accent} label={level} /></Tooltip>
-        </Box>
+        </HubCardHeader>
         <Box sx={{...row,justifyContent:"space-between"}}>
           <Typography variant="body2" sx={{fontWeight:750}}>{p.stage === "Não informada" ? "Etapa a definir" : p.stage==="Virada"?"Go-live":p.stage==="Acompanhamento"?"Pós-go-live":p.stage}</Typography>
           <Typography variant="body2">{p.progress == null ? "Sem estimativa" : p.progress+"%"}</Typography>
         </Box>
-        {p.progress != null && <LinearProgress color={accent} variant="determinate" value={p.progress} aria-label="Progresso informado" sx={{mt:-.8,height:5,borderRadius:4}}/>}
+        {p.progress != null && <LinearProgress color={accent} variant="determinate" value={p.progress} aria-label="Progresso informado" sx={{mt:-.8,height:8,borderRadius:4}}/>}
         <Box sx={{p:1.4, borderRadius:2, bgcolor:"action.hover", flexGrow:1}}>
           <Box sx={row}><EventOutlined color={accent} fontSize="small"/>
             <Typography variant="body2" sx={{fontWeight:750}}>{p.live ? "Go-live realizado" : "Go-live previsto"} · {formatDate(p.live || p.forecast)}</Typography>

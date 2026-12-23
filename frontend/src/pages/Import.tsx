@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { IntegrationDiagnosticsPanel } from "../components/IntegrationDiagnosticsPanel";
 import { KpiGrid } from "../components/KpiGrid";
 import { aliareColors } from "../theme/theme";
@@ -915,8 +916,7 @@ export function Import({ embedded = false }: { embedded?: boolean }) {
         <Card elevation={0} sx={{ mb: 3, border: "1px solid", borderColor: "divider", borderRadius: 3, bgcolor: "background.paper" }}>
           <CardContent sx={{ p: { xs: 2, md: 2.5 }, "&:last-child": { pb: { xs: 2, md: 2.5 } } }}>
             <Box>
-              <Typography sx={{ fontWeight: 800 }}>Qualidade das classificações Movidesk</Typography>
-              <Typography variant="body2" color="text.secondary">Cobertura observada dos campos oficiais: Causa (Problema) e Motivo (Dúvida). Somente monitoramento, sem inferência textual.</Typography>
+              <HubCardHeader compact title="Qualidade das classificações Movidesk" subtitle="Cobertura observada dos campos oficiais: Causa (Problema) e Motivo (Dúvida). Somente monitoramento, sem inferência textual." />
             </Box>
             {classificationCoverage ? (
               <Box sx={{ mt: 1.5, display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 1.25 }}>
@@ -941,8 +941,7 @@ export function Import({ embedded = false }: { embedded?: boolean }) {
           <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
             <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ justifyContent: "space-between", alignItems: { md: "flex-end" } }}>
               <Box sx={{ flex: 1 }}>
-                <Typography sx={{ fontWeight: 800 }}>Diagnóstico de metadados analíticos</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.25 }}>Compara Causa, Motivo e Área de negócio armazenados no Hub com os customFieldValues atuais do Movidesk. Somente leitura.</Typography>
+                <HubCardHeader compact title="Diagnóstico de metadados analíticos" subtitle="Compara Causa, Motivo e Área de negócio armazenados no Hub com os customFieldValues atuais do Movidesk. Somente leitura." />
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 1.25 }}>
                   <Button variant="contained" disabled={metadataTimelineLoading} onClick={() => void loadMetadataTimeline()}>{metadataTimelineLoading ? "Analisando período..." : "Analisar jun → out/2026"}</Button>
                   {metadataTimeline && <Chip size="small" variant="outlined" label={`${metadataTimeline.period.tickets} tickets no período`} sx={{ alignSelf: "center" }} />}

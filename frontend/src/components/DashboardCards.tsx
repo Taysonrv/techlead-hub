@@ -1,65 +1,39 @@
+import { HubCardHeader } from "./HubCardHeader";
 import { useState, type ReactNode } from "react";
 import { Box, Card, CardContent, FormControl, MenuItem, Select, Stack, Typography, useTheme } from "@mui/material";
 import { Pie, PieChart, Cell, ResponsiveContainer, Tooltip } from "recharts";
-import { useColorMode } from "../context/ColorModeContext";
+import DonutLargeOutlined from "@mui/icons-material/DonutLargeOutlined";
 import { analyticalPanelSx } from "../theme/layoutTokens";
 import { FavoriteAction } from "./FavoriteAction";
 type RankingItem={label:string; total:number};
 type CardPeriod = "7d" | "30d" | "60d" | "90d" | "month" | "semester" | "year";
-export function CardBase({
-  children,
-}: {
-  children:
-    ReactNode;
-}) {
-  const { mode } = useColorMode();
-  const isDark = mode === "dark";
-  return (
-    <Card
-      elevation={0}
-      sx={{
-        ...analyticalPanelSx,
-        containerType:"inline-size",
-        border: "1px solid",
-        borderColor: isDark ? "rgba(80,157,190,.22)" : "rgba(30,96,130,.13)",
-        borderRadius: { xs: 2.5, md: 3 },
-        background: isDark
-          ? "radial-gradient(ellipse at 100% 0%, rgba(32,173,197,.10), transparent 38%), linear-gradient(145deg, #0D2236 0%, #0A192A 100%)"
-          : "radial-gradient(ellipse at 100% 0%, rgba(35,173,191,.07), transparent 38%), linear-gradient(145deg, #FFFFFF 0%, #F5FAFC 100%)",
-        boxShadow: isDark ? "0 16px 40px rgba(0,0,0,.17), inset 0 1px 0 rgba(255,255,255,.025)" : "0 14px 34px rgba(21,54,76,.055), inset 0 1px 0 rgba(255,255,255,.8)",
-        transition: "border-color .18s ease, box-shadow .18s ease, transform .18s ease",
-        "&:before": { content: '""', position: "absolute", inset: "0 0 auto", height: 2, background: "linear-gradient(90deg, transparent, rgba(42,205,201,.8), rgba(56,189,248,.65), transparent)", opacity: isDark ? .72 : .48 },
-        "&:hover": {
-          borderColor: isDark ? "rgba(56,189,248,.34)" : "rgba(30,140,166,.26)",
-          transform: "translateY(-1px)",
-          boxShadow: isDark ? "0 20px 48px rgba(0,0,0,.22)" : "0 18px 40px rgba(21,54,76,.08)",
-        },
-      }}
-    >
-      <CardContent
-        sx={{
-          p: { xs: 1.75, sm: 2.25 },
-          "&:last-child": { pb: { xs: 1.75, sm: 2.25 } },
-        }}
-      >
-        {children}
-      </CardContent>
-    </Card>
-  );
+export function CardBase({ children }: { children: ReactNode }) {
+  return <Card elevation={0} sx={{ ...analyticalPanelSx, containerType: "inline-size" }}>
+    <CardContent sx={{ p: "var(--hub-card-pad)", "&:last-child": { pb: "var(--hub-card-pad)" } }}>
+      {children}
+    </CardContent>
+  </Card>;
 }
 
-export function CardPeriodHeader({ title, subtitle, value, onChange }: { title: string; subtitle: string; value?: CardPeriod; onChange?: (value: CardPeriod) => void }) {
-  return <Box id={"section-" + encodeURIComponent(title)} sx={{ display: "grid", gridTemplateRows: "auto auto", justifyItems: "center", gap: .75, minHeight: value ? 76 : "auto" }}>
-    <Box sx={{ textAlign: "center", minWidth: 0 }}>
-      <Typography sx={{ fontWeight: 850, fontSize: "1.05rem", lineHeight: 1.25 }}>{title}</Typography>
-      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .35 }}>{subtitle}</Typography>
-    </Box>
-    <FavoriteAction title={title} targetId={"section-" + encodeURIComponent(title)} />
-    {value && onChange && <FormControl size="small" sx={{ width: { xs: "100%", sm: 152 }, maxWidth: "100%", minWidth: 0 }}>
-      <Select inputProps={{ "aria-label": `Período de ${title}` }} value={value} onChange={(event) => onChange(event.target.value as CardPeriod)} sx={{ minHeight: 40, borderRadius: "8px", bgcolor: "background.paper", fontSize: ".875rem", fontWeight: 650, "& .MuiSelect-select": { py: 1.05, px: 1.4, pr: "36px !important", display: "flex", alignItems: "center" } }}>
-        <MenuItem value="7d">Últimos 7 dias</MenuItem><MenuItem value="30d">Últimos 30 dias</MenuItem><MenuItem value="60d">Últimos 60 dias</MenuItem><MenuItem value="90d">Últimos 90 dias</MenuItem><MenuItem value="month">Este mês</MenuItem><MenuItem value="semester">Este semestre</MenuItem><MenuItem value="year">Este ano</MenuItem>
-      </Select>
-    </FormControl>}
+export function CardPeriodHeader({ title, subtitle, icon, value, onChange }: {
+  title: string; subtitle: string; icon?: ReactNode; value?: CardPeriod; onChange?: (value: CardPeriod) => void;
+}) {
+  const id = "section-" + encodeURIComponent(title);
+  return <Box id={id} sx={{ mb: 2, scrollMarginTop: 92 }}>
+    <HubCardHeader title={title} subtitle={subtitle} icon={icon} tools={<FavoriteAction title={title} targetId={id} />}>
+      {value && onChange && <FormControl size="small" sx={{ width: 180, maxWidth: "100%" }}>
+        <Select inputProps={{ "aria-label": `Período de ${title}` }} value={value}
+          onChange={event => onChange(event.target.value as CardPeriod)}>
+          <MenuItem value="7d">Últimos 7 dias</MenuItem>
+          <MenuItem value="30d">Últimos 30 dias</MenuItem>
+          <MenuItem value="60d">Últimos 60 dias</MenuItem>
+          <MenuItem value="90d">Últimos 90 dias</MenuItem>
+          <MenuItem value="month">Este mês</MenuItem>
+          <MenuItem value="semester">Este semestre</MenuItem>
+          <MenuItem value="year">Este ano</MenuItem>
+        </Select>
+      </FormControl>}
+    </HubCardHeader>
   </Box>;
 }
 
@@ -84,11 +58,12 @@ export function DonutAnalysisCard({
 }) {
   const theme = useTheme();
   const [hiddenItems, setHiddenItems] = useState<Set<string>>(() => new Set());
-  const visibleData = data.filter((item) => !hiddenItems.has(item.label));
+  const enabled = data.filter(item => !hiddenItems.has(item.label));
+  const visibleData = enabled.length ? enabled : data;
   const total = visibleData.reduce((sum, item) => sum + item.total, 0);
-  const chartData = visibleData.length > 0 ? visibleData : data;
+  const chartData = visibleData;
   const toggleItem = (label: string) => setHiddenItems((current) => {
-    const next = new Set(current);
+    const next = new Set(data.filter(item => current.has(item.label) && enabled.length).map(item => item.label));
     if (next.has(label)) next.delete(label);
     else if (data.length - next.size > 1) next.add(label);
     return next;
@@ -96,7 +71,7 @@ export function DonutAnalysisCard({
 
   return (
     <CardBase>
-      <CardPeriodHeader title={title} subtitle={subtitle} value={period} onChange={onPeriodChange} />
+      <CardPeriodHeader icon={<DonutLargeOutlined />} title={title} subtitle={subtitle} value={period} onChange={onPeriodChange} />
       <Box sx={{
         display: "grid",
         gridTemplateColumns: "1fr",
@@ -147,12 +122,12 @@ export function DonutAnalysisCard({
           gridTemplateColumns: "1fr",
           "@container (min-width: 660px)":{gridTemplateColumns:data.length>4?"repeat(2,minmax(0,1fr))":"1fr"},
           columnGap: 1.25,
-          rowGap: .3,
+          rowGap: .75,
           alignContent: "center",
           minWidth: 0,
         }}>
           {data.map((item, index) => {
-            const active = !hiddenItems.has(item.label);
+            const active = !enabled.length || !hiddenItems.has(item.label);
             const percentage = total > 0 && active ? Math.round((item.total / total) * 100) : 0;
             return (
               <Box
@@ -163,17 +138,17 @@ export function DonutAnalysisCard({
                   gridTemplateColumns: "10px minmax(0,1fr) auto",
                   alignItems: "center",
                   gap: .8,
-                  cursor: "pointer", border:0, color:"inherit", background:"none",textAlign:"left",
+                  cursor: "pointer", border: "1px solid", borderColor: "divider", color:"inherit", background:"transparent",textAlign:"left",
                   px: .8,
-                  py: .55,
+                  py: .95,
                   borderRadius: 1.5,
-                  opacity: active ? 1 : .38,
+                  opacity: active ? 1 : .65,
                   transition: "background-color .16s ease, opacity .16s ease",
                   "&:hover": { bgcolor: "action.hover" },
                 }}
               >
-                <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: colors[index % colors.length], boxShadow: `0 0 8px ${colors[index % colors.length]}` }} />
-                <Typography variant="caption" noWrap title={item.label} sx={{ fontWeight: 650 }}>{item.label}</Typography>
+                <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: colors[index % colors.length] }} />
+                <Typography variant="caption" title={item.label} sx={{ fontWeight: 650, overflowWrap: "anywhere", fontSize: ".85rem" }}>{item.label}</Typography>
                 <Stack direction="row" spacing={.7} sx={{ alignItems: "baseline" }}>
                   <Typography variant="caption" sx={{ fontWeight: 900 }}>{item.total}</Typography>
                   <Typography variant="caption" color="text.secondary" sx={{ minWidth: 28, textAlign: "right" }}>{percentage}%</Typography>

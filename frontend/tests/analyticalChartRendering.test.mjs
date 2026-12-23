@@ -11,9 +11,14 @@ const compile=file=>ts.transpileModule(readFileSync(new URL('../src/components/'
  .replaceAll("'@mui/material'",JSON.stringify(import.meta.resolve('@mui/material')))
  .replaceAll('"react"',JSON.stringify(import.meta.resolve('react')))
  .replaceAll('"@mui/icons-material/ListAltOutlined"',JSON.stringify(import.meta.resolve('@mui/icons-material/ListAltOutlined')));
+const headingUri=uri(compile('HubCardHeader.tsx').replace('"@mui/icons-material/InsightsOutlined"',JSON.stringify(import.meta.resolve('@mui/icons-material/InsightsOutlined'))));
+const layoutUri=uri(compile('../theme/layoutTokens.ts'));
 const plotUri=uri(compile('AnalyticalLinePlot.tsx'));
 const {AnalyticalLinePlot}=await import(plotUri);
-const {SelectableDonut,SelectableHorizontalBars}=await import(uri(compile('ExecutiveChartControls.tsx').replace('"./AnalyticalLinePlot"',JSON.stringify(plotUri))));
+const {SelectableDonut,SelectableHorizontalBars,SelectableLines}=await import(uri(compile('ExecutiveChartControls.tsx')
+ .replace('"./HubCardHeader"',JSON.stringify(headingUri))
+ .replace('"../theme/layoutTokens"',JSON.stringify(layoutUri))
+ .replace('"./AnalyticalLinePlot"',JSON.stringify(plotUri))));
 const parts=[{name:'Alan',value:12,color:'#197350'},{name:'Thiago',value:8,color:'#316885'}];
 test('linhas e pontos são desenhados sem depender de ResizeObserver ou montagem de portal',()=>{
  const html=renderToStaticMarkup(React.createElement(AnalyticalLinePlot,{data:[{key:'2026-11-12',label:'12/11',opened:42},{key:'2026-11-13',label:'13/11',opened:71}],series:[{key:'opened',name:'Abertos',color:'#197350'}],onInspect:()=>{}}));
@@ -55,4 +60,24 @@ test('donut renderiza a composição colorida e legendas por nome sem checkbox',
 test('ranking apresenta barras, quantidades e consulta sem canvas SVG de biblioteca',()=>{
  const html=renderToStaticMarkup(React.createElement(SelectableHorizontalBars,{title:'Equipe',description:'Atual',parts,onInspect:()=>{}}));
  assert.ok(html.includes('Consultar Alan: 12'));assert.ok(html.includes('60%'));assert.ok(html.includes('40%'));assert.ok(!html.includes('recharts'));assert.ok(!html.includes('type="checkbox"'));
+});
+
+test('Dia único mostra quantidades em uma escala comum, sem eixo de tempo vazio',()=>{
+ const html=renderToStaticMarkup(React.createElement(SelectableLines,{
+  title:'Produção',description:'Um dia',data:[{month:'2026-12-23',opened:8,closed:4}],
+  series:[{key:'opened',name:'Abertos',color:'#197350'},{key:'closed',name:'Fechados',color:'#316885'}],onInspect:()=>{},
+ }));
+ assert.ok(html.includes('hub-card-heading'));
+ assert.ok(html.includes('Consultar Abertos em 2026-12-23: 8'));
+ assert.ok(html.includes('Consultar Fechados em 2026-12-23: 4'));
+ assert.ok(html.includes('width:50%'));
+ assert.ok(!html.includes('<polyline'));
+});
+test('O preenchimento respeita as lacunas de medição e cada gráfico tem seu próprio degradê',()=>{
+ const props={data:[1,2,null,3,4].map((v,i)=>({key:String(i),label:String(i),qty:v})),
+  series:[{key:'qty',name:'Tickets',color:'#197350'}]};
+ const html=renderToStaticMarkup(React.createElement('div',null,
+  React.createElement(AnalyticalLinePlot,props),React.createElement(AnalyticalLinePlot,props)));
+ assert.equal((html.match(/<polygon/g)||[]).length,4);
+ assert.equal(new Set([...html.matchAll(/<linearGradient id="([^"]+)"/g)].map(m=>m[1])).size,2);
 });

@@ -1,3 +1,5 @@
+import { HubCardHeader } from "../components/HubCardHeader";
+import { MoveToInboxOutlined, PendingActionsOutlined, PauseCircleOutlined, WarningAmberRounded, PersonOffOutlined } from "@mui/icons-material";
 import { separateProtocol } from "../utils/drilldownRows";
 import { TicketColumns } from "../components/TicketColumns";
 import { deadlineLabel, solutionDeadline, inQueue, queueNames, readLocal, remember, variation, writeLocal, type Queue } from "../utils/workspaceTools";
@@ -235,6 +237,7 @@ type QuickFilter =
 type FilterSelectProps = { label: string; value: string[]; options: string[]; onChange: (value: string[]) => void; };
 
 type KpiCardProps = {
+  icon?: React.ReactNode;
   title: string;
   value: number;
   description: string;
@@ -1315,6 +1318,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
 
       <KpiGrid sx={{mb: 1.5}}>
         <KpiCard
+          icon={<MoveToInboxOutlined />}
           title={queue ? queueNames[queue] : "Entradas no período"}
           value={
             executiveGroups
@@ -1334,6 +1338,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         />
 
         <KpiCard
+          icon={<PendingActionsOutlined />}
           title="Abertos"
           value={
             executiveGroups
@@ -1356,6 +1361,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         />
 
         <KpiCard
+          icon={<PauseCircleOutlined />}
           title="Parados"
           value={
             executiveGroups
@@ -1378,6 +1384,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         />
 
         <KpiCard
+          icon={<WarningAmberRounded />}
           title="Alta atenção"
           value={
             executiveGroups
@@ -1404,6 +1411,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         />
 
         <KpiCard
+          icon={<PersonOffOutlined />}
           title="Sem responsável"
           value={
             executiveGroups
@@ -1925,101 +1933,13 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
           TABELA OPERACIONAL
       =================================================== */}
 
-      <Card
-        elevation={0}
-        sx={{
-          border:
-            "1px solid",
-
-          borderColor:
-            "divider",
-
-          borderRadius:
-            2.25,
-
-          overflow:
-            "hidden",
-
-          backgroundColor:
-            "background.paper",
-
-          boxShadow:
-            "0 1px 2px rgba(16,24,40,0.035)",
-        }}
-      >
-        <Box
-          sx={{
-            px:
-              2,
-
-            py:
-              1.35,
-
-            borderBottom:
-              "1px solid",
-
-            borderColor:
-              "divider",
-          }}
-        >
-          <Stack
-            direction={{
-              xs:
-                "column",
-              sm:
-                "row",
-            }}
-            sx={{
-              justifyContent:
-                "space-between",
-
-              alignItems: {
-                xs:
-                  "flex-start",
-                sm:
-                  "center",
-              },
-
-              gap:
-                1,
-            }}
-          >
-            <Box>
-              <Typography
-                sx={{
-                  fontWeight:
-                    800,
-
-                  fontSize:
-                    "1rem",
-                }}
-              >
-                Fila operacional
-              </Typography>
-
-              <Typography
-                variant="caption"
-                color="text.secondary"
-              >
-                Priorização baseada no prazo oficial, urgência e contexto operacional
-              </Typography>
-            </Box>
-
-            <Typography
-              variant="caption"
-              sx={{
-                color:
-                  aliareColors.greenDark,
-
-                fontWeight:
-                  700,
-              }}
-            >
-              Clique em um atendimento para investigar
-            </Typography>
-          </Stack>
+      <Card elevation={0}>
+        <Box sx={{ p: "var(--hub-card-pad)", borderBottom: "1px solid var(--hub-border)", containerType: "inline-size" }}>
+          <HubCardHeader title="Fila operacional" icon={<PendingActionsOutlined />}
+            subtitle="Priorização baseada no prazo oficial, urgência e contexto operacional">
+            <Typography variant="body2" color="text.secondary">Selecione um atendimento para investigar.</Typography>
+          </HubCardHeader>
         </Box>
-
         <TableContainer ref={table} sx={{ maxHeight: "68vh" }}>
           <Table stickyHeader
             size="small"
@@ -2971,6 +2891,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
 ========================================================= */
 
 function KpiCard({
+  icon,
   title,
   value,
   description,
@@ -2981,6 +2902,7 @@ function KpiCard({
 }: KpiCardProps) {
   return (
     <ExecutiveKpiCard
+      icon={icon}
       title={title}
       value={value}
       subtitle={description}

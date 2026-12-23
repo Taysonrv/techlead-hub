@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { separateProtocol } from "../utils/drilldownRows";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { KpiGrid } from "../components/KpiGrid";
@@ -1419,8 +1420,7 @@ export function Attention() {
           <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ alignItems: { md: "center" }, justifyContent: "space-between", mb: 2 }}>
             <Box>
               <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 750, letterSpacing: 1 }}>INTELIGÊNCIA OPERACIONAL · CARTEIRA DE CLIENTES</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 850, letterSpacing: "-.02em" }}>Solicitações de baixa e cancelamento</Typography>
-              <Typography variant="body2" color="text.secondary">Identifique pedidos de encerramento e acompanhe pendências por equipe responsável.</Typography>
+              <HubCardHeader compact title="Solicitações de baixa e cancelamento" subtitle="Identifique pedidos de encerramento e acompanhe pendências por equipe responsável." />
             </Box>
             <Button variant="contained" disabled={closureBusy} onClick={() => void loadClosureAudit()} sx={{ flexShrink: 0, minHeight: 40 }}>
               {closureBusy ? "Analisando..." : "Atualizar análise"}
@@ -1431,6 +1431,8 @@ export function Attention() {
               <InputLabel>Cliente da carteira</InputLabel>
               <Select disabled={closureBusy} value={closureClient} label="Cliente da carteira" onChange={(event) => { setClosureError(null); setClosureClient(event.target.value); setClosureAudit(null); setClosureMetric(null); setSelectedClosure(null); }}>
                 <MenuItem value="__all__">Toda a carteira SIMER</MenuItem>
+                {closureClient !== "__all__" && !closureClients.includes(closureClient) &&
+                  <MenuItem value={closureClient} disabled>{closureClient}</MenuItem>}
                 {closureClients.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
               </Select>
             </FormControl>
@@ -1535,10 +1537,7 @@ export function Attention() {
           <CardContent sx={{ py: 1.5, "&:last-child": { pb: 1.5 } }}>
             <Stack direction={{ xs:"column", md:"row" }} spacing={1} sx={{ justifyContent:"space-between", alignItems:{md:"center"} }}>
               <Box>
-                <Typography sx={{ fontWeight: 850 }}>Sinais de recorrência operacional</Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {recurrence.summary.high} alta(s) · {recurrence.summary.rising} em crescimento · {recurrence.summary.multiClient} atingindo múltiplos clientes · {recurrence.summary.anomalies} anomalia(s)
-                </Typography>
+                <HubCardHeader compact title="Sinais de recorrência operacional" subtitle={<>{recurrence.summary.high} alta(s) · {recurrence.summary.rising} em crescimento · {recurrence.summary.multiClient} atingindo múltiplos clientes · {recurrence.summary.anomalies} anomalia(s)</>} />
               </Box>
               <Button size="small" variant="outlined" onClick={() => navigate("/problemas-conhecidos")}>Revisar recorrências</Button>
             </Stack>

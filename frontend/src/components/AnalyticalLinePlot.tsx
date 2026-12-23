@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 
 export type PlotRow = { key: string; label: string; [field: string]: string | number | null };
@@ -13,6 +13,7 @@ type Props = {
 };
 
 export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMessage = "Sem dados neste intervalo." }: Props) {
+  const gradient = useId();
   const container = useRef<HTMLDivElement>(null);
   const [measuredWidth, setMeasuredWidth] = useState(720);
   const values = series.map(item => data.map(row => {
@@ -21,7 +22,7 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
   }));
   const maximum = values.flat().reduce<number>((max, value) => Math.max(max, value ?? 0), 0);
   const measuredIndexes = data.flatMap((_, index) => values.some(line => line[index] !== null) ? [index] : []);
-  const singleInterval = percent && measuredIndexes.length === 1;
+  const singleInterval = measuredIndexes.length === 1;
   const drawLines = measuredIndexes.length > 0 && !singleInterval;
 
   useEffect(() => {
@@ -70,8 +71,8 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
             <Typography variant="body2" sx={{ fontWeight: 650 }}>{item.name}</Typography>
             <Typography variant="body2" sx={{ fontWeight: 850, fontVariantNumeric: "tabular-nums" }}>{formatted}</Typography>
           </Stack>
-          {value !== null && <Box aria-hidden="true" sx={{ height: 6, mt: .6, borderRadius: 3, bgcolor: "divider", overflow: "hidden" }}>
-            <Box sx={{ width: `${value}%`, height: "100%", bgcolor: item.color }} />
+          {value !== null && <Box aria-hidden="true" sx={{ height: 8, mt: .75, borderRadius: 3, bgcolor: "var(--hub-card-track)", overflow: "hidden" }}>
+            <Box sx={{ width: `${percent ? value : 100 * value / Math.max(maximum, 1)}%`, height: "100%", bgcolor: item.color }} />
           </Box>}
         </Box>;
       })}
@@ -106,6 +107,12 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
         const index = Math.round((local.x - left) / plotWidth * (data.length - 1));
         onInspect(data[index]!.key, series.length === 1 ? series[0]!.key : "tickets");
       }}>
+      {series.length === 1 && <defs>
+        <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={series[0].color} stopOpacity={.3} />
+          <stop offset="100%" stopColor={series[0].color} stopOpacity={.01} />
+        </linearGradient>
+      </defs>}
       {[0, 1, 2, 3, 4].map(tick => {
         const value = ceiling * tick / 4;
         return <g key={tick}>
@@ -124,16 +131,19 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
           else if (segment.length) segments.push([]);
         });
         return <g key={item.key}>
+          {series.length === 1 && segments.map((segment, index) => segment.length > 1 &&
+            <polygon key={index} pointerEvents="none" fill={`url(#${gradient})`}
+              points={`${segment[0].split(",")[0]},${y(0)} ${segment.join(" ")} ${segment.at(-1)!.split(",")[0]},${y(0)}`} />)}
           {segments.map((segment, index) => segment.length > 1
             && <polyline key={index} points={segment.join(" ")} fill="none" stroke={item.color}
-              strokeWidth={3} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
+              strokeWidth={2.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
           {points.map((value, index) => {
             if (value === null) return null;
             const row = data[index]!;
             const label = `${item.name} em ${row.label}: ${format(value)}`;
             const matching = values.flatMap((line, other) => line[index] === value ? [other] : []);
             const offset = (matching.indexOf(seriesIndex) - (matching.length - 1) / 2) * 8;
-            return <circle key={row.key} cx={x(index) + offset} cy={y(value)} r={5} fill={item.color} stroke="white" strokeWidth={1.5}
+            return <circle key={row.key} cx={x(index) + offset} cy={y(value)} r={data.length > 31 ? 2 : 4} fill="var(--hub-surface)" stroke={item.color} strokeWidth={2}
               role={onInspect ? "button" : undefined} tabIndex={onInspect ? 0 : undefined}
               aria-label={onInspect ? `Consultar ${label}` : label} style={{ cursor: onInspect ? "pointer" : "default" }}
               onClick={event => { event.stopPropagation(); onInspect?.(row.key, item.key); }}

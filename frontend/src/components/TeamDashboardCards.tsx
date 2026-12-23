@@ -1,8 +1,10 @@
+import { CardMetrics } from "./CardMetrics";
+import { HubCardHeader } from "./HubCardHeader";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { Box, Card, CardContent, MenuItem, TextField, Typography } from "@mui/material";
 import {
-  ArrowOutwardRounded, CheckCircleRounded, InsightsOutlined, PendingActionsOutlined,
-  RadioButtonUncheckedRounded, TrendingDownRounded, TrendingUpRounded, EmojiEventsOutlined,
+  ArrowOutwardRounded, InsightsOutlined, PendingActionsOutlined,
+  TrendingDownRounded, TrendingUpRounded, EmojiEventsOutlined,
 } from "@mui/icons-material";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, usePlotArea } from "recharts";
 import { brasiliaDateKey, coordinationPeriodOptions, formatCoordinationRange } from "../utils/coordinationPeriod";
@@ -73,20 +75,9 @@ function CardHeader({ info, icon, id, filter, children }: {
   const day = preset === "day";
   const inputProps = { inputLabel: { shrink: true }, htmlInput: { lang: "pt-BR", max: today } };
   return <>
-    <div className={styles.header}>
-      <div className={styles.heading}>
-        <span className={styles.icon}>{icon}</span>
-        <div>
-          <Typography variant="h6" component="h2" sx={{ lineHeight: 1.25 }}>{info.title}</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: .35 }}>
-            {period ? formatCoordinationRange(dateRange(period)) : "Revise o período"}
-          </Typography>
-        </div>
-        <div className={styles.actions}>
-          <InfoPopover info={info} />
-          <FavoriteAction title={info.title} targetId={id} />
-        </div>
-      </div>
+    <HubCardHeader title={info.title} icon={icon}
+      subtitle={period ? formatCoordinationRange(dateRange(period)) : "Revise o período"}
+      tools={<><InfoPopover info={info} /><FavoriteAction title={info.title} targetId={id} /></>}>
       <div className={styles.filters} data-preset={preset} data-agent={Boolean(children)}>
         {children}
         <TextField size="small" select label="Período" value={preset}
@@ -102,7 +93,7 @@ function CardHeader({ info, icon, id, filter, children }: {
           value={dates.endDate} error={!period} slotProps={inputProps}
           onChange={event => setDates({ ...dates, endDate: event.target.value })} />}
       </div>
-    </div>
+    </HubCardHeader>
     {!period && <Typography role="alert" color="error" variant="body2">
       {day ? "Escolha uma data até hoje." : "Escolha datas até hoje, com início anterior ou igual à data final."}
     </Typography>}
@@ -264,7 +255,7 @@ function AgentCard({ tickets, period, onOpenTickets, today }: Props & { today: s
       : "A atribuição considera o responsável atual do ticket.");
   }
 
-  return <Card id={id} sx={analyticalPanelSx}>
+  return <Card id={id} sx={{ ...analyticalPanelSx, "--card-accent": "var(--hub-green)" }}>
     <CardContent className={styles.content} data-agent="true">
       <CardHeader id={id} info={agentInfo} icon={<InsightsOutlined />} filter={filter}>
         <TextField size="small" select label="Agente" value={current}
@@ -275,19 +266,12 @@ function AgentCard({ tickets, period, onOpenTickets, today }: Props & { today: s
         </TextField>
       </CardHeader>
       {filter.period && <>
-        <div className={styles.metrics} role="group" aria-label="Séries exibidas no gráfico">
-          {metrics.map(({ key, label }) => {
-            const active = !hidden.includes(key);
-            const total = rows.reduce((sum, row) => sum + row[key], 0);
-            return <button key={key} type="button" data-metric={key} aria-pressed={active}
-              title={`${active ? "Ocultar" : "Exibir"} ${label.toLowerCase()}`}
-              onClick={() => setHidden(previous => previous.includes(key) ? previous.filter(item => item !== key) : [...previous, key])}>
-              {active ? <CheckCircleRounded /> : <RadioButtonUncheckedRounded />}
-              <span>{label}</span>
-              <strong>{format(total)}</strong>
-            </button>;
-          })}
-        </div>
+        <CardMetrics label="Séries exibidas no gráfico" items={metrics.map(({ key, label }) => ({
+          label, active: !hidden.includes(key),
+          color: { resolved: "var(--hub-cyan)", closed: "var(--hub-green)", evaluated: "var(--hub-violet)" }[key],
+          value: rows.reduce((sum, row) => sum + row[key], 0),
+          onClick: () => setHidden(previous => previous.includes(key) ? previous.filter(item => item !== key) : [...previous, key]),
+        }))} />
         {rows.length && visible.length ? <>
           <div className={styles.ranking} style={{ "--count": visible.length } as React.CSSProperties}>
             <div className={styles.columnLabels}>
@@ -303,7 +287,7 @@ function AgentCard({ tickets, period, onOpenTickets, today }: Props & { today: s
                 disabled={!row[key]} onClick={() => open(row.owner, key, label)}
                 aria-label={`${label} · ${row.owner} · ${row[key]}`}>
                 <span className={styles.mobileLabel}>{label}</span>
-                <span className={styles.track}><span style={{ width: `${100 * row[key] / max}%` }} /></span>
+                <span className="hub-card-track"><span style={{ background: "var(--series)", width: `${100 * row[key] / max}%` }} /></span>
                 <strong>{format(row[key])}</strong>
               </button>)}
             </div>)}

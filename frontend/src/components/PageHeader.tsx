@@ -1,3 +1,4 @@
+import { cardSurface } from "../theme/layoutTokens";
 import { Box, Stack, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 
@@ -28,7 +29,6 @@ export function PageHeader({
         justifyContent: "space-between",
         alignItems: { xs: "stretch", lg: "center" },
         gap: 1.25, flexWrap: "wrap",
-        minWidth: 0,
         mb: neutral ? 0 : 1.5,
         position: "relative",
         overflow: "hidden",
@@ -36,20 +36,8 @@ export function PageHeader({
         width: "100%",
         maxWidth: "100%",
         boxSizing: "border-box",
-        borderRadius: "var(--hub-radius-lg)",
-        isolation: "isolate",
-        border: "1px solid",
-        borderColor: "divider",
-        backgroundColor: "var(--hub-surface)",
+        ...cardSurface, "--card-accent": accent,
         boxShadow: neutral ? "none" : "var(--hub-shadow-card)",
-        "&::before": {
-          content: '""',
-          position: "absolute",
-          inset: "0 auto 0 0",
-          width: 3,
-          backgroundColor: neutral ? "var(--hub-info)" : "var(--hub-accent)",
-        },
-
       }}
     >
       <Box sx={{ position: "relative", zIndex: 1, minWidth: 0, flex: { xs: "auto", lg: "1 1 330px" } }}>

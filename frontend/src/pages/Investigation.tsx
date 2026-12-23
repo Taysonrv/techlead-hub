@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { GuidedInvestigation } from "../components/GuidedInvestigation";
 import { ContentState } from "../components/ContentState";
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -433,7 +434,7 @@ export function Investigation() {
     </Card>
     <Card variant="outlined" sx={{ flex: 1 }}>
       <CardContent>
-        <Typography sx={{ fontWeight: 850, mb: 1 }}>Versões e recorrência</Typography>
+        <HubCardHeader title="Versões e recorrência" compact />
         {topicData.topVersions.length ? (
           topicData.topVersions.map((x) => (
             <Box
@@ -498,7 +499,7 @@ export function Investigation() {
   <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", xl: "minmax(0,.8fr) minmax(0,1.2fr)" }, gap: 1.5, mb: 2 }}>
     <Card variant="outlined">
       <CardContent>
-        <Typography sx={{ fontWeight: 850 }}>Distribuição das evidências</Typography>
+        <HubCardHeader title="Distribuição das evidências" compact />
         <Box sx={{ height: 220 }}>
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
@@ -525,7 +526,7 @@ export function Investigation() {
     </Card>
     <Card variant="outlined">
       <CardContent>
-        <Typography sx={{ fontWeight: 850 }}>Versões mais relacionadas</Typography>
+        <HubCardHeader title="Versões mais relacionadas" compact />
         <Box sx={{ height: 220 }}>
           {topicData.topVersions.length ? (
             <ResponsiveContainer width="100%" height="100%">

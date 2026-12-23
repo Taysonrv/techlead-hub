@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { separateProtocol } from "../utils/drilldownRows";
 import { brasiliaDateKey as formatDateForApi } from "../utils/coordinationPeriod";
 import { AnalystTable, AnalystIdentity } from "../components/AnalystTable";
@@ -2196,8 +2197,7 @@ export function Analysts() {
         <CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
           <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.25 }}>
             <Box>
-              <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Leitura rápida da carteira</Typography>
-              <Typography variant="caption" color="text.secondary">Sinais objetivos do recorte atual para orientar a atuação.</Typography>
+              <HubCardHeader compact title="Leitura rápida da carteira" subtitle="Sinais objetivos do recorte atual para orientar a atuação." />
             </Box>
             <Chip size="small" variant="outlined" label={selectedAnalyst ? selectedAnalyst : selectedSquad ? selectedSquad : "Equipe filtrada"} />
           </Stack>
@@ -2243,8 +2243,7 @@ export function Analysts() {
           <CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
             <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.25 }}>
               <Box>
-                <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Equilíbrio de carteira</Typography>
-                <Typography variant="caption" color="text.secondary">Compara a distribuição dos tickets abertos entre os analistas do recorte atual.</Typography>
+                <HubCardHeader compact title="Equilíbrio de carteira" subtitle="Compara a distribuição dos tickets abertos entre os analistas do recorte atual." />
               </Box>
               <Chip
                 size="small"
@@ -2298,8 +2297,7 @@ export function Analysts() {
         <CardContent sx={{ p: { xs: 1.5, md: 1.75 }, "&:last-child": { pb: { xs: 1.5, md: 1.75 } } }}>
           <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { md: "center" }, mb: 1.25 }}>
             <Box>
-              <Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Tendência operacional</Typography>
-              <Typography variant="caption" color="text.secondary">Compara o período selecionado com o período imediatamente anterior de mesma duração.</Typography>
+              <HubCardHeader compact title="Tendência operacional" subtitle="Compara o período selecionado com o período imediatamente anterior de mesma duração." />
             </Box>
             <Chip size="small" variant="outlined" label="Atual × período anterior" />
           </Stack>
@@ -2525,8 +2523,7 @@ export function Analysts() {
       <Card elevation={0} sx={{ mb: 2, border: "1px solid", borderColor: "divider", borderRadius: 2.25 }}>
         <CardContent>
           <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ justifyContent: "space-between", alignItems: { lg: "flex-start" } }}>
-            <Box><Typography sx={{ fontWeight: 800, fontSize: "1.05rem" }}>Produtividade por horas registradas</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: .35 }}>Compara a jornada prevista com os apontamentos reais de tempo do Movidesk. As horas são atribuídas ao autor de cada apontamento, independentemente do responsável atual do ticket.</Typography></Box>
+            <Box><HubCardHeader compact title="Produtividade por horas registradas" subtitle="Compara a jornada prevista com os apontamentos reais de tempo do Movidesk. As horas são atribuídas ao autor de cada apontamento, independentemente do responsável atual do ticket." /></Box>
             <Chip size="small" variant="outlined" label="Fonte: Movidesk" />
           </Stack>
           {timeProductivityError && <Alert severity="warning" sx={{ mt: 1.5 }}>{timeProductivityError}</Alert>}

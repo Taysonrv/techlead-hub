@@ -1,3 +1,4 @@
+import { HubCardHeader } from "../components/HubCardHeader";
 import { useAnalysisPortfolio } from "../components/AnalysisPortfolio";
 import {
   Alert, Box, Button, Card, CardContent, Chip, IconButton, MenuItem, Stack, TextField, Typography, useTheme,
@@ -305,20 +306,10 @@ function ReportCard({ endpointBase, portfolioLabel, definition, options, calenda
     if (!disabled) onGenerate({ ...filters, from: startDate, to: endDate });
   }} elevation={0} sx={{
     minWidth: 0, height: "100%", position: "relative", border: "1px solid",
-    borderColor: expanded ? alpha(accent, .65) : "divider", borderRadius: 2.5, overflow: "hidden",
-    background: dark ? "linear-gradient(145deg, " + alpha(accent, .09) + ", #111b2b 52%)"
-      : "linear-gradient(145deg, " + alpha(accent, .065) + ", #fff 52%)",
-    "&::before": { content: '""', position: "absolute", inset: "0 0 auto", height: 4, bgcolor: accent },
+    "--card-accent": accent, borderColor: expanded ? alpha(accent, .65) : "divider",
   }}>
     <CardContent sx={{ height: "100%", p: { xs: 1.75, md: 2.4 }, display: "flex", flexDirection: "column", gap: 1.7 }}>
-      <Stack direction="row" spacing={1.4} sx={{ alignItems: "flex-start", minWidth: 0 }}>
-        <Box sx={{ width: 43, height: 43, flexShrink: 0, borderRadius: 2, bgcolor: alpha(accent, dark ? .22 : .12),
-          color: dark ? "text.primary" : accent, display: "grid", placeItems: "center" }}><Icon /></Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography id={titleId} component="h2" variant="h6" sx={{ fontWeight: 800, lineHeight: 1.25 }}>{definition.title}</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: .45 }}>{definition.description}</Typography>
-        </Box>
-      </Stack>
+      <HubCardHeader titleId={titleId} title={definition.title} subtitle={definition.description} icon={<Icon />} />
       <Stack direction="row" useFlexGap spacing={.65} sx={{ flexWrap: "wrap" }}>
         {definition.topics.map(topic => <Chip key={topic} size="small" label={topic}
           sx={{ bgcolor: alpha(accent, dark ? .18 : .085), color: "text.primary", fontWeight: 650 }} />)}

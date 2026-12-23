@@ -9,9 +9,9 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
-import { InfoOutlined, StarBorderRounded, StarRounded } from "@mui/icons-material";
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { darken, getContrastRatio, lighten } from "@mui/material/styles";
+import { ArrowOutwardRounded, InfoOutlined, StarBorderRounded, StarRounded } from "@mui/icons-material";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { readFavorites, toggleFavorite } from "../utils/favorites";
@@ -78,100 +78,40 @@ export function KpiCard({
   });
   const explanation = info || (!metadata ? subtitle : undefined);
   const theme = useTheme();
-  const dark = theme.palette.mode === "dark";
-  const neutral = appearance === "neutral";
-
-  const activate = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target === event.currentTarget && onClick && (event.key === "Enter" || event.key === " ")) {
-      event.preventDefault();
-      onClick();
-    }
-  };
+  const compact = density === "compact";
+  const padding = compact ? 1.5 : kpiLayout.padding;
+  // Keep the metric's semantic hue, adapting low-contrast colors to the surface.
+  const tone = theme.palette.mode === "dark" ? lighten : darken;
+  const ink = /^#[0-9a-f]{6}$/i.test(accent)
+    ? [accent, tone(accent, .24), tone(accent, .44), tone(accent, .64)]
+        .find(color => getContrastRatio(color, theme.palette.background.paper) >= 4.5) ?? theme.palette.text.primary
+    : accent;
 
   return (
     <Card
       elevation={0}
       data-kpi-card
       id={onToggleFavorite ? undefined : targetId}
-      role={onClick ? "button" : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      aria-pressed={onClick ? active : undefined}
-      aria-label={onClick ? `${title}. ${typeof value === "number" || typeof value === "string" ? value : ""} ${subtitle ?? ""}` : undefined}
-      onClick={onClick}
-      onKeyDown={activate}
+      data-active={active}
+      data-interactive={Boolean(onClick)}
       sx={{
-        position: "relative",
-        overflow: "hidden",
-        width: "100%",
-        minWidth: 0,
-        height: "auto",
-        "@media (prefers-reduced-motion: reduce)": { transition: "none", "&:hover": { transform: "none" } },
-        minHeight: density === "compact" ? { xs: 98, md: 104 } : kpiLayout.height,
-        border: "1px solid",
-        borderColor: active ? accent : neutral ? "divider" : dark ? "rgba(117,171,190,.22)" : "rgba(15,23,42,.085)",
-        borderRadius: "var(--hub-radius-lg)",
-        cursor: onClick ? "pointer" : "default",
-        opacity: 1,
-        background: neutral ? (dark ? "#141f30" : "#ffffff") : dark
-          ? `radial-gradient(circle at 0% 50%, ${alpha(accent, 0.17)} 0%, ${alpha(accent, 0.075)} 24%, transparent 58%), linear-gradient(145deg, rgba(11,34,48,.98), rgba(7,25,38,.995))`
-          : `radial-gradient(circle at 0% 50%, ${alpha(accent, 0.10)} 0%, ${alpha(accent, 0.04)} 28%, transparent 60%), linear-gradient(145deg, #FFFFFF, #FAFCFD)`,
-        boxShadow: neutral ? "none" : active
-          ? dark ? "0 20px 42px rgba(0,0,0,.25)" : "0 16px 36px rgba(15,23,42,.11)"
-          : dark ? "0 12px 30px rgba(0,0,0,.13)" : "0 10px 28px rgba(15,23,42,.065)",
-        transition:
-          "transform .15s ease, box-shadow .15s ease, border-color .15s ease",
-        "&::before": {
-          content: '""',
-          position: "absolute",
-          inset: "0 auto 0 0",
-          width: 3,
-          bgcolor: accent,
-          opacity: active ? 1 : 0.82,
-        },
-        "&::after": {
-          content: '""',
-          position: "absolute",
-          inset: 0,
-          background: neutral ? "none" : dark
-            ? "linear-gradient(180deg, rgba(255,255,255,.018), transparent 32%)"
-            : "linear-gradient(180deg, rgba(255,255,255,.46), transparent 30%)",
-          pointerEvents: "none",
-        },
-        ...(onClick
-          ? {
-              "&:hover": {
-                transform: "translateY(-2px)",
-                borderColor: alpha(accent, dark ? 0.5 : 0.36),
-                boxShadow: neutral ? "none" : dark
-                  ? "0 17px 36px rgba(0,0,0,.20)"
-                  : "0 10px 26px rgba(15,23,42,.075)",
-              },
-              "&:focus-visible": {
-                outline: "2px solid " + accent,
-                outlineOffset: 2,
-              },
-            }
-          : {}),
+        "--card-accent": ink, width: "100%", minWidth: 0, height: "auto",
+        minHeight: compact ? 104 : kpiLayout.height,
+        display: "flex", flexDirection: "column", containerType: "inline-size",
+        borderColor: active ? ink : "var(--hub-border)",
+        boxShadow: appearance === "neutral" ? "none" : "var(--hub-shadow-card)",
+        ...(active && { backgroundColor: "color-mix(in srgb, var(--card-accent) 9%, var(--hub-surface))" }),
+        ...(onClick && { "&:hover": { borderColor: ink } }),
       }}
     >
-      <CardContent
-        sx={{
-          height: "100%",
-          p: density === "compact" ? { xs: 1.05, md: 1.15 } : kpiLayout.padding,
-          display: "flex",
-          flexDirection: "column",
-          "&:last-child": { pb: density === "compact" ? { xs: 1.05, md: 1.15 } : kpiLayout.padding },
-        }}
-      >
-        <Stack
-          direction="row"
-          sx={{
-            alignItems: "flex-start",
-            justifyContent: "space-between",
-            gap: 0.7,
-            minWidth: 0,
-          }}
-        >
+      <CardContent sx={{
+        display: "flex", flexDirection: "column", flex: 1, p: padding, "&:last-child": { pb: padding },
+      }}>
+        {onClick && <button type="button" className="hub-kpi-open" aria-pressed={active}
+          aria-label={`${title}. ${typeof value === "number" || typeof value === "string" ? value : ""} ${subtitle ?? ""}`}
+          onClick={onClick} />}
+        <Stack direction="row" sx={{ alignItems: "center", gap: .9, minWidth: 0 }}>
+          {icon && <span className="hub-card-symbol" aria-hidden="true">{icon}</span>}
           <Typography
             title={title}
             variant="body2"
@@ -179,10 +119,7 @@ export function KpiCard({
               fontWeight: 750,
               fontSize: kpiLayout.titleSize,
               whiteSpace: "normal",
-              overflow: "hidden",
-              display: "-webkit-box",
-              WebkitLineClamp: 3,
-              WebkitBoxOrient: "vertical",
+              overflowWrap: "anywhere",
               letterSpacing: "-.004em",
               lineHeight: 1.3,
               minWidth: 0,
@@ -192,10 +129,8 @@ export function KpiCard({
             {title}
           </Typography>
 
-          <Stack direction="row" sx={{ flexShrink: 0, gap: 0.35 }}>
-          {user?.id != null && <Tooltip title={selectedFavorite ? "Remover dos favoritos" : "Favoritar card"}><IconButton size="small" aria-label={selectedFavorite ? "Remover dos favoritos" : "Favoritar card"} onClick={(event) => { event.stopPropagation(); handleFavorite(); }} sx={{ width: 24, height: 24, p: .25, color: selectedFavorite ? "#F5C451" : "text.secondary", "& .MuiSvgIcon-root": { fontSize: 17 } }}>{selectedFavorite ? <StarRounded /> : <StarBorderRounded />}</IconButton></Tooltip>}
-          {icon ? <Box sx={{ display: "flex", color: accent, flexShrink: 0, "& .MuiSvgIcon-root": { fontSize: 18 } }}>{icon}</Box> : null}
-          {infoContent ? <Box onClick={(event) => event.stopPropagation()} sx={{ flexShrink: 0, mt: -.25, "& .MuiIconButton-root": { width: 22, height: 22, p: .25 }, "& .MuiSvgIcon-root": { fontSize: 16 } }}>{infoContent}</Box> : explanation || metadata ? (
+          <Stack className="hub-kpi-tools" direction="row" sx={{ alignItems: "center", flexShrink: 0 }}>
+          {infoContent ? <Box onClick={event => event.stopPropagation()}>{infoContent}</Box> : explanation || metadata ? (
             <Tooltip
               title={
                 <Stack spacing={0.45}>
@@ -239,51 +174,50 @@ export function KpiCard({
               </IconButton>
             </Tooltip>
           ) : null}
+          {user?.id != null && (
+            <Tooltip title={selectedFavorite ? "Remover dos favoritos" : "Favoritar card"}>
+              <IconButton size="small" aria-label={selectedFavorite ? "Remover dos favoritos" : "Favoritar card"}
+                onClick={event => { event.stopPropagation(); handleFavorite(); }}
+                sx={{ color: selectedFavorite ? "warning.main" : "text.secondary" }}>
+                {selectedFavorite ? <StarRounded /> : <StarBorderRounded />}
+              </IconButton>
+            </Tooltip>
+          )}
           </Stack>
         </Stack>
-
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, mt: density === "compact" ? 0.45 : 0.65 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, my: compact ? .55 : .9 }}>
         <Typography
           title={typeof value === "string" || typeof value === "number" ? String(value) : undefined}
           sx={{
-            flexShrink: 0,
-            flex: 1,
-            minWidth: 0,
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            fontWeight: 840,
-            color: accent,
+            flex: 1, minWidth: 0, overflowWrap: "anywhere",
+            fontWeight: 760, color: ink,
             letterSpacing: "-.03em",
             fontSize: density === "compact"
               ? { xs: "1.35rem", md: "1.48rem", xl: "1.58rem" }
               : kpiLayout.valueSize,
-            lineHeight: 1,
+            lineHeight: 1.15,
             fontVariantNumeric: "tabular-nums",
             fontFeatureSettings: "\"tnum\"",
           }}
         >
           {value}
         </Typography>
-        {progress !== undefined ? <LinearProgress
+        {onClick && <ArrowOutwardRounded aria-hidden="true" sx={{ fontSize: 18, color: "text.secondary" }} />}
+        </Box>
+        {progress !== undefined && <LinearProgress
           variant="determinate"
           value={Number.isFinite(progress) ? Math.max(0, Math.min(100, progress)) : 0}
           aria-label={"Percentual de " + title}
-          sx={{ width: "38%", flexShrink: 0, height: 5, borderRadius: 99, bgcolor: alpha(accent, 0.12), "& .MuiLinearProgress-bar": { bgcolor: accent } }}
-        /> : null}
-        </Box>
-
-        <Box sx={{ mt: "auto", pt: subtitle ? 0.7 : 0.25 }}>
+          sx={{ mb: 1, height: 7, borderRadius: 8, bgcolor: "var(--hub-card-track)", "& .MuiLinearProgress-bar": { bgcolor: accent } }}
+        />}
+        <Box sx={{ mt: "auto" }}>
           {subtitle ? (
             <Typography
               title={subtitle}
               variant="caption"
               color="text.secondary"
               sx={{
-                display: "-webkit-box",
-                WebkitLineClamp: 3,
-                WebkitBoxOrient: "vertical",
-                overflow: "hidden",
+                display: "block", fontSize: ".83rem", overflowWrap: "anywhere",
                 minHeight: 16,
                 lineHeight: 1.35,
               }}
@@ -291,7 +225,7 @@ export function KpiCard({
               {subtitle}
             </Typography>
           ) : null}
-          {footer && <Box sx={{ mt: .65 }}>{footer}</Box>}
+          {footer && <Box className="hub-kpi-footer">{footer}</Box>}
         </Box>
       </CardContent>
     </Card>

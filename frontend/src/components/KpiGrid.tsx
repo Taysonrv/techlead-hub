@@ -18,17 +18,17 @@ const balanced = {
     },
     "@container metrics (min-width: 660px)": {
       flexBasis: "calc((100% - 2 * var(--metric-gap)) / 3)",
-      "&:first-child:nth-last-child(4), &:first-child:nth-last-child(4) ~ *": {
+      "&:first-of-type:nth-last-of-type(4), &:first-of-type:nth-last-of-type(4) ~ *": {
         flexBasis: "calc((100% - var(--metric-gap)) / 2)",
       },
     },
     "@container metrics (min-width: 885px)": {
-      "&:first-child:is(:nth-last-child(4), :nth-last-child(n+7)), &:first-child:is(:nth-last-child(4), :nth-last-child(n+7)) ~ *": {
+      "&:first-of-type:is(:nth-last-of-type(4), :nth-last-of-type(n+7)), &:first-of-type:is(:nth-last-of-type(4), :nth-last-of-type(n+7)) ~ *": {
         flexBasis: "calc((100% - 3 * var(--metric-gap)) / 4)",
       },
     },
     "@container metrics (min-width: 1120px)": {
-      "&:first-child:nth-last-child(5), &:first-child:nth-last-child(5) ~ *": {
+      "&:first-of-type:nth-last-of-type(5), &:first-of-type:nth-last-of-type(5) ~ *": {
         flexBasis: "calc((100% - 4 * var(--metric-gap)) / 5)",
       },
     },

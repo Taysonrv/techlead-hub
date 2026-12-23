@@ -50,3 +50,17 @@
 @media (prefers-reduced-motion: reduce) {
   :root { --hub-motion-fast: 0ms; --hub-motion-normal: 0ms; }
 }
+
+/* Shared card colors retain distinct series and readable labels in both themes. */
+:root {
+  --hub-cyan: #007598;
+  --hub-green: #087653;
+  --hub-violet: #7351ba;
+  --hub-card-pad: clamp(16px, 2vw, 26px);
+  --hub-card-track: color-mix(in srgb, var(--hub-text-muted) 15%, transparent);
+}
+:root[data-color-mode="dark"] {
+  --hub-cyan: #63d6f5;
+  --hub-green: #55deb0;
+  --hub-violet: #c0a4ff;
+}

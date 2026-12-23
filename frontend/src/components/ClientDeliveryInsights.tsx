@@ -1,3 +1,4 @@
+import { HubCardHeader } from "./HubCardHeader";
 import { Box, Button, Card, CardContent, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import { KpiCard } from "./KpiCard";
 import { KpiGrid } from "./KpiGrid";
@@ -63,14 +64,12 @@ export function ClientDeliveryInsights({ tickets, start, end, periods, teamRange
 
   return <Card component="section" variant="outlined" sx={{ mb: 2, borderRadius: 3 }}>
     <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-      <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-        <Typography variant="h6" sx={{ fontWeight: 850 }}>Correções e versões no período</Typography>
-        {periods?.control("delivery-comparison", "Comparação de atendimentos")}
-      </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+      <HubCardHeader title="Correções e versões no período" subtitle=
         {comparisonRange ? "Período " + formatCoordinationRange(comparisonRange) + " · anterior " + formatCoordinationRange(previousClientRange(comparisonRange))
           : "Conclusões de " + date(start) + " a " + date(comparison.cutoff) + " · comparação com " + date(comparison.previousStart) + " a " + date(comparison.previousEnd) + "."}
-      </Typography>
+      >
+        {periods?.control("delivery-comparison", "Comparação de atendimentos")}
+      </HubCardHeader>
       <TableContainer sx={{ mb: 2 }}>
         <Table size="small" aria-label="Comparação entre períodos">
           <TableHead><TableRow>

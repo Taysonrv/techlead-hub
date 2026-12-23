@@ -7,7 +7,7 @@ import {
 } from "../utils/coordinationPeriod";
 
 export type ClientPeriodSelection = CoordinationRange & { preset: CoordinationPreset };
-type Draft = CoordinationRange & { preset: CoordinationPreset | "global" };
+type Draft = CoordinationRange & { preset: CoordinationPreset | "global" | "day" };
 
 export type ClientPeriods = {
   general: CoordinationRange;
@@ -32,6 +32,8 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
   function changePreset(preset: Draft["preset"]) {
     if (preset === "global") {
       setDraft({ ...general, preset });
+    } else if (preset === "day") {
+      setDraft(current => ({ preset, startDate: current.endDate, endDate: current.endDate }));
     } else if (preset === "custom") {
       setDraft(current => ({ ...current, preset }));
     } else {
@@ -47,7 +49,9 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
       aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? dialogId : undefined}
       startIcon={<CalendarMonthOutlined />} endIcon={<ExpandMoreOutlined />} className="client-print-hidden"
       onClick={event => {
-        setDraft(selected ?? { ...general, preset: "global" });
+        const current = global ? general : selected;
+        setDraft(current ? { ...current, preset: current.preset === "custom" && current.startDate === current.endDate
+          ? "day" : current.preset } : { ...general, preset: "global" });
         setAnchor(event.currentTarget);
       }}
       sx={{
@@ -75,11 +79,11 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
     <Popover anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}
       anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }}
       slotProps={{ paper: { id: dialogId, role: "dialog", "aria-label": global ? "Período geral" : "Período de " + title,
-        sx: { width: 340, maxWidth: "calc(100vw - 32px)", p: 2, mt: .5 } } }}>
+        sx: { width: 400, maxWidth: "calc(100vw - 32px)", p: 2, mt: .5 } } }}>
       <Stack spacing={1.5} component="form" onSubmit={event => {
         event.preventDefault();
         if (invalid) return;
-        onApply(draft.preset === "global" ? undefined : { ...draft, preset: draft.preset });
+        onApply(draft.preset === "global" ? undefined : { ...draft, preset: draft.preset === "day" ? "custom" : draft.preset });
         setAnchor(null);
       }}>
         <Box>
@@ -89,9 +93,14 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
         <TextField autoFocus select fullWidth size="small" label="Intervalo" value={draft.preset}
           onChange={event => changePreset(event.target.value as Draft["preset"])}>
           {!global && <MenuItem value="global">Período geral</MenuItem>}
+          <MenuItem value="day">Dia</MenuItem>
           {coordinationPeriodOptions.map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
         </TextField>
-        {draft.preset === "custom" ? <>
+        {draft.preset === "day" ? (
+          <TextField fullWidth size="small" type="date" label="Data" value={draft.endDate} error={invalid}
+            onChange={event => setDraft({ ...draft, startDate: event.target.value, endDate: event.target.value })}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: minDate, max: today } }} />
+        ) : draft.preset === "custom" ? <>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
             <TextField fullWidth size="small" type="date" label="Data inicial" value={draft.startDate} error={invalid}
               onChange={event => setDraft({ ...draft, startDate: event.target.value })}
@@ -102,7 +111,7 @@ export function ClientPeriodFilter({ title, general, selected, reference, onAppl
           </Stack>
         </> : <Typography variant="caption" color="text.secondary">{formatCoordinationRange(draft)}</Typography>}
         {invalid && <Typography role="alert" color="error.main" variant="caption">
-          {beforeMin ? "Selecione uma data a partir de " + minDate.split("-").reverse().join("/") + "." : "Informe duas datas em ordem, com data final até hoje."}
+          {beforeMin ? "Selecione uma data a partir de " + minDate.split("-").reverse().join("/") + "." : draft.preset === "day" ? "Escolha uma data até hoje." : "Informe duas datas em ordem, com data final até hoje."}
         </Typography>}
         <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
           <Button type="button" size="small" onClick={() => setAnchor(null)}>Cancelar</Button>

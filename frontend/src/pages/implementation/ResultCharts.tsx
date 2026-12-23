@@ -1,3 +1,4 @@
+import { CardMetrics } from "../../components/CardMetrics";
 import { CardBase, CardPeriodHeader, DonutAnalysisCard } from "../../components/DashboardCards";
 import { chartPalette, semanticChartColors } from "../../theme/chartPalette";
 import { MonthlyResults } from "./MonthlyResults";
@@ -51,17 +52,14 @@ export function ResultCharts({ view, from, to, rows,earlier,explore }: Props) {
     const Chart = bars ? BarChart : LineChart;
     return <CardBase>
       <CardPeriodHeader title={title} subtitle={note}/>
-      <Stack direction="row" sx={{ flexWrap:"wrap", justifyContent:"center", gap:.5, my:1 }}>
-        {percent ? breakdown.map(([label, items, color]) =>
-          <Button key={label} size="small" disabled={!items.length} onClick={()=>explore(label, items)}
-            sx={{color:"text.primary", fontSize:12, gap:.65}}>
-            <Box component="span" sx={{width:9,height:9,borderRadius:"50%",bgcolor:color}}/>{label} · {items.length}
-          </Button>) : series.map(([key,label,color]) => key !== "sla" &&
-          <Button key={key} size="small" disabled={!sets[key].length} onClick={()=>explore(title+" · "+label, sets[key])}
-            sx={{color:"text.primary", fontSize:12, gap:.65}}>
-            <Box component="span" sx={{width:9,height:9,borderRadius:"50%",bgcolor:color}}/>{label} · {sets[key].length}
-          </Button>)}
-      </Stack>
+      <CardMetrics label={title} items={percent
+        ? breakdown.map(([label, items, color]) => ({
+          label, color, value: items.length, disabled: !items.length, onClick: () => explore(label, items),
+        }))
+        : series.flatMap(([key, label, color]) => key === "sla" ? [] : [{
+          label, color, value: sets[key].length, disabled: !sets[key].length,
+          onClick: () => explore(title + " · " + label, sets[key]),
+        }])} />
       {empty ? <Box sx={{ minHeight: 150, display: "grid", placeItems: "center" }}>
         <Typography variant="body2" color="text.secondary">{percent ? "Sem medições de SLA no período." : "Sem movimentações no período."}</Typography>
       </Box> : <Box role="group" aria-label={title} sx={{ minWidth: 0, height: 220 }}>
