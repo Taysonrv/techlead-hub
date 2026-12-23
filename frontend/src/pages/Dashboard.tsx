@@ -1183,7 +1183,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
 
       <Box sx={{ mt: { xs: 1.5, md: 2 }, mb: 1.25, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5, flexWrap: "wrap" }}>
         <Box>
-          <Typography variant="overline" sx={{ color: "primary.main", fontWeight: 850, letterSpacing: ".1em" }}>Visão em tempo real</Typography>
+          <Typography variant="overline" sx={{ color: isDark ? "primary.main" : "var(--hub-action-text)", fontWeight: 850, letterSpacing: ".1em" }}>Visão em tempo real</Typography>
           <Typography variant="h6" sx={{ fontWeight: 850, letterSpacing: "-.025em" }}>Indicadores essenciais</Typography>
         </Box>
         <Chip label={`${cards.length} indicadores`} variant="outlined" size="small" />
@@ -1224,7 +1224,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       {/* EVOLUÇÃO DE TICKETS — DESTAQUE EXECUTIVO */}
       {filteredTickets.length > 0 && (
         <Box component="section" aria-label="Evolução dos tickets" sx={{ mb: { xs: 2.5, md: 3.5 }, minWidth: 0 }}>
-          <Typography variant="overline" sx={{ fontWeight: 850, color: "primary.main", letterSpacing: ".1em" }}>Tendência operacional</Typography>
+          <Typography variant="overline" sx={{ fontWeight: 850, color: isDark ? "primary.main" : "var(--hub-action-text)", letterSpacing: ".1em" }}>Tendência operacional</Typography>
           <Typography variant="h6" sx={{ fontWeight: 850, mb: 1.5, letterSpacing: "-.025em" }}>Evolução dos tickets</Typography>
           <Box className="techlead-dashboard-featured" sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 2, alignItems: "stretch" }}>
             <CardBase>
@@ -1535,7 +1535,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
         0 && (
         <>
           <Box sx={{ mb: 1.5 }}>
-            <Typography variant="overline" sx={{ color: "primary.main", fontWeight: 850, letterSpacing: ".1em" }}>Distribuição e prioridades</Typography>
+            <Typography variant="overline" sx={{ color: isDark ? "primary.main" : "var(--hub-action-text)", fontWeight: 850, letterSpacing: ".1em" }}>Distribuição e prioridades</Typography>
             <Typography variant="h6" sx={{ fontWeight: 850, letterSpacing: "-.025em" }}>Análise do período</Typography>
           </Box>
           {/* =============================================

@@ -1,13 +1,13 @@
 /* Superfícies e cores de leitura utilizadas nas telas e nos painéis do Hub. */
 :root,
 :root[data-color-mode="light"] {
-  --hub-bg: #f5f6f7;
+  --hub-bg: #e3ebf2;
   --hub-surface: #ffffff;
-  --hub-surface-raised: #f8fafb;
-  --hub-border: #e3e6e8;
+  --hub-surface-raised: #f2f6fa;
+  --hub-border: #d2dee8;
   --hub-text: #142333;
-  --hub-text-secondary: #526476;
-  --hub-text-muted: #66788b;
+  --hub-text-secondary: #4c6074;
+  --hub-text-muted: #566b7e;
   --hub-accent: #18c77a;
   --hub-action-text: #086c45;
   --hub-accent-blue: #2563eb;

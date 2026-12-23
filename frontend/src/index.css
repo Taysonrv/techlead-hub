@@ -62,7 +62,7 @@ body {
 
   overflow-x: hidden;
 
-  background: #f5f7fa;
+  background: var(--hub-bg);
 
   font-family:
     Inter,

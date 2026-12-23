@@ -26,19 +26,19 @@ export const aliareColors = {
     "#DDF8EC",
 
   background:
-    "#F5F6F7",
+    "#E3EBF2",
 
   paper:
     "#FFFFFF",
 
   border:
-    "#E3E6E8",
+    "#D2DEE8",
 
   text:
     "#171717",
 
   textSecondary:
-    "#667085",
+    "#4C6074",
 
   success:
     "#17A673",
