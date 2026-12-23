@@ -1,6 +1,6 @@
 {
   "name": "techlead-hub-desktop",
-  "version": "2.1.0-rc.17",
+  "version": "2.1.0-rc.18",
   "description": "TechLead Hub - Support Intelligence",
   "main": "dist/main.js",
   "author": "Aliare - Suporte e Sustentação - SIMER",
@@ -12,7 +12,7 @@
     "build:backend": "npm --prefix ../backend run prisma:generate && npm --prefix ../backend run build",
     "build:frontend": "npm --prefix ../frontend run build",
     "build": "npm run build:desktop",
-    "test": "node --import tsx --test src/**/*.test.ts",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "build:all": "npm run build:backend && npm run build:frontend && npm run build:desktop",
     "dev": "npm run build:desktop && electron .",
     "start": "npm run dev",

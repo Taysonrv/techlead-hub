@@ -80,7 +80,7 @@ export function ReleaseHighlights() {
   }
 
   const isRc3 = version === "2.1.0-rc.3";
-  const guideSteps = version === "2.1.0-rc.17" ? [
+  const guideSteps = ["2.1.0-rc.17", "2.1.0-rc.18"].includes(version) ? [
     { icon: <AutoAwesomeOutlined />, title: release.title, description: "" },
     { icon: <SearchOutlined />, title: "Consulte um dia específico", description: "No Dashboard, abra Período, escolha Dia e selecione a data. Para analisar várias datas, escolha Personalizado e informe o início e o fim." },
     { icon: <DashboardOutlined />, title: "Investigue uma mudança no backlog", description: "Em Tickets pendentes, compare a curva com a linha da média. Selecione um ponto para consultar os atendimentos daquele dia. O histórico é estimado." },

@@ -9,9 +9,21 @@ export type ReleaseNote = {
   items: readonly ReleaseNoteItem[];
 };
 
-export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.17" : "development");
+export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.18" : "development");
 
 export const releaseNotes: Record<string, ReleaseNote> = {
+  "2.1.0-rc.18": {
+    version: "2.1.0-rc.18",
+    title: "Atualização do Hub Suporte SIMER",
+    items: [
+      { title: "Atualização pelo canal beta", description: "Esta publicação reúne as melhorias da rc.17 em uma versão que o atualizador consegue oferecer a quem já tinha essa numeração." },
+      { title: "Backlog e resolução por agente", description: "Selecione um dia da curva ou o valor de um agente para consultar os tickets. O backlog de dias anteriores é estimado." },
+      { title: "Filtros e cards", description: "Escolha Dia para analisar uma única data. Os cards seguem o mesmo padrão visual e o fundo do modo claro ganhou contraste." },
+      { title: "Resultados da Equipe", description: "Compare semanas e imprima os resultados da reunião. Em Desempenho e SLA, acompanhe a evolução mensal." },
+      { title: "Central de Implantação", description: "Acompanhe fases, prazos e aceites. A administração e a liderança de Implantação podem consultar as versões dos documentos por fase." },
+      { title: "Navegação e chat", description: "Acesse Clientes e Analistas em Análises. Use F11 para alternar a tela cheia e acompanhe as mensagens pelos avisos do chat." },
+    ],
+  },
   "2.1.0-rc.17": {
     version: "2.1.0-rc.17",
     title: "Novo Dashboard e Central de Implantação",

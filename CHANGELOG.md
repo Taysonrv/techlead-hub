@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.1.0-rc.18 — 2026-12-23
+
+Esta beta reúne as melhorias da rc.17 com um novo número de versão. O atualizador pode oferecê-la também às instalações que já indicavam 2.1.0-rc.17. Em **Sobre e Atualizações**, selecione **Verificar atualizações**, baixe a rc.18 e reinicie o aplicativo para concluir a instalação.
+
+### Destaques incluídos
+
+- **Dashboard.** Consulte o backlog diário, a média e o pico do período. Selecione um dia ou o resultado de um agente para abrir os tickets. O histórico de backlog é estimado.
+- **Cards e filtros.** Use o filtro Dia para consultar uma data. Os cards seguem o mesmo padrão visual e o modo claro tem mais contraste.
+- **Resultados da Equipe.** Compare semanas, consulte os detalhes e imprima os resultados. Em Desempenho e SLA, acompanhe a evolução mensal.
+- **Central de Implantação.** Acompanhe os projetos do contrato à estabilização, com cronograma, aceites, alertas e documentos versionados por fase, conforme as permissões do perfil.
+- **Navegação e chat.** Acesse Clientes e Analistas em Análises e use F11 para alternar a tela cheia. O pacote inclui os ajustes de contagem e avisos de mensagens.
+
+A rc.18 não acrescenta migrações à rc.17. Se o banco ainda não recebeu a atualização dos documentos de Implantação, confira o backup e o destino antes de executar `npm run prisma:migrate:deploy --prefix backend` na raiz do projeto. Atualize os servidores e aplicativos conectados antes de habilitar os perfis de Implantação.
+
 ## 2.1.0-rc.17 — 2026-12-23
 
 ### Dashboard e indicadores
