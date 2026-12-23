@@ -1,6 +1,21 @@
 # Central de Implantação SIMER
 
-A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Administradores e coordenadores do Suporte têm acesso pelo próprio perfil. Não exige migração de banco. Atualize os servidores e instalações que compartilham o banco antes de habilitar os novos perfis. Versões antigas não conhecem as restrições da nova área.
+A rota `/implantacao` usa o mesmo banco, tema, login e integrações do Hub. Administradores e coordenadores do Suporte têm acesso pelo próprio perfil. O módulo de documentos exige a migração `20261223120000_implementation_documents`. Atualize os servidores e instalações que compartilham o banco antes de habilitar os novos perfis. Versões antigas não conhecem as restrições da nova área.
+
+## Atualização do banco
+
+Na pasta `backend`, com as dependências da versão instaladas, confira o destino de `DATABASE_URL` e os backups. Execute `npm run prisma:migrate:deploy` uma vez por banco. O comando aplica todas as migrações pendentes. Em seguida, atualize os servidores e aplicativos conectados. Um editor antigo da carteira pode descartar os campos novos.
+
+O Hub armazena as versões dos documentos em `ImplementationDocument` no PostgreSQL. Considere o volume de anexos nos backups. Para ambientes web com proxy, ajuste o limite de envio para comportar arquivos de até 10 MB e os campos do formulário. A verificação de formato no servidor não substitui uma análise antimalware. O módulo registra envios e downloads em `AuditLog`.
+
+## Condução de um projeto
+
+1. Em **Novo projeto**, informe a organização no Movidesk. Complete o contrato, os contatos, os módulos, o escopo, os critérios de aceite e as dependências. A liderança que cria um projeto fica vinculada como líder. A administração pode alterar esse vínculo.
+2. Em **Equipe**, selecione as contas e confira os nomes no Movidesk. Em **Acompanhamento**, ajuste a data inicial, a previsão e o progresso informado pela liderança. O percentual é uma estimativa independente da quantidade de fases concluídas.
+3. Use **Salvar e anexar** para registrar o projeto e abrir os documentos. Em projetos existentes, use **Projetos → Gerenciar → Documentos**. Selecione a fase e o título. Um novo envio com o mesmo título e fase preserva as versões anteriores. Cada arquivo é salvo imediatamente. São aceitos PDF, DOCX, XLSX, PPTX, JPG e PNG. Somente administração e liderança de Implantação podem listar, enviar ou baixar arquivos.
+4. Em **Cronograma**, registre responsáveis, prazos, conclusões e decisões. Handoff, homologação e transição ao suporte exigem o nome de quem deu o aceite. Esse registro é declaratório. A evidência pode ser anexada à fase.
+5. Em **Projetos**, acompanhe os atrasos e bloqueios, abra o plano de ação e consulte os atendimentos. O cronograma acompanha todo o projeto. Os filtros de período delimitam os atendimentos e as tarefas. A planilha da reunião inclui fases, responsáveis, prazos e situação. Os arquivos, o contato e o número do contrato ficam fora da exportação automática.
+6. A administração confirma a data efetiva de go-live. Acompanhe o pós-go-live e registre a passagem para o suporte. Para marcar a etapa como **Encerrado**, é preciso concluir essa transição. O **Histórico** mantém as 100 alterações mais recentes da ficha. Projetos antigos preservam os vínculos e as datas existentes sem preenchimento retroativo de aceites.
 
 ## Ativação
 

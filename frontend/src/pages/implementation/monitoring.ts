@@ -34,12 +34,17 @@ export function health(p: Project, tickets: Ticket[], tasks: Task[], today: stri
   const critical = tickets.filter(t => t.critical).length;
   const overdue = tickets.filter(t => t.overdue).length;
   const late = commitments.filter(e => latest(e).due < today).length;
+  const openSteps = (p.journey?.steps ?? []).filter(step => !step.done && step.phase !== "Go-live" &&
+    (!p.live || step.phase === "Pós-go-live" || step.phase === "Transição ao suporte"));
+  const blockedStep = openSteps.some(step=>step.status==="Bloqueada");
+  const lateStep = openSteps.some(step=>step.due && step.due < today);
   const impediment = !!p.blocker || commitments.some(e => ["Bloqueada","Reprovada"].includes(latest(e).status));
   const near = days !== null && days <= rules.warningDays;
-  const reasons = [impediment && "Impedimento", days !== null && days < 0 && "Previsão vencida",
+  const reasons = [blockedStep && "Fase bloqueada", lateStep && "Fase em atraso", impediment && "Impedimento", days !== null && days < 0 && "Previsão vencida",
     critical && "Crítico", overdue && "Prazo vencido", blocked && "Tarefa bloqueada", late && "Compromisso vencido",
     near && days! >= 0 && (tickets.length || commitments.length || tasks.length) && "Virada próxima com pendências"].filter(Boolean) as string[];
-  const level = p.live ? "Produção" : p.pending ? "A confirmar" : p.start && p.start > today ? "Planejado" :
+  const level = p.pending ? "A confirmar" : blockedStep ? "Crítico" :
+    p.live ? (lateStep ? "Atenção" : "Produção") : p.start && p.start > today ? (lateStep ? "Atenção" : "Planejado") :
     critical || impediment || blocked || (days !== null && (days < 0 || (days <= rules.criticalDays && reasons.length))) ? "Crítico" :
     reasons.length ? "Atenção" : days === null ? "Sem previsão" : "Normal";
   return { level, reasons, days, blocked, critical, overdue, late, commitments };

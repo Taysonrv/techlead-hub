@@ -1,10 +1,12 @@
+import multer from "multer";
+import { requireDocumentAccess, documentLimit, addDocument, readDocument, listDocuments } from "../services/ImplementationDocuments";
 import { reportEndpoints } from "./report.routes";
 import { loadAnalytics, clientSnapshot } from "../services/ImplementationAnalytics";
 import { implementationSettings, saveImplementationSettings } from "../services/ImplementationSettings";
 import { implementationSearch, implementationDetail } from "../services/ImplementationLookup";
 import { Router, type Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { implementationView, savePortfolio } from "../services/ImplementationService";
+import { implementationView, savePortfolio, saveProject } from "../services/ImplementationService";
 import { implementationAlerts } from "../services/ImplementationAlertService";
 import { NotificationController } from "../controllers/NotificationController";
 import { monitoring, savePlan } from "../services/ImplementationPlan";
@@ -16,6 +18,29 @@ function failure(res: Response, error: unknown) {
   const e = error as {statusCode?: number; message?: string};
   return res.status(e.statusCode ?? 500).json({ message: e.statusCode ? e.message : "Não foi possível consultar ou salvar a carteira." });
 }
+const uploadDocument = multer({ storage: multer.memoryStorage(), limits: {
+  files: 1, fileSize: documentLimit, fields: 2, fieldSize: 512, parts: 4,
+} }).single("file");
+implementationRoutes.use("/documents", (req: AuthenticatedRequest, res, next) => {
+  res.set("Cache-Control", "private, no-store");
+  try { requireDocumentAccess(req.auth); next(); } catch (e) { failure(res,e); }
+});
+implementationRoutes.get("/documents", async (req: AuthenticatedRequest, res) => {
+  try { res.json(await listDocuments(req.auth!, req.query.client)); } catch (e) { failure(res,e); }
+});
+implementationRoutes.post("/documents", (req: AuthenticatedRequest, res) => {
+  uploadDocument(req, res, async error => {
+    if (error) return res.status(400).json({message: "Envie um único arquivo de até 10 MB e confira os campos."});
+    try { res.status(201).json(await addDocument(req.auth!, req.query.client, req.body, req.file)); }
+    catch (e) { failure(res,e); }
+  });
+});
+implementationRoutes.get("/documents/:id", async (req: AuthenticatedRequest, res) => {
+  try {
+    const file = await readDocument(req.auth!, req.query.client, String(req.params.id));
+    res.set("X-Content-Type-Options", "nosniff").attachment(file.filename).type(file.mime).send(Buffer.from(file.data));
+  } catch (e) { failure(res,e); }
+});
 implementationRoutes.get("/analytics/:phase/clients", async (req: AuthenticatedRequest,res)=>{
   try {
     const data=await loadAnalytics(req.auth!,String(req.params.phase),"clients");
@@ -78,6 +103,10 @@ implementationRoutes.put("/notifications/preferences", notifications.savePrefere
 implementationRoutes.get("/", async (req: AuthenticatedRequest, res) => {
   try { res.set("Cache-Control", "no-store").json(await implementationView(req.auth!)); }
   catch (e) { failure(res, e); }
+});
+implementationRoutes.put("/project", async (req: AuthenticatedRequest, res) => {
+  try { res.set("Cache-Control","no-store").json(await saveProject(req.auth!,req.body)); }
+  catch (e) { failure(res,e); }
 });
 implementationRoutes.put("/", async (req: AuthenticatedRequest, res) => {
   try { await savePortfolio(req.auth!, req.body); res.sendStatus(204); }

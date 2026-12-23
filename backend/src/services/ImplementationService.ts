@@ -32,13 +32,34 @@ const eligibleConsultant = (m: Awaited<ReturnType<typeof members>>[number]) =>
 export const eligibleLead = (user: Awaited<ReturnType<typeof members>>[number]) => user.role !== "ADMIN"
   && Array.isArray(user.permissions) && user.permissions.includes("implementation-lead") && !user.permissions.includes("implementation-consultant");
 
+export async function saveProject(user: Access, input: { revision: string; create: boolean; project: Portfolio["projects"][number] }) {
+  const admin = user.role === "ADMIN";
+  if (!admin && (!user.permissions?.includes("implementation-lead") || user.permissions.includes("implementation-consultant")))
+    reject("Acesso somente para leitura.", 403);
+  if (typeof input?.project?.client !== "string" || typeof input.create !== "boolean") reject("Projeto inválido.");
+  const { config, row } = await readPortfolio();
+  if (input.revision !== config.revision) reject("A carteira mudou. Reabra o projeto antes de salvar.", 409);
+  const client = input.project.client.trim();
+  const exists = config.projects.some(p => p.client === client);
+  if (input.create === exists) reject(exists ? "Este projeto já existe." : "Projeto indisponível.",409);
+  const projects = input.create ? [...config.projects, input.project] :
+    config.projects.map(p => p.client === client ? input.project : p);
+  const all = await members();
+  const next = editPortfolio(config, { revision: input.revision, teams: config.teams, projects },
+    admin, all.map(m => m.id), new Date(), all.filter(eligibleConsultant).map(m => m.id), user.userId);
+  const project = next.projects.find(p => p.client === client)!;
+  if (input.create && !admin) project.lead = user.userId;
+  await commitPortfolio(user, { config, row }, next, all, undefined, false);
+  return { revision: next.revision, project };
+}
+
 export async function savePortfolio(user: Access, input: Portfolio & { enableLead?: {id:number; version:string} }) {
   const admin = user.role === "ADMIN";
-  if (!admin && !user.permissions?.includes("implementation-lead")) reject("Acesso somente para leitura.", 403);
+  if (!admin && (!user.permissions?.includes("implementation-lead") || user.permissions.includes("implementation-consultant"))) reject("Acesso somente para leitura.", 403);
   const { config, row } = await readPortfolio();
   const all = await members();
   const assignable = all.filter(eligibleConsultant).map(m => m.id);
-  const next = editPortfolio(config, input, admin, all.map(m => m.id), new Date(), assignable);
+  const next = editPortfolio(config, input, admin, all.map(m => m.id), new Date(), assignable, user.userId);
   return commitPortfolio(user, {config,row}, next, all, input.enableLead, admin && input.recipientId !== undefined);
 }
 

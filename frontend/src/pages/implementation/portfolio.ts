@@ -1,6 +1,8 @@
+import type { Journey } from "./journey";
 import type { Monitoring } from "./monitoring";
 import type { Allocation } from "./goLive";
 export type Project = {
+  journey?: Journey;
   consultantNames?: string[];
   pending?: boolean; productionOnly?: boolean;
   client: string; lead: number | null; consultants: number[]; start: string; forecast: string;

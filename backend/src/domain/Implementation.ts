@@ -1,3 +1,4 @@
+import { checkedJourney, type Journey } from "./ProjectJourney";
 import { randomUUID } from "node:crypto";
 import { coordinationDateBoundary, coordinationDayKey } from "./CoordinationPeriod";
 import { COMAG_PRODUCTION_START, COOPERMUTUM, DEX_SEEDS, PRODUCTION_CLIENTS, IMPLEMENTATION_CLIENTS, resolveSimerClient } from "./OperationalScope";
@@ -25,8 +26,9 @@ export function validProfile(p: string[]) {
   if (!profiles.length) return !p.includes(extras[0]!);
   return profiles.length === 1 && p.every(key => roles.includes(key) || extras.includes(key));
 }
-export const stages = ["Não informada", "Planejamento", "Parametrização", "Treinamento", "Homologação", "Virada", "Acompanhamento"];
+export const stages = ["Não informada", "Contrato", "Handoff", "Kickoff", "Planejamento", "Levantamento", "Parametrização", "Migração de dados", "Treinamento", "Homologação", "Virada", "Acompanhamento", "Transição ao suporte", "Encerrado"];
 export type Project = {
+  journey?: Journey;
   consultantNames?: string[];
   forecastChange?: { at: string; previous: string }; pending?: boolean; productionOnly?: boolean;
   client: string; lead: number | null; consultants: number[]; start: string; forecast: string;
@@ -136,8 +138,12 @@ function cleanSchedule(rows: GoLive[], projects: Project[]) {
 }
 
 export function visiblePortfolio(config: Portfolio, user: Access): Portfolio {
-  const projects = visibleProjects(config, user);
   const full = fullPortfolio(user);
+  const projects = visibleProjects(config, user).map(project => {
+    if (full) return project;
+    const { journey: _private, ...operational } = project;
+    return operational;
+  });
   const schedule = (config.schedule ?? []).filter(row => full ||
     (row.produto === "SIMER" && projects.some(p => p.client === row.vinculo)));
   const { roster, recipientId, alertsSince, alertTopics, ...publicConfig } = config;
@@ -185,7 +191,7 @@ export function editSettings(config: Portfolio, input: SettingsInput, now = new 
   return { ...config, revision: randomUUID(), teams, roster, alertTopics, recipientId, alertsSince };
 }
 
-export function editPortfolio(previous: Portfolio, input: Portfolio, admin: boolean, users: number[], now = new Date(), assignable?: number[]): Portfolio {
+export function editPortfolio(previous: Portfolio, input: Portfolio, admin: boolean, users: number[], now = new Date(), assignable?: number[], actor = 0): Portfolio {
   if (input?.revision !== previous.revision) reject("A carteira mudou. Atualize a página antes de salvar.", 409);
   if (!Array.isArray(input.projects) || input.projects.length > 100 || !Array.isArray(input.teams) || input.teams.length > 80)
     reject("Confira a lista de projetos e equipes.");
@@ -216,11 +222,25 @@ export function editPortfolio(previous: Portfolio, input: Portfolio, admin: bool
     if (![start, forecast, live].every(v => v === "" || (typeof v === "string" && coordinationDateBoundary(v)))
       || (start && ((forecast && forecast < start) || (live && live < start))) || live > coordinationDayKey(now)
       || (client === comagClient && live !== prior?.live)) reject("Confira as datas. A entrada efetiva não pode ser futura e a virada da COMAG é fixa.");
+    if (stage === "Encerrado" && !live) reject("Registre a entrada efetiva antes de encerrar o projeto.");
     if (!stages.includes(stage) || (progress !== null && (!Number.isInteger(progress) || progress < 0 || progress > 100)))
       reject("Confira a etapa e o percentual de conclusão.");
     const pending = admin && typeof raw.pending === "boolean" ? raw.pending : prior?.pending;
     const forecastChange = prior && prior.forecast !== forecast ? { at: now.toISOString(), previous: prior.forecast } : prior?.forecastChange;
-    return { ...(consultantNames.length ? { consultantNames } : {}), ...(forecastChange ? { forecastChange } : {}), ...(pending === undefined ? {} : { pending: !live && pending }), client, lead, consultants: [...new Set(consultants)], start, forecast, live, stage, progress,
+    const changes: string[] = [];
+    if (prior) {
+      if (prior.stage !== stage) changes.push("Etapa · " + stage);
+      if (prior.progress !== progress) changes.push("Progresso · " + (progress === null ? "Sem estimativa" : progress + "%"));
+      if (prior.start !== start) changes.push("Data de início");
+      if (prior.lead !== lead || JSON.stringify(prior.consultants) !== JSON.stringify(consultants) ||
+          JSON.stringify(prior.consultantNames ?? []) !== JSON.stringify(consultantNames)) changes.push("Equipe do projeto");
+      if (prior.notes !== clean(raw.notes, 1500) || prior.blocker !== clean(raw.blocker, 500)) changes.push("Impedimentos e próximos passos");
+    }
+    const details = raw.journey ?? prior?.journey;
+    const journey = details ? checkedJourney(details, prior?.journey, { start, forecast, live }, now, actor, changes) : undefined;
+    if (stage === "Encerrado" && !journey?.steps.some(s => s.phase === "Transição ao suporte" && s.done))
+      reject("A transição ao suporte precisa ser concluída antes do encerramento.");
+    return { ...(journey ? {journey} : {}), ...(consultantNames.length ? { consultantNames } : {}), ...(forecastChange ? { forecastChange } : {}), ...(pending === undefined ? {} : { pending: !live && pending }), client, lead, consultants: [...new Set(consultants)], start, forecast, live, stage, progress,
       blocker: clean(raw.blocker, 500), notes: clean(raw.notes, 1500) };
   });
   if (previous.projects.some(p => !projects.some(item => item.client === p.client))) reject("Projetos históricos devem ser preservados.");

@@ -5,6 +5,10 @@ type Cell = string | number | null;
 export type Sheet = { name:string; headers:string[]; rows: Cell[][] };
 export function meetingSheets(data: Data, filter: Filter, view: View, report: Report): Sheet[] {
   const taskRows = view.tasks.map(t => [short(t.client),t.id,t.type,t.state,taskStage(t,report.selected),t.owner,t.version,t.linked.join(", ")]);
+  const schedule = report.projects.flatMap(({p}) => (p.journey?.steps ?? []).map(s => [
+    short(p.client), s.phase, s.owner || "A definir", formatDate(s.due), formatDate(s.done), s.status,
+    !s.done && s.due && s.due < data.today ? "Em atraso" : "",
+  ]));
   return [
     { name:"Resumo", headers:["Carteira","Visão","Período","Aberturas","Soluções","Saldo","Em aberto","Críticos","Vencidos"],
       rows:[[filter.phase==="implementation" ? "Implantação":"Produção",filter.scope,formatDate(filter.from)+" a "+formatDate(filter.to),view.opened.length,view.solved.length,
@@ -12,6 +16,7 @@ export function meetingSheets(data: Data, filter: Filter, view: View, report: Re
     { name:"Comparativo",headers:["Janela até "+formatDate(filter.to),"Aberturas","Soluções","Saldo"],rows:report.weekly.map(w=>[formatDate(w.from)+" a "+formatDate(w.to),w.opened,w.solved,w.balance]) },
     { name:"Projetos",headers:["Projeto","Situação","Virada","Abertos","Bloqueios","Riscos","Impedimento","Próximos passos"],
       rows:report.projects.map(r=>[short(r.p.client),r.level,formatDate(r.p.live||r.p.forecast),r.rows.length,r.blocked,r.reasons.join(", "),r.p.blocker,r.p.notes]) },
+    ...(schedule.length ? [{ name:"Cronograma", headers:["Projeto","Fase","Responsável","Previsão","Conclusão","Situação","Prazo"], rows:schedule }] : []),
     { name:"Compromissos",headers:["Projeto","Ação ou evidência","Responsável","Prazo","Situação","Ticket","Tarefa","Versão"],
       rows:report.selected.map(e=>[short(e.client),latest(e).title,latest(e).owner,formatDate(latest(e).due),latest(e).status,e.ticket,e.task,e.version]) },
     { name:"Entregas",headers:["Projeto","Tarefa","Tipo","Azure","Etapa","Responsável","Versão","Tickets"],rows:taskRows },

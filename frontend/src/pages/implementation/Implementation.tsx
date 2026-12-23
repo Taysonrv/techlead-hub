@@ -1,7 +1,8 @@
+import { ProjectCards } from "./ProjectCards";
 import { ContentState } from "../../components/ContentState";
 import { canConfigureImplementation } from "../../utils/routineAccess";
 import { Link, useLocation } from "react-router-dom";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Chip, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
 import { BarChartRounded, DownloadOutlined, FolderOpenRounded, GroupsOutlined, AccessTimeRounded, CheckCircleOutlineRounded, SpeedRounded, ConfirmationNumberOutlined, WarningAmberRounded } from "@mui/icons-material";
 import { KpiCard } from "../../components/KpiCard";
@@ -94,7 +95,7 @@ export default function Implementation() {
   if (error) return <ContentState kind="error" title="Central de Implantação" description={error} onRetry={refresh} />;
   if (!data || loadedKey !== location.key) return <ContentState kind="loading" title="Carregando projetos" minHeight={360} />;
   return <Workspace key={user.id+":"+location.key} data={data} busy={loading} refresh={refresh} offline={offline} user={user.id}
-    canConfigure={canConfigureImplementation(user)} admin={user.role === "ADMIN"} canEdit={user.role === "ADMIN" || !!user.permissions?.includes("implementation-lead")} />;
+    canConfigure={canConfigureImplementation(user)} admin={user.role === "ADMIN"} canEdit={user.role === "ADMIN" || (!!user.permissions?.includes("implementation-lead") && !user.permissions.includes("implementation-consultant"))} />;
 }
 
 function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, canEdit }: {
@@ -103,10 +104,19 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
   const location = useLocation();
   const initial = { includePrevious:false, creator: 0, client: "", person: 0, scope: scopes[0], phase: "implementation", from: data.today.slice(0, 8) + "01", to: data.today };
   const [filters, setFilters] = useState<Filter>(initial);
+  const previousDay = useRef(data.today);
+  useEffect(() => {
+    const prior=previousDay.current;
+    previousDay.current=data.today;
+    if (prior===data.today) return;
+    setFilters(current=>current.to===prior && current.from===prior.slice(0,8)+"01"
+      ? {...current,from:data.today.slice(0,8)+"01",to:data.today} : current);
+  },[data.today]);
   const [tab, setTab] = useState(location.hash.startsWith("#section-")?5:0);
   useEffect(()=>{
     if(location.hash.startsWith("#section-")){
-      const id=decodeURIComponent(location.hash.slice(1));
+      let id: string;
+      try { id=decodeURIComponent(location.hash.slice(1)); } catch { return; }
       requestAnimationFrame(()=>document.getElementById(id)?.scrollIntoView({block:"center"}));
     }
   },[location.hash]);
@@ -247,6 +257,10 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
       ["SIMER", filters.phase === "production" ? "Pós-virada" : "Implantação", filters.scope, filters.from, filters.to, "Consulta", data.asOf],
       ["Projeto", "Etapa", "Líder", "Consultores", "Previsão", "Virada", "Progresso (%)", "Alertas"],
       ...summaries.map(({ p, reasons }) => [p.client, p.stage, p.lead && names([p.lead]), users.filter(m=>p.consultants.includes(m.id)||m.rosterProjects?.includes(p.client)).map(m=>m.name).join(", "), p.forecast, p.live, p.progress, reasons.join(", ")]),
+      ...(tab===10 && summaries.some(s=>s.p.journey) ? [
+        [], ["Projeto", "Fase", "Responsável", "Data prevista", "Conclusão", "Situação"],
+        ...summaries.flatMap(({p})=>(p.journey?.steps ?? []).map(s=>[p.client,s.phase,s.owner,s.due,s.done,s.status])),
+      ] : []),
       [], ["Categoria", ...matrix.statuses, "Total"],
       ...matrix.rows.map(r => [r.category, ...r.cells, r.total]),
       ["Total", ...matrix.totals, matrix.total],
@@ -260,8 +274,8 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
     ];
     saveCsv(csv(lines), "implantacao-simer");
   }
-  const projectTable = (onlyRisk: boolean) => <GridTable labels={["Projeto", "Etapa", "Previsão / virada", "Progresso", "Abertos", "Tasks ativas", "Situação", "Projeto e equipe"]}
-    rows={(onlyRisk ? flagged : summaries).map(({ p, rows: pending, pending: items, atRisk, reasons }) => ({ id: p.client, cells: [
+  const riskTable = () => <GridTable labels={["Projeto", "Etapa", "Previsão / virada", "Progresso", "Abertos", "Tasks ativas", "Situação", "Projeto e equipe"]}
+    rows={flagged.map(({ p, rows: pending, pending: items, atRisk, reasons }) => ({ id: p.client, cells: [
       <Button key="client" size="small" sx={{ textAlign: "left", whiteSpace: "normal", minWidth: 110, maxWidth: 230, justifyContent: "start", overflowWrap: "anywhere" }} title={p.client} onClick={() => inspect("Todos", { client: p.client })}>{short(p.client)}</Button>,
       p.live ? "Produção" : p.stage, formatDate(p.live || p.forecast),
       p.progress === null ? "—" : <Stack key="progress" direction="row" spacing={1} sx={{ alignItems: "center" }}>
@@ -295,7 +309,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
   ];
   return <Stack sx={{ minWidth: 0, width: "100%", gap: 1.75, containerType: "inline-size", "& > :first-of-type": { mb: 0 } }}>
     <ImplementationHeader localAuthor={tab===1||adjustmentsOnly} {...{ filters, options, people, data, canConfigure, canEdit, busy, valid, update, refresh, download }}
-      reset={() => update(initial)} edit={action=>{if(action==="new"){update({...initial,from:filters.from,to:filters.to});setTab(10);}setEditor(action);}} />
+      reset={() => update(initial)} edit={action=>{if(action==="new"){update(valid?{...initial,from:filters.from,to:filters.to}:initial);setTab(10);}setEditor(action);}} />
     <SourceHealth data={data} offline={offline} />
     {data.receivesAlerts===false && tab===10 && <Alert severity="info">Sua conta não recebe os avisos exclusivos. Confira o destinatário em Configurações → Central de Implantação.</Alert>}
     {busy && <LinearProgress />}
@@ -336,9 +350,13 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
           ] : []} />
         </ExecutiveSection>
       </>}
-      {tab===10 && <ExecutiveSection compact title="Carteira de projetos" subtitle={canEdit?"Selecione um cliente para consultar atendimentos ou edite o projeto para alterar a equipe e os marcos.":"Selecione o cliente para consultar os atendimentos."} icon={<FolderOpenRounded />} action={<Chip size="small" label={summaries.length} />}>
-          {!tickets.length && <Alert severity="info" sx={{ mb: 1 }}>Nenhum atendimento encontrado. Confira o período, os vínculos e a sincronização do Movidesk.</Alert>}
-          {projectTable(false)}
+      {tab===10 && <ExecutiveSection compact title="Carteira de projetos" icon={<FolderOpenRounded />}
+        subtitle="O cronograma acompanha o projeto inteiro. Os atendimentos e as tarefas seguem os filtros acima."
+        action={<Chip size="small" label={summaries.length+" projetos"} />}>
+        <ProjectCards projects={summaries} today={today} canEdit={canEdit} canView={canConfigure}
+          plan={data.monitoring?.plan ? client=>{update({client});setTab(7);} : undefined}
+          stabilize={data.production ? client=>{update({client,phase:"production",person:0,creator:0});setTab(9);} : undefined}
+          edit={setEditor} explore={explore} inspect={client=>inspect("Em aberto",{client})} name={id=>names([id])}/>
       </ExecutiveSection>}
       {adjustmentsOnly && <KpiGrid sx={metrics}>
         {[
@@ -429,7 +447,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
         action={<Chip size="small" label={flagged.length} color={flagged.length ? "warning" : "default"} />}
         subtitle="Alertas de prazo, chamados críticos, impedimentos e tarefas bloqueadas.">
         <Stack spacing={1.5}>
-          {projectTable(true)}
+          {riskTable()}
         <Box sx={row}>{["Críticos", "Vencidos", "Dados incompletos"].map(k => <Button variant="outlined" key={k} onClick={() => inspect(k)}>{k} · {tickets.filter(groups[k]).length}</Button>)}</Box>
         <Typography variant="body2">Verificamos responsável e categoria. Nos finalizados, verificamos também causa e data de solução.</Typography>
         {tasks.filter(t => t.blocked).map(t => <Alert severity="warning" key={t.client+":"+t.id} action={<Button onClick={() => openRecord(t)}>Abrir</Button>}>Tarefa bloqueada · #{t.id} · {t.title}</Alert>)}
@@ -453,7 +471,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
         {panel}
       </Stack>}
     </>}
-    {draft && <ProjectEditor config={draft.data.config} users={draft.data.users.filter(u => u.id > 0)} selected={draft.editor} admin={admin} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); }} />}
+    {draft && <ProjectEditor initialRevision={draft.data.config.revision} users={draft.data.users.filter(u => u.id > 0)} selected={draft.editor} admin={admin} today={today} canEdit={canEdit} close={() => setEditor(null)} saved={refresh} />}
     {batch && <SelectionDrawer title={batch.title} visible={!record}
       showTable={items=>{
         if (!items.length) return;

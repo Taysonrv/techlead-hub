@@ -1146,3 +1146,21 @@ model LeadershipOkrEvidence {
   @@index([deliverable, status])
   @@index([dueDate])
 }
+
+// Cada envio é imutável. A carteira preserva o nome canônico dos projetos.
+model ImplementationDocument {
+  id         String   @id @default(uuid())
+  client     String
+  phase      String
+  title      String
+  version    Int
+  filename   String
+  mime       String
+  size       Int
+  data       Bytes
+  uploadedBy Int
+  createdAt  DateTime @default(now())
+
+  @@unique([client, phase, title, version])
+  @@index([client, createdAt])
+}
