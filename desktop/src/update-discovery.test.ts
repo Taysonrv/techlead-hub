@@ -45,3 +45,19 @@ test("instalação estável ignora prereleases", () => {
   assert.equal(result?.release.tag_name, "v2.0.1");
   assert.equal(result?.channel, "latest");
 });
+
+test("a rc.17 só recebe a rc.18 publicada com o manifesto beta", () => {
+  const installed = "2.1.0-rc.17";
+  const current = { tag_name: "v" + installed, draft: false, prerelease: true, assets: [{ name: "beta.yml" }] };
+  const next = { ...current, tag_name: "v2.1.0-rc.18" };
+
+  assert.equal(findBestUpdateRelease([current], installed), null);
+  assert.equal(findBestUpdateRelease([current, { ...next, draft: true }], installed), null);
+  assert.equal(findBestUpdateRelease([current, { ...next, assets: [] }], installed), null);
+  assert.deepEqual(findBestUpdateRelease([current, next], installed), {
+    release: next,
+    manifestName: "beta.yml",
+    channel: "beta",
+  });
+  assert.equal(findBestUpdateRelease([current, next], "2.1.0-rc.18"), null);
+});
