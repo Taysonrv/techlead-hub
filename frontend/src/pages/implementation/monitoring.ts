@@ -5,13 +5,14 @@ export type Entry = {
   id: string; kind: "action" | "delivery"; client: string; ticket: number | null; task: number | null;
   version: string; changes: Change[];
 };
-export type Rules = { idleHours: number; slaHours: number; criticalDays: number; warningDays: number; staleMinutes: number };
-export type Monitoring = { today?:string; portfolioRevision?:string; movidesk: string | null; azure: string | null; plan: { revision: string; rules: Rules; entries: Entry[] } | null };
+export type Rules = { idleHours: number; slaHours: number; criticalDays: number; warningDays: number; staleMinutes: number; impactWeight:number; dependencyWeight:number; deadlineWeight:number; criticalScore:number };
+export type Readiness={client:string;checked:string[];by:number;at:string};
+export type Monitoring = { asOf?:string; issues?: {source:string;at:string;errors:number|null}[]; today?:string; portfolioRevision?:string; movidesk: string | null; azure: string | null; plan: { readiness?:Readiness[]; revision: string; rules: Rules; entries: Entry[] } | null };
 export type View = ReturnType<typeof selectPortfolio>;
 export const latest = (e: Entry) => e.changes[e.changes.length - 1];
 export const pending = (e: Entry) => !["Concluída","Cancelada","Validada pelo cliente"].includes(latest(e).status);
 export const dayDiff = (later: string, earlier: string) => Math.round((Date.parse(later)-Date.parse(earlier))/86400000);
-export const defaultRules: Rules = { idleHours: 48, slaHours: 4, criticalDays: 3, warningDays: 15, staleMinutes: 120 };
+export const defaultRules: Rules = { idleHours: 48, slaHours: 4, criticalDays: 3, warningDays: 15, staleMinutes: 120, impactWeight:4, dependencyWeight:1, deadlineWeight:2, criticalScore:4 };
 export const getEntry = (entries: Entry[], t: Task) => entries.find(e =>
   e.kind === "delivery" && e.client === t.client && e.task === t.id && e.version === t.version);
 export const taskStage = (t: Task, entries: Entry[]) => {
@@ -25,7 +26,7 @@ export const taskStage = (t: Task, entries: Entry[]) => {
   if (/homologa|qualidade|teste/.test(state)) return "Qualidade / homologação";
   return state ? "Desenvolvimento" : "Sem status";
 };
-export function health(p: Project, tickets: Ticket[], tasks: Task[], today: string, entries: Entry[], rules: Rules) {
+export function health(p: Project, tickets: Ticket[], tasks: Task[], today: string, entries: Entry[], rules: Rules, asOf?:string) {
   tickets = tickets.filter(t => t.open);
   tasks = tasks.filter(t => t.active);
   const days = p.forecast && !p.live && !p.pending && (!p.start || p.start <= today) ? dayDiff(p.forecast,today) : null;
@@ -40,14 +41,26 @@ export function health(p: Project, tickets: Ticket[], tasks: Task[], today: stri
   const lateStep = openSteps.some(step=>step.due && step.due < today);
   const impediment = !!p.blocker || commitments.some(e => ["Bloqueada","Reprovada"].includes(latest(e).status));
   const near = days !== null && days <= rules.warningDays;
-  const reasons = [blockedStep && "Fase bloqueada", lateStep && "Fase em atraso", impediment && "Impedimento", days !== null && days < 0 && "Previsão vencida",
+  const sla = tasks.filter(t=>t.signal?.sla && (asOf ? Date.parse(t.signal.sla)<Date.parse(asOf) : t.signal.sla.slice(0,10)<today)).length;
+  const promises = tasks.filter(t=>t.signal?.promise && t.signal.promise<today).length;
+  const agreed = tasks.filter(t=>t.signal?.agreed && t.signal.agreed<today).length;
+  const waiting = tasks.filter(t=>t.signal?.lastContact?.kind==="request").length;
+  const customer = commitments.filter(e=>/cliente/i.test(latest(e).owner)).length;
+  const dependencies = tasks.filter(t=>!t.blocked && t.signal?.requested).length;
+  const score=(critical+blocked+Number(blockedStep)+Number(impediment))*rules.impactWeight
+    + (overdue+sla+promises+agreed+late+Number(lateStep))*rules.deadlineWeight
+    + (customer+waiting+dependencies)*rules.dependencyWeight;
+  const count=(n:number,one:string,many:string)=>n && n+" "+(n===1?one:many);
+  const reasons = [count(sla,"SLA de tarefa vencido","SLAs de tarefas vencidos"),count(promises,"promessa vencida","promessas vencidas"),
+    count(agreed,"prazo combinado vencido","prazos combinados vencidos"),waiting && (waiting+" sem retorno do Desenvolvimento"),
+    count(customer,"pendência do cliente","pendências do cliente"), count(dependencies,"prioridade solicitada","prioridades solicitadas"),blockedStep && "Fase bloqueada", lateStep && "Fase em atraso", impediment && "Impedimento", days !== null && days < 0 && "Previsão vencida",
     critical && "Crítico", overdue && "Prazo vencido", blocked && "Tarefa bloqueada", late && "Compromisso vencido",
     near && days! >= 0 && (tickets.length || commitments.length || tasks.length) && "Virada próxima com pendências"].filter(Boolean) as string[];
   const level = p.pending ? "A confirmar" : blockedStep ? "Crítico" :
     p.live ? (lateStep ? "Atenção" : "Produção") : p.start && p.start > today ? (lateStep ? "Atenção" : "Planejado") :
-    critical || impediment || blocked || (days !== null && (days < 0 || (days <= rules.criticalDays && reasons.length))) ? "Crítico" :
+    score>=rules.criticalScore || (days !== null && (days < 0 || (days <= rules.criticalDays && reasons.length))) ? "Crítico" :
     reasons.length ? "Atenção" : days === null ? "Sem previsão" : "Normal";
-  return { level, reasons, days, blocked, critical, overdue, late, commitments };
+  return { score, level, reasons, days, blocked, critical, overdue, late, commitments };
 }
 export function weekly(tickets: Ticket[], today: string,from="") {
   return [0,7].map(start => {
@@ -61,7 +74,7 @@ export function weekly(tickets: Ticket[], today: string,from="") {
 }
 export function monitor(data: Data, view: View, filter: Filter) {
   const entries = data.monitoring?.plan?.entries ?? [];
-  const rules = data.monitoring?.plan?.rules ?? defaultRules;
+  const rules = {...defaultRules,...data.monitoring?.plan?.rules};
   const now = Date.parse(data.asOf);
   const idle = view.backlog.filter(t => !t.paused && t.lastMovement && now-Date.parse(t.lastMovement) >= rules.idleHours*3600000);
   const due = view.backlog.filter(t => !t.paused && t.due && Date.parse(t.due)>now && Date.parse(t.due)-now <= rules.slaHours*3600000);
@@ -74,7 +87,7 @@ export function monitor(data: Data, view: View, filter: Filter) {
     sectors.set(sector,(sectors.get(sector) ?? 0)+1);
   }
   const reopened = view.matching.filter(t => t.reopened && t.reopened >= filter.from && t.reopened <= filter.to);
-  const projects = view.summaries.map(s => ({ ...s, ...health(s.p,s.rows,s.pending,data.today,entries,rules),
+  const projects = view.summaries.map(s => ({ ...s, ...health(s.p,s.rows,s.pending,data.today,entries,rules,data.asOf),
     team: data.users.filter(u=>s.p.consultants.includes(u.id) || u.rosterProjects?.includes(s.p.client)).map(u=>u.name),
     projectTasks: view.tasks.filter(t => t.client === s.p.client) }));
   const selected = filter.phase === "production" ? [] : entries.filter(e => projects.some(s => s.p.client === e.client));

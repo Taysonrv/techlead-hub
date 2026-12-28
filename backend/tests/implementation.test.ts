@@ -884,3 +884,55 @@ test("e-mail diferencia homônimos, sem crédito por e-mail duplicado ou conflit
   assert.equal(index.resolve("Ana",null),null);
   assert.equal(authorIndex([...people,{...people[1]!,id:4}]).resolve("Ana Lima","ana2@example.test"),null);
 });
+
+test("prontidão exige projeto ativo, liderança, itens conhecidos e revisão atual",async()=>{
+  const {changePlan,defaults}=await import("../src/services/ImplementationPlan");
+  const config=setup();
+  const p=config.projects[0]!;
+  p.live="";p.pending=false;
+  const view={config} as Awaited<ReturnType<typeof implementationView>>;
+  const start={revision:"0",rules:defaults,entries:[]};
+  const input={kind:"readiness",client:p.client,checked:["approval","approval"],revision:"0",portfolioRevision:config.revision,by:121};
+  assert.throws(()=>changePlan(start,consultant,input,view),/liderança/);
+  assert.throws(()=>changePlan(start,lead,{...input,checked:["hack"]},view),/Checklist/);
+  const next=changePlan(start,lead,input,view,now);
+  assert.deepEqual(next.readiness,[{client:p.client,checked:["approval"],by:lead.userId,at:now.toISOString()}]);
+  assert.throws(()=>changePlan(next,lead,input,view),/mudou/);
+  p.live="2026-12-14";
+  assert.throws(()=>changePlan(start,lead,input,view),/indisponível/);
+});
+
+test("cobrança valida a data civil, tipo e limites, mantendo o autor autenticado",async()=>{
+  const {contactEntry}=await import("../src/services/ImplementationOperations");
+  const input={kind:"request",note:" Retorno ",impact:" Atraso ",next:"2026-12-28",by:444};
+  assert.deepEqual(contactEntry(input,lead.userId,now),{...input,note:"Retorno",impact:"Atraso",at:now.toISOString(),by:lead.userId});
+  for(const patch of [{next:"2026-02-29"},{kind:"auto"},{note:" "},{impact:"x".repeat(401)}]){
+    assert.throws(()=>contactEntry({...input,...patch},lead.userId,now));
+  }
+  assert.equal(contactEntry({...input,kind:"reply",next:null},lead.userId,now).next,null);
+});
+
+test("prazos e cobranças são lidos em lote e separados por tarefa, cliente e fase",async t=>{
+  const {taskSignals,contactKey,deadlineKey}=await import("../src/services/ImplementationOperations");
+  const base={kind:"task" as const,client:"A",phase:"implementation",id:70};
+  const due=deadlineKey(base);
+  const stored=mock(t,prisma.systemSetting,"findMany",[
+    {key:due,value:JSON.stringify({promise:"2026-12-22"})},
+    {key:contactKey(base),value:JSON.stringify({entries:[{kind:"request",at:"2026-12-21"},{kind:"reply",at:"2026-12-22"}]})}
+  ]);
+  mock(t,prisma.auditLog,"findMany",[
+    {entityId:due,createdAt:now,userId:7,metadata:{before:{promise:"2026-12-20"},after:{promise:"2026-12-22"}}}
+  ]);
+  const view={tasks:[base,{...base,phase:"production"}],tickets:[
+    {...base,taskLinks:[{id:70,source:"Azure DevOps"}]},
+    {...base,client:"B",taskLinks:[{id:70,source:"Movidesk"}]},
+  ]};
+  const rows=await taskSignals(view,[{id:70,slaLimit:now,azureChangedAt:now}]);
+  assert.equal(stored.mock.callCount(),1);
+  assert.equal(rows.length,3);
+  assert.equal(rows[0]?.history[0]?.before,"2026-12-20");
+  assert.equal(rows[0]?.lastRequest,"2026-12-21");
+  assert.equal(rows[0]?.lastContact?.kind,"reply");
+  assert.equal(rows[2]?.sla,null);
+  for(const r of rows.slice(1))assert.deepEqual([r.lastContact,r.promise,r.history],[null,null,[]]);
+});

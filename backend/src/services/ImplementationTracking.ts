@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { prisma } from "../database/prisma";
 import { canBrowseImplementation, reject, scoped, visiblePortfolio, type Access } from "../domain/Implementation";
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
@@ -6,7 +6,7 @@ import { portfolioData, readPortfolio } from "./ImplementationService";
 import { saveOperation } from "./ImplementationStorage";
 import type { AppNotification } from "./NotificationService";
 
-type Target = { kind:"task"|"ticket"; id:number; client:string; phase:string };
+import { identifier, deadlineKey, contactKey, contactLog, contactEntry, type Target } from "./ImplementationOperations";
 type Commitment = { requested:boolean; promise:string|null; agreed:string|null; revision:string|null };
 type RecordState = Target & {
   taskIds?: number[];
@@ -14,8 +14,6 @@ type RecordState = Target & {
   interaction?:string|null; sla:Date|null; version:string|null; commitment:Commitment;
 };
 const empty:Commitment = {requested:false,promise:null,agreed:null,revision:null};
-const identifier = (t:Target) => createHash("sha256").update(JSON.stringify([t.kind,t.id,t.client,t.phase])).digest("hex");
-const deadlineKey = (t:Target) => "implementation.due."+identifier(t);
 const prefix = (user:Access) => "implementation.follow."+user.userId+".";
 const path = (t:Target)=>"/implantacao?cliente="+encodeURIComponent(t.client)+"&fase="+t.phase+"&"+t.kind+"="+t.id;
 
@@ -71,7 +69,7 @@ export function linkedDeadlines(ticket: Target & {taskIds?: number[]}, find: (ta
   });
 }
 
-export async function tracking(user:Access,input:Target,action:"read"|"save"|"follow"){
+export async function tracking(user:Access,input:Target,action:"read"|"save"|"follow"|"contact"){
   if(!input || !Number.isSafeInteger(Number(input.id)) || Number(input.id)<=0 || typeof input.client!=="string" ||
     typeof input.phase!=="string" || !["ticket","task"].includes(input.kind)) reject("Registro inválido.");
   const key = identifier({...input,id:Number(input.id)});
@@ -85,9 +83,21 @@ export async function tracking(user:Access,input:Target,action:"read"|"save"|"fo
   const {map,raw} = await records(user);
   const r = map.get(key);
   if(!r) return reject("Registro fora da carteira.",404);
+  const manage = r.kind==="task" && (user.role==="ADMIN" || (!!user.permissions?.includes("implementation-lead") && !user.permissions.includes("implementation-consultant")));
+  const logKey=contactKey(r);
+  const previous=manage ? (await prisma.systemSetting.findUnique({where:{key:logKey},select:{value:true}}))?.value : null;
+  let log=contactLog(previous);
+  if(action==="contact"){
+    if(!manage)return reject("Somente a liderança pode registrar cobranças de tarefas.",403);
+    const request=input as Target & {entry:Record<string,unknown>;contactRevision:string|null};
+    if(request.contactRevision!==log.revision) return reject("O histórico mudou. Atualize antes de registrar.",409);
+    const entry=contactEntry(request.entry??{},user.userId,new Date());
+    log={revision:randomUUID(),entries:[...log.entries,entry]};
+    await saveOperation(user,logKey,"IMPLEMENTATION_CONTACT",{...log,id:r.id,client:r.client,phase:r.phase},previous??null,
+      {id:r.id,client:r.client,phase:r.phase,entry});
+  }
   if(action==="save"){
-    if(r.kind!=="task" || (user.role!=="ADMIN" && (!user.permissions?.includes("implementation-lead")
-      || user.permissions.includes("implementation-consultant")))) reject("Somente a liderança pode alterar os prazos.",403);
+    if(!manage) reject("Somente a liderança pode alterar os prazos.",403);
     if(typeof body.requested!=="boolean" || !validDeadline(body.promise) || !validDeadline(body.agreed)) reject("Confira as datas e a prioridade.");
     if(body.revision!==r.commitment.revision) reject("Prazos alterados. Reabra a tarefa.",409);
     const next = {requested:body.requested, promise:body.promise, agreed:body.agreed, revision:randomUUID()};
@@ -101,7 +111,7 @@ export async function tracking(user:Access,input:Target,action:"read"|"save"|"fo
       create:{key:followKey,encrypted:false,updatedById:user.userId,value:JSON.stringify({snapshot:snapshot(r),events:[]})}});
   }
   const following = !!await prisma.systemSetting.findUnique({where:{key:followKey},select:{key:true}});
-  return {following,commitment:r.commitment,sla:r.sla,
+  return {following,commitment:r.commitment,sla:r.sla,...(manage?{log}:{}),
     ...(r.kind==="ticket" ? {linkedTasks:linkedDeadlines(r, target=>map.get(identifier(target)))} : {})};
 }
 

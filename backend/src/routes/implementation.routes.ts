@@ -104,7 +104,7 @@ implementationRoutes.get("/tracking", async (req:AuthenticatedRequest,res)=>{
   try { res.set("Cache-Control","no-store").json(await tracking(req.auth!,req.query as unknown as Parameters<typeof tracking>[1],"read")); }
   catch(e){failure(res,e);}
 });
-for(const action of ["save","follow"] as const) implementationRoutes.put("/tracking/"+action, async (req:AuthenticatedRequest,res)=>{
+for(const action of ["save","follow","contact"] as const) implementationRoutes.put("/tracking/"+action, async (req:AuthenticatedRequest,res)=>{
   try { res.json(await tracking(req.auth!,req.body,action)); } catch(e){failure(res,e);}
 });
 const notifications = new NotificationController();
@@ -136,7 +136,7 @@ implementationRoutes.get("/notifications", async (req: AuthenticatedRequest, res
 implementationRoutes.post("/notifications/read", notifications.markRead);
 implementationRoutes.put("/notifications/preferences", notifications.savePreferences);
 implementationRoutes.get("/", async (req: AuthenticatedRequest, res) => {
-  try { res.set("Cache-Control", "no-store").json(await implementationView(req.auth!)); }
+  try { res.set("Cache-Control", "no-store").json(await implementationView(req.auth!,true)); }
   catch (e) { failure(res, e); }
 });
 implementationRoutes.put("/project", async (req: AuthenticatedRequest, res) => {

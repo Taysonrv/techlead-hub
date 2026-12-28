@@ -1,3 +1,4 @@
+import { taskSignals } from "./ImplementationOperations";
 import { authorIndex, emailKey, memberKeys, nameKey, type Author } from "../domain/ImplementationAuthors";
 import { randomUUID } from "node:crypto";
 import { matchCustomer } from "../domain/ImplementationMatching";
@@ -384,7 +385,7 @@ export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof proje
   return tasks;
 }
 
-export async function implementationView(user: Access) {
+export async function implementationView(user: Access, withSignals=false) {
   if (!canBrowseImplementation(user) && !scoped(user)) reject("Perfil sem acesso à Central de Implantação.", 403);
   const { config } = await readPortfolio();
   const allowed = visiblePortfolio(config, user);
@@ -393,7 +394,8 @@ export async function implementationView(user: Access) {
     !user.permissions.includes("implementation-consultant"));
   const pendingSIAGRI = canReview ? result.unlinked.flatMap(({row,author})=>
     matrixChoices(allowed,row).length ? [{id:row.movideskId, author, date:coordinationDayKey(row.createdDate)}] : []) : undefined;
-  return { ...result.view, ...(canReview?{pendingSIAGRI}:{}), ...(user.permissions?.includes("implementation-lead") ?
+  const signals=withSignals && (canReview || canBrowseImplementation(user)) ? await taskSignals(result.view,result.items) : undefined;
+  return { ...result.view, ...(signals?{signals}:{}), ...(canReview?{pendingSIAGRI}:{}), ...(user.permissions?.includes("implementation-lead") ?
     { receivesAlerts: config.recipientId === user.userId && !!config.alertsSince } : {}) };
 }
 

@@ -1,3 +1,4 @@
+import { ContactEditor, type ContactLog } from "./ContactEditor";
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
   LinearProgress, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
@@ -8,7 +9,7 @@ import { formatDate, type Task, type Ticket } from "./portfolio";
 
 type Dates = {requested:boolean;promise:string|null;agreed:string|null;revision:string|null};
 type TaskPreview = Omit<Dates,"revision"> & {id:number;sla:string|null};
-type Tracking = {linkedTasks?:TaskPreview[];commitment:Dates;following:boolean;sla:string|null};
+type Tracking = {log?:ContactLog;linkedTasks?:TaskPreview[];commitment:Dates;following:boolean;sla:string|null};
 const endpoint="/implementation/tracking";
 const notify = () => window.dispatchEvent(new Event("hub:implementation-refresh"));
 
@@ -87,6 +88,8 @@ export function TrackingPanel({record,editable,visible,badges,children}:{
         {!editing && <Typography variant="body2" color={data.commitment.requested?"success.main":"text.secondary"}>
           {data.commitment.requested?"Prioridade solicitada ao Desenvolvimento":"Prioridade não solicitada"}
         </Typography>}
+        {editable && !editing && data.log && <ContactEditor task={record} log={data.log}
+          saved={log=>setData(current=>current && {...current,log})}/>}
         {editable && editing && <>
           <FormControlLabel sx={{"& .MuiFormControlLabel-label":{fontSize:14}}} control={<Checkbox size="small" disabled={busy}
             checked={draft.requested} onChange={(_,requested)=>setDraft({...draft,requested})}/>} label="Prioridade solicitada ao Desenvolvimento"/>

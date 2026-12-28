@@ -1,5 +1,5 @@
 
-import { ensureDatabaseAvailable, reportDatabaseFailure } from "../database/prisma";
+import { prisma, ensureDatabaseAvailable, reportDatabaseFailure } from "../database/prisma";
 import { MovideskService } from "../services/MovideskService";
 import { MOVIDESK_RECONCILIATION_DAYS, movideskSyncIntervalMinutes } from "../domain/MovideskSyncPolicy";
 import { clearMovideskApiPriority, releaseMovideskApi, requestMovideskApiPriority, tryAcquireMovideskApi } from "./MovideskSyncCoordinator";
@@ -113,7 +113,12 @@ export class MovideskSyncScheduler {
         `duração=${Math.round((Date.now()-started)/1000)}s`
       ].join(" | "));
     } catch (error) {
-      if (!reportDatabaseFailure(error)) console.error("[movidesk-sync] Falha na sincronização automática:", error);
+      if (!reportDatabaseFailure(error)) {
+        console.error("[movidesk-sync] Falha na sincronização automática:", error);
+        // Sem URL, credenciais ou payload do integrador na evidência compartilhada.
+        await prisma.auditLog.create({data:{action:"MOVIDESK_SYNC_FAILED",entity:"Ticket"}})
+          .catch(()=>console.warn("[movidesk-sync] Falha ao registrar o estado da sincronização."));
+      }
     } finally {
       this.running = false;
       releaseMovideskApi("TICKETS");

@@ -10,7 +10,8 @@ import type { Rules } from "./monitoring";
 
 const limits: Record<keyof Rules,string> = {
   idleHours: "Sem movimento (h)", slaHours: "Antecedência do SLA (h)", criticalDays: "Virada crítica (dias)",
-  warningDays: "Atenção à virada (dias)", staleMinutes: "Defasagem da fonte (min)",
+  impactWeight:"Peso por crítico ou bloqueio", deadlineWeight:"Peso por atraso", dependencyWeight:"Peso por dependência",
+  criticalScore:"Pontos para risco crítico", warningDays: "Atenção à virada (dias)", staleMinutes: "Defasagem da fonte (min)",
 };
 
 const topicsLabels = {
@@ -132,7 +133,7 @@ function SettingsForm({data,success,reload}: {data:SettingsData; success:boolean
       </Stack>
     </ExecutiveSection>
     <ExecutiveSection compact title="Critérios de acompanhamento" icon={<TuneOutlined/>}
-      subtitle="Os limites valem para toda a carteira. A virada também gera lembretes a 15, 7, 3 e 1 dia da previsão e no próprio dia.">
+      subtitle="A pontuação soma os pesos de cada ocorrência. Fase bloqueada, virada atrasada ou na janela crítica com pendências continuam críticas independentemente dos pesos.">
       <Box sx={{display:"flex",flexWrap:"wrap",gap:1.5,pt:1}}>
         {ruleKeys.map(k=><TextField key={k} sx={{flex:"1 1 182px",minWidth:0}} label={limits[k]} size="small" type="number" value={rules[k] || ""}
           slotProps={{htmlInput:{min:1,max:max(k)}}} error={invalidRule(k)}

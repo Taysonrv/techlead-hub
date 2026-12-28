@@ -1,5 +1,6 @@
+import { dateOf, dueState, executive, rescheduled } from "./operations.ts";
 import { latest, taskStage, type Report, type View } from "./monitoring.ts";
-import { type Entry, slaLabel, formatDate, short, type Data, type Filter } from "./portfolio.ts";
+import { type Entry, months, slaLabel, formatDate, short, type Data, type Filter } from "./portfolio.ts";
 
 type Cell = string | number | null;
 export type Sheet = { name:string; headers:string[]; rows: Cell[][] };
@@ -13,6 +14,13 @@ export function meetingSheets(data: Data, filter: Filter, view: View, report: Re
     { name:"Resumo", headers:["Carteira","Visão","Período","Aberturas","Soluções","Saldo","Em aberto","Críticos","Vencidos"],
       rows:[[filter.phase==="implementation" ? "Implantação":"Produção",filter.scope,formatDate(filter.from)+" a "+formatDate(filter.to),view.opened.length,view.solved.length,
         view.opened.length-view.solved.length,view.backlog.length,view.backlog.filter(t=>t.critical).length,view.backlog.filter(t=>t.overdue).length]] },
+    ...(data.signals ? [
+      {name:"Diretoria",headers:["Síntese da carteira"],rows:executive(data,filter,view,report).map(line=>[line])},
+      {name:"Mensal",headers:["Mês","Aberturas","Soluções","Saldo"],rows:months(filter.from,filter.to,view.opened,view.solved).map(m=>[m.month,m.opened,m.solved,m.opened-m.solved])},
+      {name:"Desenvolvimento",headers:["Projeto","Tarefa","Responsável","Situação","SLA","Promessa","Combinado","Próxima cobrança","Reprogramações"],
+        rows:view.tasks.map(t=>[short(t.client),t.id,t.owner,dueState(t,data.today,data.asOf).label,dateOf(t.signal?.sla),formatDate(t.signal?.promise),
+          formatDate(t.signal?.agreed),formatDate(t.signal?.lastContact?.next),rescheduled(t.signal)])},
+    ]:[]),
     { name:"Comparativo",headers:["Janela até "+formatDate(filter.to),"Aberturas","Soluções","Saldo"],rows:report.weekly.map(w=>[formatDate(w.from)+" a "+formatDate(w.to),w.opened,w.solved,w.balance]) },
     { name:"Projetos",headers:["Projeto","Situação","Virada","Abertos","Bloqueios","Riscos","Impedimento","Próximos passos"],
       rows:report.projects.map(r=>[short(r.p.client),r.level,formatDate(r.p.live||r.p.forecast),r.rows.length,r.blocked,r.reasons.join(", "),r.p.blocker,r.p.notes]) },

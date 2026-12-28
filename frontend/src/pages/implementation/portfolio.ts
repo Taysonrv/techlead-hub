@@ -12,7 +12,14 @@ export type RosterEntry = { name: string; email: string; owner: string; client: 
 export type Config = { recipientId?: number | null; roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: Allocation[] };
 export type Member = { assignable?: boolean; rosterProjects?: string[]; id: number; name: string; movideskOwnerName: string | null };
 type RecordBase = { id: number; client: string; owner: string | null; created: string; phase: string };
+export type Contact = {at:string; by:number; kind:"request"|"reply"; note:string; impact:string; next:string|null};
+export type Signal = {
+  id:number; client:string; phase:string; changed:string|null; sla:string|null; promise:string|null; agreed:string|null;
+  requested:boolean; lastRequest:string|null; lastContact:Contact|null; edited:string|null;
+  history:{at:string;by:number|null;before:string|null;after:string|null}[];
+};
 export type TaskLink = {
+  signal?:Signal;
   created?: string; completed?: string | null;
   id: number; source: "Movidesk" | "Azure DevOps"; type: string | null; state: string | null;
   version: string | null; owner: string | null; changed: string | null; blocked: boolean; active: boolean; done: boolean;
@@ -29,6 +36,7 @@ export type Ticket = RecordBase & {
   assigned: number[]; tasks: number[]; taskNumber: number | null;
 };
 export type Task = RecordBase & {
+  signal?:Signal;
   completed: string | null;
   viaTicket?: number; linkSource?: TaskLink["source"]; title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
 };
@@ -45,7 +53,7 @@ export const measuredSla = (t: Ticket) => t.sla === "within" || t.sla === "outsi
 export const slaLabel = (t: Ticket) => t.sla === "within" ? "No prazo" : t.sla === "outside" ? "Fora do prazo"
   : t.sla === "excluded" ? "Fora da regra" : t.solved ? "Sem medição" : "—";
 export type Recipient = {id:number; name:string; email:string|null; lead:boolean; version:string};
-export type Data = { pendingSIAGRI?: {id:number;author:number;date:string}[]; receivesAlerts?: boolean; monitoring?: Monitoring; recipients: Recipient[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
+export type Data = { signals?:Signal[]; pendingSIAGRI?: {id:number;author:number;date:string}[]; receivesAlerts?: boolean; monitoring?: Monitoring; recipients: Recipient[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
 export const formatDate = (day?: string | null) => day ? day.split("-").reverse().join("/") : "—";
 export const short = (client: string) => client.includes("COOPERATIVA AGROPECUARIA COMAG") ? "COMAG" : client.split(" - ")[0];
 export const norm = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
@@ -68,7 +76,7 @@ export function projectOptions(data: Data, phase: string) {
   return phase === "production" ? data.config.projects.filter(p => !!p.live).concat(data.productionProjects ?? []) : data.config.projects;
 }
 function sharedTask(t: Ticket, link: TaskLink): Task {
-  return { id: link.id, client: t.client, phase: t.phase, viaTicket: t.id, linkSource: link.source, linked: [t.id],
+  return { id: link.id, client: t.client, phase: t.phase, signal:link.signal, viaTicket: t.id, linkSource: link.source, linked: [t.id],
       title: "Andamento pelo ticket #" + t.id, owner: link.owner, state: link.state || "Sem status",
       active: link.active, blocked: link.blocked, version: link.version, type: link.type || "Sem tipo",
       created: link.created || "", completed: link.completed ?? null };
@@ -318,4 +326,12 @@ export function implementationSeries(from: string, to: string, view: ReturnType<
   const points = [...buckets.values()];
   for (const p of points) if (p.measured) p.sla = Math.round(p.within * 1000 / p.measured) / 10;
   return { daily, points, undated, records, sets };
+}
+
+export function attachSignals(data:Data):Data {
+  if(!data.signals)return data;
+  const key=(t:{client:string;phase:string},id:number)=>JSON.stringify([t.client,t.phase,id]);
+  const signals=new Map(data.signals.map(s=>[key(s,s.id),s]));
+  return {...data,tasks:data.tasks.map(t=>({...t,signal:signals.get(key(t,t.id))})),
+    tickets:data.tickets.map(t=>({...t,taskLinks:t.taskLinks.map(l=>({...l,signal:signals.get(key(t,l.id))}))}))};
 }

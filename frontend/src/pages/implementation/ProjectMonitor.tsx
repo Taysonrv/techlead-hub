@@ -1,3 +1,6 @@
+import { Collections } from "./Collections";
+import { CopyText } from "./ContactEditor";
+import { executive } from "./operations";
 import { useState } from "react";
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, GlobalStyles, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { AssignmentOutlined, FlagOutlined, InsightsOutlined } from "@mui/icons-material";
@@ -24,8 +27,8 @@ export function SourceHealth({ data,offline }: {data: Data;offline:boolean}) {
   const stale = (date:string|null) => !date || Date.parse(data.asOf)-Date.parse(date) > (m.plan?.rules.staleMinutes ?? 120)*60000;
   const old = stale(m.movidesk)||stale(m.azure);
   const format = (date:string|null) => date ? new Date(date).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"}) : "sem registro";
-  return <Box sx={{...flex, color: offline || old?"warning.main":"text.secondary"}}>
-    <Typography variant="caption" sx={{fontWeight:700}}>{offline?"Reconectando · últimos dados disponíveis":old?"Fonte sem atualização recente":"Atualização automática"}</Typography>
+  return <Box sx={{...flex, color: theme=>offline || old || m.issues?.length?(theme.palette.mode==="dark"?"warning.light":"warning.dark"):"text.secondary"}}>
+    <Typography variant="caption" sx={{fontWeight:700}}>{offline?"Reconectando · últimos dados disponíveis":m.issues?.length?"Falha na sincronização · consulte Riscos e qualidade":old?"Fonte sem atualização recente":"Atualização automática"}</Typography>
     <Typography variant="caption">Movidesk · {format(m.movidesk)}　 Azure · {format(m.azure)}</Typography>
     <SectionInfo title="Horários de Brasília. O painel acompanha cada sincronização concluída. Atualizar consulta a base do Hub. O tempo de resposta depende das APIs e dos limites configurados." />
   </Box>;
@@ -34,6 +37,8 @@ export function SourceHealth({ data,offline }: {data: Data;offline:boolean}) {
 export function ProjectMonitor({report, data, filters, view, user, canEdit, refresh, open, explore, records, tab, navigate}:Props) {
   const [edit,setEdit] = useState<Edit|null>(null);
   const [meeting,setMeeting] = useState(false);
+  const [page,setPage] = useState<number|null>(null);
+  const summary = data.signals && tab===5 ? executive(data,filters,view,report) : [];
   const [days,setDays] = useState(30);
   const [stage,setStage] = useState("");
   const [showClosed,setShowClosed] = useState(false);
@@ -59,12 +64,12 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
     {tab===0 && <ExecutiveSection compact title={implementation?"Saúde dos projetos":"Acompanhamento da produção"} icon={<FlagOutlined />}
       subtitle={implementation?"Situação atual dos projetos selecionados. Selecione o nome para ver as entregas.":"Atendimentos após a entrada em produção."}
       action={<Box sx={flex}>
-        <Button size="small" variant="outlined" onClick={()=>setMeeting(true)}>Relatório da reunião</Button>
+        <Button size="small" variant="outlined" onClick={()=>{setPage(null);setMeeting(true);}}>Relatório da reunião</Button>
       </Box>}>
       <GridTable labels={["Projeto","Saúde","Go-live","Abertos","Críticos","Bloqueios","Pendências","Consultores"]}
         rows={projects.map(r=>({id:r.p.client,cells:[
           <Button key="project" onClick={()=>navigate(8,r.p.client)} sx={{...wrap,minWidth:100,justifyContent:"start",textAlign:"left"}}>{short(r.p.client)}</Button>,
-          <Chip key="level" size="small" variant="outlined" label={r.level} color={severity(r.level)} />,
+          <Chip key="level" size="small" variant="outlined" label={data.signals ? r.level+" · "+r.score+" pts" : r.level} color={severity(r.level)} />,
           <Stack key="date"><strong>{formatDate(r.p.live||r.p.forecast)}</strong>
             {!r.p.live && r.days!==null && <Typography color={r.days<=report.rules.criticalDays?"warning.main":"text.secondary"} variant="caption">
               {r.days===0?"Hoje":r.days<0?`Atraso de ${-r.days} dia(s)`:`Em ${r.days} dia(s)`}</Typography>}</Stack>,
@@ -81,7 +86,7 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
         {selectList(`Vencem em até ${report.rules.slaHours}h`,report.due)}
         {selectList("Reabertos no período",report.reopened)}
         {selectList("Cancelamento com ticket aberto",view.backlog.filter(t=>t.taskLinks.some(l=>/cancel/i.test(l.state??""))))}
-        <SectionInfo title="Crítico indica ticket crítico, bloqueio, impedimento, previsão vencida ou virada na janela crítica com pendências. Atenção indica prazos vencidos ou virada próxima com pendências. Os filtros de visão e participante restringem os tickets e as tarefas. Compromissos são do projeto inteiro." />
+        <SectionInfo title={`Cada bloqueio, impedimento ou ticket crítico soma ${report.rules.impactWeight} pontos. Cada atraso soma ${report.rules.deadlineWeight} e cada dependência soma ${report.rules.dependencyWeight}. Projetos ativos ficam críticos a partir de ${report.rules.criticalScore} pontos, com previsão vencida ou com pendência nos ${report.rules.criticalDays} dias anteriores à virada. Fase bloqueada é sempre crítica. O plano de ação considera o projeto inteiro.`} />
       </Box>
     </ExecutiveSection>}
     {tab===7 && <ExecutiveSection compact title="Plano de ação" icon={<AssignmentOutlined />} subtitle="Compromissos do projeto, independentemente do período dos tickets."
@@ -105,6 +110,7 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
             <Button key="edit" size="small" onClick={()=>setEdit({kind:e.kind,entry:e})}>Abrir ({e.changes.length})</Button>]};
         })}/>}
     </ExecutiveSection>}
+    {tab===8 && data.signals && <Collections key={stage} tasks={tasks} today={data.today} asOf={data.asOf} open={open}/>}
     {tab===8 && <ExecutiveSection compact title="Central de entregas" subtitle="Uma linha por projeto e tarefa. A versão é a informada na entrega do Azure. A confirmação pelo cliente é manual."
       action={<TextField size="small" select label="Etapa da entrega" sx={{minWidth:225}} value={stage||"*"} onChange={e=>setStage(e.target.value==="*"?"":e.target.value)}>
         <MenuItem value="*">Todas</MenuItem>
@@ -133,7 +139,14 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
     </ExecutiveSection>}
     {tab===5 && <ExecutiveSection compact title="Movimento e pendências" icon={<InsightsOutlined />}
       subtitle={"Até 14 dias dentro do período selecionado, com término em "+formatDate(filters.to)+". O saldo é a diferença entre aberturas e soluções."}
-      action={<Button variant="outlined" onClick={()=>setMeeting(true)}>Relatório da reunião</Button>}>
+      action={<Button variant="outlined" onClick={()=>{setPage(null);setMeeting(true);}}>Relatório da reunião</Button>}>
+      {summary.length>0 && <Box component="details" sx={{mb:1.5,p:1.5,border:1,borderRadius:2,borderColor:"divider",bgcolor:"action.hover"}}>
+        <Box component="summary" sx={{cursor:"pointer",fontWeight:750}}>Resumo para a diretoria</Box>
+        <Stack sx={{mt:1,gap:.75}}>
+          {summary.map((line,i)=><Typography key={i} variant="body2">{line}</Typography>)}
+          <CopyText value={summary.join("\n")} label="Copiar resumo"/>
+        </Stack>
+      </Box>}
       <GridTable numericSummary labels={["Período","Aberturas","Soluções","Saldo"]} rows={report.weekly.map((w,i)=>({id:i,cells:[formatDate(w.from)+" a "+formatDate(w.to),metric("Aberturas até "+formatDate(w.to),view.opened.filter(t=>t.created>=w.from && t.created<=w.to)),
           metric("Soluções até "+formatDate(w.to),view.solved.filter(t=>t.completed && t.completed>=w.from && t.completed<=w.to)),w.balance]}))}/>
       <Stack spacing={1} sx={{mt:1.5}}>
@@ -145,7 +158,7 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
       </Stack>
     </ExecutiveSection>}
     {edit && plan && <PlanDialog edit={edit} data={data} canEdit={write} close={()=>setEdit(null)} refresh={refresh}/>}
-    {meeting && <Dialog open maxWidth="lg" fullWidth onClose={()=>setMeeting(false)} className="project-meeting">
+    {meeting && <Dialog open fullScreen={page!==null} maxWidth="lg" fullWidth onClose={()=>setMeeting(false)} className="project-meeting">
       <GlobalStyles styles={{"@media print":{
         "body > :not(.project-meeting), .project-meeting .MuiBackdrop-root, .project-meeting .MuiDialogActions-root":{display:"none !important"},
         "html, body, .project-meeting, .project-meeting .MuiDialog-container, .project-meeting .MuiPaper-root, .project-meeting .MuiDialogContent-root":{
@@ -154,14 +167,20 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
         ".project-meeting tr":{breakInside:"avoid"},".project-meeting h3":{breakAfter:"avoid"},"@page":{size:"A4 landscape",margin:"10mm"}
       }}}/>
       <DialogTitle>Reunião de projetos · SIMER</DialogTitle>
-      <DialogContent dividers>{sheets.map(sheet=><Box key={sheet.name} sx={{mb:2,overflowX:"auto",displayPrint:"block","@media print":{overflow:"visible"},
-        "& table":{borderCollapse:"collapse",width:"100%",tableLayout:"fixed",fontSize:12},"& th,& td":{textAlign:"left",padding:.6,borderBottom:"1px solid",borderColor:"divider",overflowWrap:"anywhere"}}}>
+      <DialogContent key={page??"all"} dividers>{sheets.map((sheet,i)=><Box key={sheet.name} sx={{"@media screen":{display:page===null || i===Math.min(page,sheets.length-1)?"block":"none"},mb:2,overflowX:"auto","@media print":{display:"block !important",overflow:"visible"},
+        "& table":{borderCollapse:"collapse",width:"100%",tableLayout:"fixed",fontSize:page===null?12:15,"@media print":{fontSize:12}},"& th,& td":{textAlign:"left",padding:.6,borderBottom:"1px solid",borderColor:"divider",overflowWrap:"anywhere"}}}>
         <Typography component="h3" variant="subtitle1" sx={{fontWeight:800}}>{sheet.name}</Typography>
         <table><thead><tr>{sheet.headers.map(label=><th key={label}>{label}</th>)}</tr></thead>
           <tbody>{sheet.rows.map((cells,i)=><tr key={i}>{cells.map((cell,j)=><td key={j}>{cell??"—"}</td>)}</tr>)}</tbody>
         </table>
       </Box>)}</DialogContent>
-      <DialogActions sx={{flexWrap:"wrap"}}><Button onClick={()=>setMeeting(false)}>Fechar</Button><Button onClick={exportSheet}>Excel (XML)</Button>
+      <DialogActions sx={{flexWrap:"wrap"}}><Button onClick={()=>setMeeting(false)}>Fechar</Button><Button onClick={()=>setPage(page===null?0:null)}>{page===null?"Apresentar":"Ver relatório completo"}</Button>
+        {page!==null && <>
+          <Button disabled={page===0} onClick={()=>setPage(page-1)}>Anterior</Button>
+          <Typography variant="body2">{Math.min(page+1,sheets.length)} / {sheets.length}</Typography>
+          <Button disabled={page>=sheets.length-1} onClick={()=>setPage(page+1)}>Próxima</Button>
+        </>}
+        <Button onClick={exportSheet}>Excel (XML)</Button>
         <Button variant="contained" onClick={()=>window.print()}>Imprimir / PDF</Button></DialogActions>
     </Dialog>}
   </>;
