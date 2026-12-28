@@ -280,8 +280,8 @@ export function Settings() {
   const [recentEnrichments, setRecentEnrichments] = useState<RecentEnrichment[]>([]);
   const [classificationCoverage, setClassificationCoverage] = useState<ClassificationCoverage | null>(null);
   const selectedUser = permissionUsers.find(user => user.id === permissionUserId);
-  const selectedPermissions = selectedUser?.permissions ?? (selectedUser?.role === "COORDENADOR"
-    ? ROUTINE_PERMISSIONS.map(([key]) => key).filter(key => !restrictedRoutines.includes(key))
+  const selectedPermissions = selectedUser?.permissions?.filter(key=>selectedUser.role!=="ANALISTA"||!restrictedRoutines.includes(key)) ?? (selectedUser?.role === "COORDENADOR"
+    ? ROUTINE_PERMISSIONS.map(([key]) => key).filter(key => key!=="technical-leadership")
     : defaultAnalystPermissions);
 
   const implementationProfile = selectedPermissions.find(item => item === "implementation-lead" || item === "implementation-consultant");
@@ -772,6 +772,7 @@ export function Settings() {
               Administradores possuem acesso a todas as rotinas.
             </Typography>}
             {selectedUser && selectedUser.role !== "ADMIN" && <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+              <Typography variant="body2" color="text.secondary">Todos os perfis incluem chat, calendário, notificações, conhecimento, perfil e atualização do aplicativo.</Typography>
               {selectedUser.role === "COORDENADOR" && !implementationProfile &&
                 <Typography variant="body2" color="text.secondary">O coordenador pode consultar e configurar a Central de Implantação sem trocar de área.</Typography>}
               <TextField label="Área de trabalho" select size="small" disabled={permissionSaving}
@@ -787,13 +788,12 @@ export function Settings() {
               </TextField>
               {implementationProfile ? <Stack>
                 <Typography variant="body2">A Central de Implantação será aberta ao entrar. Vincule os consultores nos projetos da Central. O acesso ao chat é mantido.</Typography>
-                {[[ "implementation-production", implementationProfile === "implementation-lead" ? "Consultar a carteira SIMER em produção" : "Permitir consulta após a virada nos projetos vinculados" ],
-                  ["knowledge", "Permitir consulta à Base de Conhecimento compartilhada"]].map(([key, label]) =>
+                {[[ "implementation-production", implementationProfile === "implementation-lead" ? "Consultar a carteira SIMER em produção" : "Permitir consulta após a virada nos projetos vinculados" ]].map(([key, label]) =>
                   <FormControlLabel key={key} label={label} control={<Switch checked={selectedPermissions.includes(key)} disabled={permissionSaving}
                     onChange={(_, enabled) => void saveUserPermissions(selectedUser.id, enabled ? [...selectedPermissions, key] : selectedPermissions.filter(v => v !== key))} />} />)}
               </Stack> :
               <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" }, gap: .75 }}>
-                {ROUTINE_PERMISSIONS.map(([key, label]) => <Box key={key} sx={{ p: .5, px: 1, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
+                {ROUTINE_PERMISSIONS.filter(([key])=>key!=="knowledge" && (selectedUser.role==="COORDENADOR" || !restrictedRoutines.includes(key))).map(([key, label]) => <Box key={key} sx={{ p: .5, px: 1, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
                   <FormControlLabel labelPlacement="start" sx={{ m: 0, width: "100%", justifyContent: "space-between", gap: 1 }}
                     label={<Box>
                       <Typography variant="body2">{label}</Typography>

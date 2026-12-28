@@ -19,7 +19,7 @@ export type TaskLink = {
 };
 export type Ticket = RecordBase & {
   baseStatus?:string|null;
-  creators?: number[]; createdBy?: string|null;
+  matchSource?:string; creators?: number[]; createdBy?: string|null;
   lastMovement?: string; department?: string | null; reopened?: string | null;
   adjustment: "Adequação" | "Melhoria" | "A classificar" | null; taskLinks: TaskLink[]; taskType: string | null;
   sourceClient?: string | null; subject: string; squad: string | null; status: string; category: string | null; urgency: string | null;

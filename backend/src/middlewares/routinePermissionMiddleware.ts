@@ -1,18 +1,10 @@
 import type { NextFunction, Response } from "express";
 import type { AuthenticatedRequest } from "./authMiddleware";
 
-const DEFAULT_ANALYST_PERMISSIONS = new Set([
-  "dashboard","tickets","known-problems","attention","clients",
-  "reports","corrections","evolutions","support","versions","knowledge",
-]);
+import { canAccessRoutine } from "./roleMiddleware";
 
 export function hasRoutinePermission(request: AuthenticatedRequest, permission: string) {
-  const auth = request.auth;
-  if (!auth) return false;
-  if (auth.role === "ADMIN") return true;
-  return Array.isArray(auth.permissions)
-    ? auth.permissions.includes(permission)
-    : (auth.role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission)) || DEFAULT_ANALYST_PERMISSIONS.has(permission);
+  return !!request.auth && canAccessRoutine(request.auth,permission);
 }
 
 export function requireAnyPermission(...permissions: string[]) {

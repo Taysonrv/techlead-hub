@@ -1,3 +1,4 @@
+import { trackingEvents } from "../services/ImplementationTracking";
 import type {
   Response,
 } from "express";
@@ -27,6 +28,11 @@ export class NotificationController {
     const result =
       await this.service.listForUser(userId);
 
+    const watched = await trackingEvents(request.auth!);
+    if(watched.length) {
+      const extra = await this.service.withReadState(userId,watched);
+      return response.json({...result,notifications:[...extra,...result.notifications].sort((a,b)=>+b.occurredAt-+a.occurredAt).slice(0,150)});
+    }
     return response.json(result);
   };
 

@@ -384,7 +384,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
         </TextField>}
         {tab === 3 && <TextField select size="small" label="Atividade" value={activeOnly ? "active" : "all"}
           onChange={e=>setActiveOnly(e.target.value==="active")}><MenuItem value="all">Todas</MenuItem><MenuItem value="active">Somente ativas</MenuItem></TextField>}
-        {tab !== 3 && !subset && <TextField select size="small" label="Criado por" value={filters.creator||0}
+        {tab !== 3 && !subset && <TextField select size="small" label="Aberto por (Opened By)" value={filters.creator||0}
           onChange={e=>setFilters({...filters,creator:Number(e.target.value),person:0})}>
           <MenuItem value={0}>Todos os autores</MenuItem>
           {people.map(m=><MenuItem key={m.id} value={m.id}>{m.name}</MenuItem>)}
@@ -404,14 +404,14 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
           onClick={() => saveCsv(mondayCsv(rows), "tickets-monday")}>CSV para Monday</Button>}
         <Chip label={`${tab === 3 ? work.length : rows.length} registros`} />
       </Paper>}
-      {(tab === 1 || adjustmentsOnly) && <GridTable labels={["Ticket e assunto", "Movidesk", "Tarefa e status", "Responsável / Criado por", "Abertura", "Prazo"]}
+      {(tab === 1 || adjustmentsOnly) && <GridTable labels={["Ticket e assunto", "Movidesk", "Tarefa e status", "Responsável / Equipe", "Abertura", "Prazo"]}
         rows={rows.map(t => ({ id: t.id, open: () => openRecord(t), cells: [<TitleCell key="ticket" record={t} select={setRecord} />,
           <Stack key="status" spacing={.4} sx={{ alignItems: "start" }}>
             <Chip size="small" variant="outlined" color={t.solved ? "success" : t.paused ? "warning" : t.open ? "info" : "default"} label={t.status || "Sem status"} />
             <Typography variant="caption" color={t.critical ? "error.main" : "text.secondary"}>{[t.adjustment || t.category, t.urgency].filter(Boolean).join(" · ")}</Typography></Stack>,
           <TaskProgress key="task" ticket={t} select={openTask} />,
           <Stack key="owner" sx={{ minWidth: 140, maxWidth: 220, whiteSpace: "normal" }}><Typography variant="body2">{t.owner || "—"}</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 220, whiteSpace: "normal" }}>{t.createdBy ? "Por "+t.createdBy : t.squad}</Typography></Stack>,
+            <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 220, whiteSpace: "normal" }}>{t.squad}</Typography></Stack>,
           formatDate(t.created), t.overdue ? <Chip key="due" size="small" color="error" label="Vencido" /> : t.solved ? slaLabel(t) : t.open && t.paused ? "Pausado" : t.due ? new Date(t.due).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—",
         ] }))} />}
       {tab === 2 && <ExecutiveSection compact title="Participação dos consultores" icon={<GroupsOutlined />}

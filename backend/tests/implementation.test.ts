@@ -21,7 +21,11 @@ function setup() {
 }
 function mock(t: TestContext, model: object, method: string, result: unknown) {
   const original = Reflect.get(model, method);
-  const methodMock = t.mock.fn(async (_input: unknown) => result);
+  const methodMock = t.mock.fn(async (_input: unknown) => {
+    const query = _input as {select?:{actions?:{take?:number}}};
+    if(model===prisma.ticket && method==="findMany" && query?.select?.actions?.take===1) return [];
+    return result;
+  });
   Reflect.set(model, method, methodMock);
   t.after(() => { Reflect.set(model, method, original); });
   return methodMock;
@@ -43,10 +47,11 @@ test("barreira preserva chat comum e bloqueia pesquisa global, incidentes e rela
     implementationBoundary({ path, auth: user } as unknown as AuthenticatedRequest, res, () => { code = 200; });
     return code;
   }
-  for (const path of ["/tickets", "/users", "/global/search", "/chat/context", "/CHAT/channels/19/context", "/reports", "/dashboard/summary", "/knowledge/search"])
+  for (const path of ["/tickets", "/users", "/global/search", "/chat/context", "/CHAT/channels/19/context", "/reports", "/dashboard/summary", "/global/calendar/admin"])
     assert.equal(check(path), 403);
   assert.equal(check("/knowledge/search", { ...consultant, permissions: [...consultant.permissions, "knowledge"] }), 200);
-  assert.equal(check("/chat/channels/123/messages"), 200);
+  for(const path of ["/knowledge/search","/global/calendar","/global/calendar/weather","/notifications/meetings","/chat/channels/123/messages"])
+    assert.equal(check(path),200);
   assert.equal(check("/tickets", { ...consultant, permissions: ["tickets"] }), 200);
 });
 test("liderança ajusta progresso, nunca concede acessos nem altera datas de corte", () => {
@@ -94,7 +99,7 @@ test("virada efetiva em Brasília separa tickets e Azure sem mover o histórico"
     }
   } finally { applyProjectScope(initialPortfolio().projects); }
 });
-const ticket = { movideskId: 912345, client: "CAMP", createdDate: now, ownerTeam: "SUPORTE SIMER | N2", service: "SIMER",
+const ticket = { id:1, movideskId: 912345, client: "CAMP", createdDate: now, ownerTeam: "SUPORTE SIMER | N2", service: "SIMER",
   status: "Em andamento", baseStatus: "InAttendance", urgency: "Crítica", owner: "Outro", createdBy: "ANA LIMA", taskNumber: 100,
   ownerHistories: [{ ownerTeam: "SIMER | Implantação", ownerName: "Ana Lima" }], actions: [{ createdByName: "Ana Lima" }],
   slaSolutionDueDate: new Date("2026-12-17T03:01:00Z") };
@@ -261,6 +266,7 @@ test("cadastro manual da Coopermutum conserva a configuração já definida", ()
 });
 
 test("título da matriz vincula ao projeto autorizado sem incluir outros clientes ou produtos", async t => {
+  mock(t,prisma.systemSetting,"findMany",[]);
   const source = "SIAGRI SISTEMAS - RIO VERDE-GO (MATRIZ)";
   const base = { ...ticket, client: source, ticketType: 2, ownerTeam: "Projetos", service: null, subject: "Dados | CooperMutum" };
   mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
@@ -278,7 +284,7 @@ test("título da matriz vincula ao projeto autorizado sem incluir outros cliente
   assert.equal(result.tickets[0]!.sourceClient, source);
   assert.match(JSON.stringify(query.mock.calls[0]!.arguments[0]), /SIAGRI SISTEMAS/);
   assert.deepEqual((await implementationView(consultant)).tickets, []);
-  assert.doesNotMatch(JSON.stringify(query.mock.calls[1]!.arguments[0]), /SIAGRI SISTEMAS/);
+  assert.match(JSON.stringify(query.mock.calls[2]!.arguments[0]), /createdBy/);
 });
 
 const demand = { ...ticket, subject: "Consulta", category: "Melhoria", taskType: "2 - Adequação", taskStatus: "1 - Triagem" };
@@ -309,6 +315,7 @@ test("atendimentos mantêm status próprio e o Azure prevalece sem contar três 
 });
 
 test("evoluções da matriz e participantes exibem apenas o andamento autorizado e preservam a separação entre projetos", async t => {
+  mock(t,prisma.systemSetting,"findMany",[]);
   const matrix = "SIAGRI SISTEMAS";
   const coop = { ...ticket, ticketType: 2, subject: "Teste (CooperMutum)", client: matrix, category: "Serviço", taskNumber: null };
   mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
@@ -444,6 +451,7 @@ test("somente a administração escolhe uma liderança elegível e a troca reini
 });
 
 test("alertas isolam a liderança, ignoram histórico anterior e agrupam mudanças e versões por cliente", async t => {
+  mock(t,prisma.systemSetting,"findMany",[]);
   mock(t, prisma.user, "findMany", users);
   const { implementationAlerts } = await import("../src/services/ImplementationAlertService");
   const since = new Date(Date.now()-3600000);
@@ -576,6 +584,8 @@ test("liderança cria projeto, associa conta elegível e registra nome do Movide
 });
 
 test("busca e painel lateral respeitam projetos, grafias, origem pública e corte de produção",async t=>{
+  mock(t,prisma.systemSetting,"findMany",[]);
+  mock(t,prisma.user,"findMany",users);
   const {implementationDetail,implementationSearch}=await import("../src/services/ImplementationLookup");
   const config=setup();
   mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(config)});
@@ -776,6 +786,8 @@ test("Clientes e Relatórios respeitam o perfil de implantação e a permissão 
 });
 
 test("análises reconciliam a virada, o título da Coopermutum, o SLA e o Azure sem expor outro cliente",async t=>{
+  mock(t,prisma.systemSetting,"findMany",[]);
+  mock(t,prisma.user,"findMany",users);
   const {loadAnalytics,analyticsOptions,analyticsReport,sectorData,clientSnapshot}=await import("../src/services/ImplementationAnalytics");
   const config=setup();
   const camp=resolveSimerClient("CAMP")!;

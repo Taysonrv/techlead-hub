@@ -37,7 +37,11 @@ export class ChatService {
       `;
       if (wasOffline && nextStatus === "ONLINE") {
         await tx.$executeRaw`
-          INSERT INTO "ChatOnlineEvent" ("userId","occurredAt") VALUES (${userId},CURRENT_TIMESTAMP)
+          INSERT INTO "ChatOnlineEvent" ("userId","occurredAt")
+          SELECT ${userId}, CURRENT_TIMESTAMP WHERE NOT EXISTS (
+            SELECT 1 FROM "ChatOnlineEvent" WHERE "userId"=${userId}
+              AND "occurredAt" >= date_trunc('day',CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'
+          )
         `;
       }
     });

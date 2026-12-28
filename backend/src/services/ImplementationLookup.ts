@@ -2,11 +2,11 @@ import { prisma } from "../database/prisma";
 import { canBrowseImplementation, scoped, visiblePortfolio, productionPortfolio, phaseAt, reject, type Access } from "../domain/Implementation";
 import { resolveSimerClient, portfolioNames, coopermutumSubjectScope, COOPERMUTUM, OPERATIONAL_SCOPE_START } from "../domain/OperationalScope";
 import { AZURE_PRODUCTIVITY_TYPES } from "../domain/AzureProductivityRules";
-import { readPortfolio, ticketProject } from "./ImplementationService";
+import { readPortfolio, ticketProject, matrixScope, routeMatrix } from "./ImplementationService";
 import { azureDevOpsConfiguration } from "./AzureDevOpsClient";
 
 const identity = (text: string) => text.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^a-z0-9]/g,"");
-const scopeFields = { client:true, subject:true, ticketType:true, createdDate:true, ownerTeam:true, service:true,
+const scopeFields = { id:true, movideskId:true, createdBy:true, client:true, subject:true, ticketType:true, createdDate:true, ownerTeam:true, service:true,
   serviceFirstLevel:true, serviceSecondLevel:true, serviceThirdLevel:true } as const;
 async function context(user:Access) {
   if (!canBrowseImplementation(user) && !scoped(user)) reject("Sem acesso à Central.",403);
@@ -32,7 +32,7 @@ export async function implementationSearch(user:Access, value:string, global=fal
   const byClient=[{client:same},...(hits.some(p=>p.client===COOPERMUTUM)?coop:[])];
   const [tickets,tasks]=await Promise.all([
     prisma.ticket.findMany({where:{ticketType:2,isDeleted:false,createdDate:{gte:OPERATIONAL_SCOPE_START},
-      AND:[{OR:[{client:accessible},...coop]},{OR:[...byClient,{subject:contains},{createdBy:contains},...(id?[{movideskId:id}]:[])]}]},
+      AND:[{OR:[{client:accessible},matrixScope,...coop]},{OR:[...byClient,{subject:contains},{createdBy:contains},...(id?[{movideskId:id}]:[])]}]},
       select:{...scopeFields,movideskId:true,status:true,owner:true,taskNumber:true,taskStatus:true},
       orderBy:{createdDate:"desc"},take:40}),
     prisma.azureWorkItem.findMany({where:{client:accessible,azureCreatedAt:{gte:OPERATIONAL_SCOPE_START},
@@ -44,6 +44,7 @@ export async function implementationSearch(user:Access, value:string, global=fal
   const results=hits.slice(0,5).map(p=>({id:"project-"+p.client,type:"Cliente",title:p.client,
     subtitle:p.productionOnly?"SIMER · Produção":p.live?"Central de Implantação · Histórico":"Central de Implantação · "+p.stage,
     path:link(p.client,p.productionOnly?"production":"implementation")}));
+  await routeMatrix(tickets);
   const records=tickets.flatMap(t=>{
     const match=ticketProject(t,projects,production);
     if(!match || (global && match.phase!=="implementation")) return [];
@@ -74,6 +75,7 @@ export async function implementationDetail(user:Access,kind:string,id:number) {
         slaSolutionTimeMinutes:true,slaResponseTimeMinutes:true,stoppedWorkingMinutes:true,responseSlaIndicator:true,
         resolvedDate:true,closedDate:true,lastActionDate:true,lastUpdate:true,canceledDate:true,reopenedDate:true,registeredVersion:true,
         statusHistories:{select:{status:true,changedDate:true,changedByName:true},orderBy:{changedDate:"desc"},take:20}}});
+    if(row) await routeMatrix([row]);
     if(row && ticketProject(row,projects,production))return {...row,url:"https://suporte.aliare.co/Ticket/Edit/"+id};
   }
   if(kind==="task"){

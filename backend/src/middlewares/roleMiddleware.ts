@@ -42,7 +42,11 @@ export function canAccessRoutine(
   { role, permissions }: { role: AuthenticatedUserRole; permissions: unknown },
   permission: string,
 ) {
-  if (role === "ADMIN") return true;
+  if (role === "ADMIN" || permission==="knowledge") return true;
+  if (permission==="management" || permission==="coordination")
+    return role==="COORDENADOR" && (!Array.isArray(permissions) || permissions.includes("coordination") ||
+      (permission==="management" && permissions.includes("dashboard")));
+  if(permission==="technical-leadership" && role!=="COORDENADOR") return false;
   return Array.isArray(permissions)
     ? permissions.includes(permission)
     : (role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission))

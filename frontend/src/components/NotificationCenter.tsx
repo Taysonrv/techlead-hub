@@ -1,4 +1,4 @@
-import { chatAlertPath, mergeChatInbox, type ChatInbox } from "../utils/chatAlerts";
+import { chatInbox, type ChatSummary, chatAlertPath, mergeChatInbox, type ChatInbox } from "../utils/chatAlerts";
 import { implementationNotificationPath, selectPopupCandidates } from "../utils/notificationPopup";
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, TextField,
@@ -162,7 +162,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
     };
   }, []);
   useEffect(() => window.techLeadHub?.notifications?.onChatOpen?.(key => {
-    const path = implementation ? implementationNotificationPath(key, userId) : chatAlertPath(key, userId);
+    const path = implementation ? implementationNotificationPath(key, userId) ?? chatAlertPath(key,userId) : chatAlertPath(key, userId);
     if (path) navigate(path);
   }), [navigate, userId, implementation]);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -174,8 +174,9 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
     identityRef.current = userId;
     return () => { identityRef.current = null; };
   }, [userId]);
+  const [personalInbox,setPersonalInbox]=useState<ChatInbox|null>(null);
   const [serverItems, setItems] = useState<HubNotification[]>([]);
-  const items = useMemo<HubNotification[]>(() => mergeChatInbox(serverItems, inbox), [serverItems, inbox]);
+  const items = useMemo<HubNotification[]>(() => mergeChatInbox(serverItems, inbox ?? personalInbox), [serverItems, inbox, personalInbox]);
   const [readKeys, setReadKeys] = useState<string[]>([]);
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
@@ -250,6 +251,9 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
     loadingRef.current = true;
     try {
       setLoading(true);
+      if(implementation) void api.get<{channels:ChatSummary[]}>("/chat/channels").then(({data})=>{
+        if(identityRef.current===userId)setPersonalInbox(chatInbox(data.channels,userId));
+      }).catch(()=>undefined);
       const response = await api.get<NotificationResponse>(endpoint);
       if(identityRef.current!==userId) return;
       setLoadError("");
@@ -292,7 +296,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
   }, [userId, storageKey, implementation, endpoint]);
 
   const loadMeetingReminders = useCallback(async () => {
-    if (implementation || !userId || meetingLoadingRef.current || Date.now() < meetingRetryAtRef.current) return;
+    if (!userId || meetingLoadingRef.current || Date.now() < meetingRetryAtRef.current) return;
     meetingLoadingRef.current = true;
     try {
       const response = await api.get<{ notifications: HubNotification[] }>("/notifications/meetings");
@@ -322,11 +326,11 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
     } finally {
       meetingLoadingRef.current = false;
     }
-  }, [userId, implementation]);
+  }, [userId]);
 
   // Presença global: o usuário aparece online em qualquer tela autenticada.
   useEffect(() => {
-    if (implementation || !userId) return;
+    if (!userId) return;
     const heartbeat = () => {
       if (document.visibilityState !== "visible") return;
       void api.post("/chat/presence", { status: "ONLINE", source: "global" }).catch(() => undefined);
@@ -338,7 +342,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", heartbeat);
     };
-  }, [userId, implementation]);
+  }, [userId]);
 
   useEffect(() => {
     void load();
@@ -353,7 +357,6 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
   }, [load,implementation]);
 
   useEffect(() => {
-    if (implementation) return;
     void loadMeetingReminders();
     const timer = window.setInterval(() => { if(window.techLeadHub || document.visibilityState!=="hidden") void loadMeetingReminders(); }, 30_000);
     const refresh = () => { void loadMeetingReminders(); };
@@ -362,16 +365,15 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
       window.clearInterval(timer);
       window.removeEventListener("techlead-hub:notifications-refresh", refresh);
     };
-  }, [loadMeetingReminders, implementation]);
+  }, [loadMeetingReminders]);
 
   useEffect(() => {
-    if (implementation) return;
     const updates = window.techLeadHub?.updates;
     if (!updates) return;
 
     void updates.getState().then(addDesktopUpdate).catch(() => undefined);
     return updates.onStateChange(addDesktopUpdate);
-  }, [addDesktopUpdate, implementation]);
+  }, [addDesktopUpdate]);
 
   const enabledForKind = useCallback((kind: NotificationKind) => {
     if(kind==="USER_ONLINE"||kind==="CHAT_MENTION"||kind==="CHAT_MESSAGE")return localPreferences.chat;
@@ -439,7 +441,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
             const native=new Notification(item.title,{body:item.message,silent});
             native.onclick = () => {
               window.focus();
-              const path = implementation ? implementationNotificationPath(item.key, identityRef.current) : chatAlertPath(item.key, identityRef.current);
+              const path = implementation ? item.path || implementationNotificationPath(item.key, identityRef.current) : chatAlertPath(item.key, identityRef.current);
               if (path && identityRef.current === identity) navigate(path);
             };
             window.setTimeout(()=>native.close(),8_000);acknowledge();
@@ -557,7 +559,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
       >
         <Stack direction="row" sx={{ px: 2, py: 1, alignItems: "center", justifyContent: "space-between" }}>
           <Box>
-            <Typography sx={{ fontWeight: 800 }}>{implementation ? "Alertas de Implantação" : "Notificações"}</Typography>
+            <Typography sx={{ fontWeight: 800 }}>{implementation ? "Hub e Implantação" : "Notificações"}</Typography>
             <Typography variant="caption" color="text.secondary">
               {unread.length} não lida(s)
             </Typography>
@@ -666,7 +668,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
         {showPreferences && (
           <Stack sx={{ px: 2, pb: 1.5 }}>
             <Typography variant="caption" sx={{ fontWeight: 850, color: "text.secondary", mb: .5 }}>Neste dispositivo · sons e tipos exibidos</Typography>
-            {([["sound","Som das notificações"],["chat","Chat e menções"],["operation",implementation ? "Aberturas e soluções de tickets" : "Alertas operacionais e reuniões"]] as Array<[keyof LocalNotificationPreferences,string]>).filter(([key]) => !implementation || key !== "chat").map(([key,label]) => <FormControlLabel key={key} control={<Switch size="small" checked={localPreferences[key]} onChange={(_,checked)=>changeLocalPreference(key,checked)} />} label={label} sx={{ "& .MuiFormControlLabel-label": { fontSize: "0.76rem" } }} />)}
+            {([["sound","Som das notificações"],["chat","Chat e menções"],["operation","Alertas operacionais e reuniões"]] as Array<[keyof LocalNotificationPreferences,string]>).map(([key,label]) => <FormControlLabel key={key} control={<Switch size="small" checked={localPreferences[key]} onChange={(_,checked)=>changeLocalPreference(key,checked)} />} label={label} sx={{ "& .MuiFormControlLabel-label": { fontSize: "0.76rem" } }} />)}
             <Divider sx={{ my: .75 }} />
             <Typography variant="caption" sx={{ fontWeight: 850, color: "text.secondary", mb: .5 }}>Conta Hub · sincronizado entre dispositivos</Typography>
             {([
@@ -675,7 +677,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
               ["azureCompleted", "Tarefas concluídas"],
               ["azureUpdated", "Alterações em tarefas"],
               ["desktopAlerts", window.techLeadHub ? "Avisos do Windows" : "Avisos do navegador"],
-            ] as Array<[keyof NotificationPreferences, string]>).filter(([key]) => !implementation || key !== "appVersion").map(([key, label]) => (
+            ] as Array<[keyof NotificationPreferences, string]>).map(([key, label]) => (
               <FormControlLabel
                 key={key}
                 control={

@@ -19,7 +19,11 @@ export function canAccessRoutine(user: RoutineUser, permission: string) {
   if (permission === "implementation") {
     return user.role === "ADMIN" || user.role === "COORDENADOR" || isImplementationWorkspace(user);
   }
-  if (user.role === "ADMIN") return true;
+  if (user.role === "ADMIN" || permission==="knowledge") return true;
+  if(permission==="management" || permission==="coordination")
+    return user.role==="COORDENADOR" && !isImplementationWorkspace(user) && (!Array.isArray(user.permissions)
+      || user.permissions.includes("coordination") || (permission==="management" && user.permissions.includes("dashboard")));
+  if(permission==="technical-leadership" && user.role!=="COORDENADOR") return false;
   if (Array.isArray(user.permissions)) return user.permissions.includes(permission);
   return (user.role === "COORDENADOR" && !["coordination", "technical-leadership"].includes(permission))
     || defaultRoutinePermissions.includes(permission);

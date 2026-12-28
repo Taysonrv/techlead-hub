@@ -1,3 +1,4 @@
+import { TrackingPanel } from "./Tracking";
 import { ShareRecordDialog, type ShareRecord } from "../../components/chat/ShareRecordDialog";
 import { drilldownRows } from "../../utils/drilldownRows";
 import { TicketDrilldownExplorer, type TicketDrilldownFilters } from "../../components/TicketDrilldownExplorer";
@@ -50,6 +51,7 @@ export function TitleCell({ record, select }: {record: Task | Ticket; select: (r
     <Typography component="button" type="button" onClick={()=>select(record)} variant="body2" title={"subject" in record ? record.subject : record.title} sx={{ background:"none",border:0,p:0,color:"inherit",textAlign:"left",cursor:"pointer","&:hover":{textDecoration:"underline"}, whiteSpace: "normal", overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
       {"subject" in record ? record.subject : record.title}
     </Typography>
+    {"subject" in record && record.createdBy && <Typography variant="caption" color="text.secondary" sx={{whiteSpace:"normal"}}>Aberto por {record.createdBy}{record.matchSource && " · SIAGRI · "+record.matchSource}</Typography>}
   </Stack>;
 }
 function DetailFieldGrid({fields}:{fields:[string,ReactNode][]}){
@@ -193,6 +195,7 @@ export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
         {general && ticket && canAccessRoutine(user,"tickets") && <Button size="small" onClick={()=>navigate("/investigacao?q="+encodeURIComponent(title)+"&ticket="+record.id)}>Investigar no Mapa</Button>}
         {version && general && canAccessRoutine(user,"versions") && <Button size="small" onClick={()=>navigate("/versoes?search="+encodeURIComponent(version.split(",")[0]))}>Ver versão</Button>}
       </Box>
+      <TrackingPanel record={record} editable={user?.role==="ADMIN" || (!!user?.permissions?.includes("implementation-lead") && !user.permissions.includes("implementation-consultant"))}/>
       {(hasDates || version) && <Box sx={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,145px),1fr))",gap:1,mb:2}}>
         {[
           ["Abertura",formatDate(record.created)],
@@ -220,13 +223,13 @@ export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
       </DetailSection>
       {hasTaskInfo && <DetailSection title={ticket?"Atendimento":"Desenvolvimento"}>
         <DetailFieldGrid fields={ticket?[
-          ["Responsável",record.owner],["Equipe",record.squad],["Criado por",field("createdBy")||record.createdBy],["Solicitante",field("contact")],
+          ["Responsável",record.owner],["Equipe",record.squad],["Aberto por",field("createdBy")||record.createdBy],["Solicitante",field("contact")],
           ["Protocolo",field("protocol")!==String(record.id)?field("protocol"):null],
           ["Categoria",record.category],["Natureza",record.adjustment??record.taskType],["Setor",record.department],["Origem",field("origin")],
           ["Causa",field("cause")],["Detalhe da causa",field("causeDetail")],
           ["Serviço",[field("serviceFirstLevel"),field("serviceSecondLevel"),field("serviceThirdLevel")].filter(Boolean).join(" › ")||field("service")],
           ["Participantes",users.filter(u=>record.participants.includes(u.id)).map(u=>u.name).join(", ")||"—"],
-          ...(record.sourceClient?[["Organização de origem",record.sourceClient],["Vínculo","Nome do projeto no título"]] as [string,string][]:[]),
+          ...(record.sourceClient?[["Organização de origem",record.sourceClient],["Vínculo",record.matchSource||"Nome do projeto no título"]] as [string,string][]:[]),
         ]:[
           ["Tipo",record.type],["Responsável",record.owner],["Versão entregue",record.version],["Situação",record.blocked?"Bloqueada":record.active?"Em andamento":record.state],
           ...(!limited?([["Criado por",field("createdByName")],["Última alteração por",field("changedByName")],["Módulo",field("module")],
@@ -245,7 +248,7 @@ export function RecordDrawer({ record, tickets, tasks, users, select, back }: {
           ["Resolução",dateTime(detail.resolvedDate)],["Fechamento",dateTime(detail.closedDate)],["Reabertura",dateTime(detail.reopenedDate)],["Cancelamento",dateTime(detail.canceledDate)],
           ["Última ação",dateTime(detail.lastActionDate)],["Atualização",dateTime(detail.lastUpdate??record.lastMovement)]
         ]:[["Criação",dateTime(detail.azureCreatedAt)??formatDate(record.created)],["Conclusão",dateTime(detail.azureClosedAt)??formatDate(record.completed)],
-          ["Última mudança",dateTime(detail.azureChangedAt)],["Limite de SLA",field("slaLimit")]]}/>
+          ["Última mudança",dateTime(detail.azureChangedAt)]]}/>
       </DetailSection>}
       {([["justification","Justificativa"],["description","Descrição"],["workaround","Contorno"],["technicalSolution","Solução técnica"]] as const).map(([key,label])=>
         plain(detail[key])&&<DetailSection key={key} title={label}><Typography variant="body2" sx={{whiteSpace:"pre-wrap"}}>{plain(detail[key])}</Typography></DetailSection>)}

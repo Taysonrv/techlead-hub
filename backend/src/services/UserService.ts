@@ -94,6 +94,8 @@ export class UserService {
       "services","technical-leadership","coordination","imports",
     ]);
     const normalized = [...new Set(permissions.map((item) => item.trim()).filter(Boolean))];
+    if (targetUser.role==="ANALISTA" && normalized.some(key=>["coordination","technical-leadership"].includes(key)))
+      throw new AuthError("As centrais de gestão são exclusivas da Coordenação.",400);
     if (!validProfile(normalized)) throw new AuthError("Escolha um único perfil de Implantação, sem rotinas gerais.", 400);
     const invalid = normalized.filter((item) => !allowedPermissions.has(item));
     if (invalid.length) {

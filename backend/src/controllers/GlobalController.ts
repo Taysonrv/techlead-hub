@@ -1,3 +1,5 @@
+import { scoped } from "../domain/Implementation";
+import { deliveryCalendar } from "../services/ImplementationTracking";
 import { implementationSearch } from "../services/ImplementationLookup";
 import { portfolioNames, PRODUCTION_CLIENTS } from "../domain/OperationalScope";
 import { canBrowseImplementation } from "../domain/Implementation";
@@ -93,7 +95,7 @@ export class GlobalController {
         : path.includes("conhecimento") ? can("knowledge")
         : path.includes("importar") ? can("imports")
         : path.includes("investigacao") ? can("tickets") || can("corrections")
-        : path.includes("inteligencia") ? can("dashboard") || can("known-problems")
+        : path.includes("inteligencia") ? can("management")
         : false;
       return allowed && normalizeSearch([item.title, item.subtitle, ...item.keywords].join(" ")).includes(normalizedQuery);
     }).slice(0, 10);
@@ -477,20 +479,22 @@ export class GlobalController {
     const end = new Date(String(req.query.end ?? ""));
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) return res.status(400).json({ message: "Período inválido." });
 
-    const [tickets, workItems, meetings] = await Promise.all([
-      prisma.ticket.findMany({
+    const restricted = scoped(req.auth!);
+    const [tickets, workItems, deliveries, meetings] = await Promise.all([
+      restricted ? [] : prisma.ticket.findMany({
         where: scopedTicketWhere({ AND: [ticketOperationalScope(), { OR: ["createdDate", "resolvedDate", "closedDate"].map((field) => ({ [field]: { gte: start, lt: end } })) }] }),
         select: { movideskId: true, subject: true, createdDate: true, resolvedDate: true, closedDate: true }, take: 500,
       }),
-      prisma.azureWorkItem.findMany({
+      restricted ? [] : prisma.azureWorkItem.findMany({
         where: scopedAzureWhere({ AND: [azureOperationalScope(), { OR: ["azureCreatedAt", "stateChangedAt", "azureClosedAt"].map((field) => ({ [field]: { gte: start, lt: end } })) }] }),
         select: { id: true, title: true, workItemType: true, azureCreatedAt: true, stateChangedAt: true, azureClosedAt: true, deliveredVersion: true }, take: 500,
       }),
+      deliveryCalendar(req.auth!,start,end),
       calendarMeetingService.listForRange(req.auth!.userId, req.auth!.role, start, end),
     ]);
 
     const inRange = (date: Date | null) => date && date >= start && date < end;
-    const events: Array<Record<string, unknown>> = [];
+    const events: Array<Record<string, unknown>> = [...deliveries];
     tickets.forEach((item) => {
       if (inRange(item.createdDate)) events.push({ id: `to-${item.movideskId}`, date: item.createdDate, kind: "ticket-opened", title: `Ticket #${item.movideskId} aberto`, subtitle: item.subject, path: `/tickets?movidesk=${item.movideskId}` });
       if (inRange(item.resolvedDate)) events.push({ id: `tr-${item.movideskId}`, date: item.resolvedDate, kind: "ticket-resolved", title: `Ticket #${item.movideskId} resolvido`, subtitle: item.subject, path: `/tickets?movidesk=${item.movideskId}` });

@@ -7,10 +7,11 @@ type ForecastDay = {
   iconUrl: string;
   minC: number;
   maxC: number;
-  chanceOfRain: number;
+  chanceOfRain: number|null;
 };
 
 type ForecastResult = {
+  provider?:string;
   location: string;
   days: ForecastDay[];
 };
@@ -48,6 +49,64 @@ function requestedBrazilianState(value: string) {
   return brazilianStateNames[normalized] ?? normalized;
 }
 
+type City = {id:number;nome:string;uf:string};
+let towns:Promise<City[]>|undefined;
+async function requestPublic(url:string) {
+  const res = await fetch(url,{signal:AbortSignal.timeout(7500)});
+  if (!res.ok) throw new Error("Provedor indisponível");
+  return res.json();
+}
+
+async function municipalities() {
+  const data = await requestPublic("https://servicodados.ibge.gov.br/api/v1/localidades/municipios?view=nivelado");
+  if(!Array.isArray(data)) throw new Error("Municípios indisponíveis");
+  const list:City[] = [];
+  for(const row of data){
+    const id=Number(row["municipio-id"] ?? row.id);
+    const nome=row["municipio-nome"] ?? row.nome;
+    const uf=row["UF-sigla"] ?? row.microrregiao?.mesorregiao?.UF?.sigla ?? row["regiao-imediata"]?.["regiao-intermediaria"]?.UF?.sigla;
+    if(/^\d{7}$/.test(String(id)) && typeof nome==="string" && typeof uf==="string") list.push({id,nome,uf});
+  }
+  if(!list.length) throw new Error("Municípios indisponíveis");
+  return list;
+}
+export function inmetDays(data:unknown):ForecastDay[] {
+  if(!data || typeof data!=="object") return [];
+  return Object.entries(data).flatMap(([label,entry])=>{
+    if(!/^\d{2}\/\d{2}\/\d{4}$/.test(label) || !entry || typeof entry!=="object")return [];
+    const date = label.split("/").reverse().join("-");
+    const periods = [entry,entry.manha,entry.tarde,entry.noite].filter(p=>
+      p?.temp_min!=null && p?.temp_max!=null && Number.isFinite(+p.temp_min) && Number.isFinite(+p.temp_max));
+    if(!periods.length)return [];
+    const condition = [...new Set(periods.map(p=>p.resumo).filter(x=>typeof x==="string"))].join(" · ");
+    return [{date,condition:condition||"Sem descrição",iconUrl:"",chanceOfRain:null,
+      minC:Math.min(...periods.map(p=>+p.temp_min)),maxC:Math.max(...periods.map(p=>+p.temp_max))}];
+  }).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,3);
+}
+async function publicForecast(city:string) {
+  const [name="",state=""] = city.split(/\s*(?:,|\/|\s+-\s+)\s*/);
+  const key="inmet:"+normalizeLocation(name)+":"+requestedBrazilianState(state);
+  const cached = forecastCache.get(key);
+  if(cached && cached.expiresAt>Date.now())return {configured:true,city,...cached.result};
+  try{
+    towns ??= municipalities().catch(error=>{towns=undefined;throw error;});
+    const matches=(await towns).filter(t=>normalizeLocation(t.nome)===normalizeLocation(name)
+      && (!state || requestedBrazilianState(t.uf)===requestedBrazilianState(state)));
+    if(matches.length!==1)throw userError("Confira a cidade e informe a UF, por exemplo Rio Verde, GO.",400);
+    const town=matches[0]!;
+    const data=await requestPublic("https://apiprevmet3.inmet.gov.br/previsao/"+town.id) as Record<string,unknown>;
+    const days=inmetDays(data[town.id]);
+    if(!days.length)throw new Error("Previsão indisponível");
+    const result={location:town.nome+", "+town.uf,days,provider:"INMET"};
+    if(forecastCache.size>=1000)forecastCache.clear();
+    forecastCache.set(key,{result,expiresAt:Date.now()+FORECAST_TTL_MS});
+    return {configured:true,city,...result};
+  }catch(error){
+    if((error as {statusCode?:number}).statusCode===400)throw error;
+    throw userError("Previsão temporariamente indisponível. Tente novamente mais tarde.",502);
+  }
+}
+
 export class CalendarWeatherService {
   async getLocation(userId: number) {
     const rows = await prisma.$queryRaw<Array<{ weatherCity: string | null }>>`
@@ -72,10 +131,18 @@ export class CalendarWeatherService {
   }
 
   async getForecast(userId: number) {
-    const [city, apiKey] = await Promise.all([this.getLocation(userId), systemConfigurationService.getWeatherApiKey()]);
-    if (!apiKey) return { configured: false, city, location: null, days: [] as ForecastDay[] };
-    if (!city) return { configured: true, city: null, location: null, days: [] as ForecastDay[] };
-
+    const city = await this.getLocation(userId);
+    if(!city) return {configured:true,city:null,location:null,days:[] as ForecastDay[]};
+    const apiKey = await systemConfigurationService.getWeatherApiKey().catch(()=>null);
+    if(apiKey){
+      try {
+        const forecast = await this.configuredForecast(city,apiKey);
+        if(forecast.days.length) return forecast;
+      } catch { /* O provedor público também atende instalações sem chave compartilhada. */ }
+    }
+    return publicForecast(city);
+  }
+  private async configuredForecast(city:string,apiKey:string) {
     const cacheKey = `br-state-v3:${city.trim().toLocaleLowerCase("pt-BR")}`;
     const cached = forecastCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {

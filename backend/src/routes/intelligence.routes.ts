@@ -4,7 +4,7 @@ import { requireAnyPermission } from "../middlewares/routinePermissionMiddleware
 import { operationalIntelligenceService } from "../services/OperationalIntelligenceService";
 
 export const intelligenceRoutes=Router();
-intelligenceRoutes.use(requireAnyPermission("dashboard","tickets","attention","coordination","known-problems"));
+intelligenceRoutes.use(requireAnyPermission("management"));
 
 intelligenceRoutes.get("/overview",async(req:AuthenticatedRequest,res)=>{
   try{

@@ -22,8 +22,10 @@ function mockMethod(t: TestContext, target: any, name: string, replacement: any)
   t.after(() => { target[name] = original; });
 }
 
-function setup(t: TestContext, reconciled: boolean, coopermutumTitles = true, dexSeeds = true) {
+function setup(t: TestContext, reconciled: boolean, coopermutumTitles = true, dexSeeds = true, members:unknown[] = []) {
   const now = new Date();
+  mockMethod(t,prisma.systemSetting,"findUnique",async()=>null);
+  mockMethod(t,prisma.user,"findMany",async()=>members);
   const saved: any[] = [];
   const previous = { createdAt: now, metadata: { coopermutumTitles, dexSeeds, startedAt: new Date(now.getTime() - 60_000).toISOString() } };
   mockMethod(t, prisma.auditLog, "findFirst", async (args: any) => {
@@ -183,4 +185,34 @@ test("uma organização nova recebe histórico atual e arquivado na próxima inc
   await service.syncTickets(null,false,false);
   assert.deepEqual(calls.map(c=>[!!c.past,c.projectBackfill]),[[false,[client]],[true,[client]]]);
   assert.deepEqual(saved[0].metadata.additionalProjects,[client]);
+});
+
+test("Opened By recupera o histórico da SIAGRI com filtro por autor e preserva a origem",async t=>{
+  const author="Ana D'Ávila";
+  const {saved}=setup(t,true,true,true,[{id:42,role:"ANALISTA",permissions:["implementation-consultant"],name:author}]);
+  const service=new MovideskService();
+  const seen:number[]=[];
+  t.mock.method(service as any,"token",()=>"fixture");
+  t.mock.method(service as any,"getWithRetry",async(url:string,config:any)=>{
+    const filter=config.params.$filter;
+    if(!filter.includes("createdBy/businessName"))return {data:[]};
+    assert.match(filter,/SIAGRI SISTEMAS/);
+    assert.ok(filter.includes("Ana D''Ávila"));
+    assert.match(filter,/createdDate ge 2026-01-01/);
+    const id=url.endsWith("/past")?12:10;
+    const row={id,type:2,subject:"Dúvida fiscal",createdBy:{businessName:author},
+      clients:[{organization:{businessName:"SIAGRI SISTEMAS"}}],lastUpdate:"2026-08-02T12:00:00.000Z"};
+    return {data:[row,{...row,id:id+1,createdBy:{businessName:"Outro"}}]};
+  });
+  t.mock.method(MovideskJsonImportService.prototype,"execute",async(buffer:Buffer)=>{
+    const rows=JSON.parse(buffer.toString());
+    for(const r of rows){
+      assert.equal(r.clients[0].organization.businessName,"SIAGRI SISTEMAS");
+      seen.push(r.id);
+    }
+    return {totalRows:rows.length,created:rows.length,updated:0,ignored:0,errors:0};
+  });
+  await service.syncTickets(null,false,false);
+  assert.deepEqual(seen,[10,12]);
+  assert.deepEqual(saved[0].metadata.openers,[author]);
 });

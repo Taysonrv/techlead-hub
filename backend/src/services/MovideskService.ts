@@ -1,3 +1,6 @@
+import { consultantNames } from "./ImplementationService";
+import { setSyncAuthors } from "../domain/OperationalScope";
+import { normalizeOperationalText } from "../domain/OperationalLifecycleRules";
 import { publishChanges } from "../jobs/ImplementationLive";
 import { additionalProjectClients, DEX_SEEDS, portfolioNames, scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
 import axios from "axios";
@@ -54,6 +57,7 @@ type RemoteTicket = Record<string, unknown>;
 type ScopedRead = {
   since?: Date | null; cursor?: TicketCursor | null; past?: boolean; descending?: boolean;
   select?: string; expand?: string; size?: number;
+  openerBackfill?: boolean;
   projectBackfill?: string[];
   titleBackfill?: boolean; dexBackfill?: boolean; backfillOnly?: boolean;
 };
@@ -156,6 +160,7 @@ let baselinePromise: Promise<void> | null = null;
 
 
 export class MovideskService {
+  private openers = new Map<string,string>();
   private readonly url = process.env.MOVIDESK_URL?.trim() || "https://api.movidesk.com/public/v1";
 
   private token() {
@@ -245,7 +250,15 @@ export class MovideskService {
       chunks.push(`clients/any(c: ${terms.join(" or ")})`);
     }
     for(const clause of chunks) backfill.add(clause);
-    const filters = options.backfillOnly ? [...backfill] : [...this.remoteClientScopes(added), ...chunks, titleScope, dexScope];
+    const authorScopes:string[] = [];
+    const names = [...this.openers.values()];
+    for(let i=0;i<names.length;i+=4){
+      const authors = names.slice(i,i+4).map(name=>"createdBy/businessName eq "+this.odataString(name));
+      const scope = "("+this.siagriScope()+") and type eq 2 and ("+authors.join(" or ")+")";
+      authorScopes.push(scope);
+      if(options.openerBackfill) backfill.add(scope);
+    }
+    const filters = options.backfillOnly ? [...backfill] : [...this.remoteClientScopes(added), ...chunks, titleScope, dexScope,...authorScopes];
     const streams = filters.map(scope => ({
       scope, cursor: options.cursor ?? null, buffer: [] as { row: RemoteTicket; cursor: TicketCursor }[], done: false,
     }));
@@ -1419,8 +1432,12 @@ export class MovideskService {
     const ownerName = owner && typeof owner === "object" && !Array.isArray(owner)
       ? (owner as Record<string, unknown>).businessName
       : null;
+    const creator = (row as {createdBy?:{businessName?:string}}).createdBy?.businessName;
+    const byConsultant = typeof creator==="string" && Number((row as RemoteTicket).type)===2 &&
+      this.openers.has(normalizeOperationalText(creator).replace(/\s+/g," "));
     const subject = (row as RemoteTicket).subject;
     return names.find(name => isSimerClient(name))
+      ?? names.find(name => byConsultant && SIAGRI_ORGANIZATIONS.includes(name.toUpperCase()))
       ?? names.find(name => isConditionalSupportTicket(name, typeof ownerName === "string" ? ownerName : null))
       ?? names.find(name => typeof subject === "string" && Number((row as RemoteTicket).type) === 2 &&
         isCoopermutumSubject(name, subject))
@@ -1466,10 +1483,10 @@ export class MovideskService {
     const reconciliation = movideskReconciliationDue(movideskSyncAnchor(lastReconciliation), now);
     const incrementalSince = computeMovideskIncrementalSince(movideskSyncAnchor(lastIncremental), now);
     const recoverySince = new Date(Math.max(SYNC_SCOPE_START.getTime(), now.getTime() - MOVIDESK_RECONCILIATION_DAYS * 24 * 60 * 60_000));
-    const previous = lastIncremental?.metadata as { coopermutumTitles?: boolean; dexSeeds?: boolean; additionalProjects?: string[] } | null;
+    const previous = lastIncremental?.metadata as { coopermutumTitles?: boolean; dexSeeds?: boolean; additionalProjects?: string[]; openers?:string[] } | null;
     const additionalProjects = additionalProjectClients();
     const projectBackfill = additionalProjects.filter(c=>!previous?.additionalProjects?.includes(c));
-    return { additionalProjects, projectBackfill, since: reconciliation && recoverySince < incrementalSince ? recoverySince : incrementalSince,
+    return { additionalProjects, projectBackfill, openerBackfill:[...this.openers.values()].some(name=>!previous?.openers?.includes(name)), since: reconciliation && recoverySince < incrementalSince ? recoverySince : incrementalSince,
       reconciliation, titleBackfill: !previous?.coopermutumTitles, dexBackfill: !previous?.dexSeeds };
   }
 
@@ -1512,6 +1529,8 @@ export class MovideskService {
     refreshAnalyticalMetadata = true,
   ): Promise<SyncSummary> {
     const startedAt = new Date();
+    this.openers = await consultantNames();
+    setSyncAuthors([...this.openers.values()]);
     const window = forceFull ? null : await this.incrementalWindow(startedAt);
     const since = window?.since ?? null;
     const mode: SyncSummary["mode"] = since ? "INCREMENTAL" : "FULL";
@@ -1543,7 +1562,7 @@ export class MovideskService {
     }
 
     let skip = initialSkip;
-    for await (const rows of this.scopedPages({ since, cursor: fullCursor, titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill, projectBackfill:window?.projectBackfill })) {
+    for await (const rows of this.scopedPages({ since, cursor: fullCursor, titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill, openerBackfill:window?.openerBackfill, projectBackfill:window?.projectBackfill })) {
       summary.queriedPages = (summary.queriedPages ?? 0) + 1;
       if (!rows.length) break;
 
@@ -1587,12 +1606,12 @@ export class MovideskService {
       if (rows.length < PAGE_SIZE) break;
     }
 
-    if (mode === "FULL" || window?.titleBackfill || window?.dexBackfill || window?.projectBackfill.length) {
+    if (mode === "FULL" || window?.titleBackfill || window?.dexBackfill || window?.openerBackfill || window?.projectBackfill.length) {
       // /tickets contém somente tickets com lastUpdate recente. A rota
       // /tickets/past completa o baseline com tickets cuja atualização
       // ultrapassou a janela de 90 dias documentada pelo Movidesk.
       let pastSkip = 0;
-      for await (const rows of this.scopedPages({ past: true, backfillOnly: mode === "INCREMENTAL", titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill, projectBackfill:window?.projectBackfill })) {
+      for await (const rows of this.scopedPages({ past: true, backfillOnly: mode === "INCREMENTAL", titleBackfill: window?.titleBackfill, dexBackfill: window?.dexBackfill, openerBackfill:window?.openerBackfill, projectBackfill:window?.projectBackfill })) {
         summary.queriedPages = (summary.queriedPages ?? 0) + 1;
         if (!rows.length) break;
         const scopedRows = rows.filter(row => this.ticketClientName(row) !== null);
@@ -1633,7 +1652,7 @@ export class MovideskService {
           metadata: {
             startedAt: startedAt.toISOString(),
             reconciliation: summary.reconciliation ?? false,
-            coopermutumTitles: true, dexSeeds: true, additionalProjects: window?.additionalProjects ?? [],
+            coopermutumTitles: true, dexSeeds: true, openers:[...this.openers.values()], additionalProjects: window?.additionalProjects ?? [],
             queriedPages: summary.queriedPages ?? 0,
             since: summary.since,
             pages: summary.pages,

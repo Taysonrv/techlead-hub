@@ -1,3 +1,6 @@
+import { tracking,trackingEvents } from "../services/ImplementationTracking";
+import { reviewMatrix } from "../services/ImplementationService";
+import { NotificationService } from "../services/NotificationService";
 import multer from "multer";
 import { requireDocumentAccess, documentLimit, addDocument, readDocument, listDocuments } from "../services/ImplementationDocuments";
 import { reportEndpoints } from "./report.routes";
@@ -88,14 +91,46 @@ implementationRoutes.put("/monitoring", async (req: AuthenticatedRequest, res) =
   try { await savePlan(req.auth!, req.body); res.sendStatus(204); }
   catch (e) { failure(res, e); }
 });
+implementationRoutes.get("/matrix", async (req:AuthenticatedRequest,res)=>{
+  try { res.set("Cache-Control","no-store").json(await reviewMatrix(req.auth!)); } catch(e){failure(res,e);}
+});
+implementationRoutes.put("/matrix", async (req:AuthenticatedRequest,res)=>{
+  try {
+    if(!req.body?.id)return res.sendStatus(400);
+    await reviewMatrix(req.auth!,req.body); res.sendStatus(204);
+  } catch(e){failure(res,e);}
+});
+implementationRoutes.get("/tracking", async (req:AuthenticatedRequest,res)=>{
+  try { res.set("Cache-Control","no-store").json(await tracking(req.auth!,req.query as unknown as Parameters<typeof tracking>[1],"read")); }
+  catch(e){failure(res,e);}
+});
+for(const action of ["save","follow"] as const) implementationRoutes.put("/tracking/"+action, async (req:AuthenticatedRequest,res)=>{
+  try { res.json(await tracking(req.auth!,req.body,action)); } catch(e){failure(res,e);}
+});
 const notifications = new NotificationController();
 implementationRoutes.use("/notifications", (req: AuthenticatedRequest, res, next) => {
-  if (!req.auth?.permissions?.includes("implementation-lead") || !scoped(req.auth))
-    return res.status(403).json({ message: "Acesso exclusivo da liderança de Implantação." });
+  if (!req.auth || !scoped(req.auth))
+    return res.status(403).json({ message: "Acesso da Implantação." });
   next();
 });
 implementationRoutes.get("/notifications", async (req: AuthenticatedRequest, res) => {
-  try { res.set("Cache-Control", "no-store").json(await implementationAlerts(req.auth!)); }
+  try {
+    const user=req.auth!;
+    const service=new NotificationService();
+    const [general,area,following]=await Promise.all([service.personalEvents(user.userId),implementationAlerts(user),trackingEvents(user)]);
+    const tracked = await service.withReadState(user.userId,[...general,...following]);
+    const ticketSla=new Set(following.flatMap(item=>{
+      const match=/^(impl:\d+:ticket:\d+):watch:[a-f0-9]+:sla:/.exec(item.key);
+      return match?[match[1]]:[];
+    }));
+    const specific=area.notifications.filter(item=>{
+      const match=/^(impl:\d+:ticket:\d+):(?:deadline|late):/.exec(item.key);
+      return !match || !ticketSla.has(match[1]);
+    });
+    const items=[...tracked,...specific].sort((a,b)=>+b.occurredAt-+a.occurredAt);
+    const unique = new Map(items.map(item=>[item.key,item]));
+    res.set("Cache-Control","no-store").json({...area,enabled:true,notifications:[...unique.values()].slice(0,150)});
+  }
   catch (e) { failure(res, e); }
 });
 implementationRoutes.post("/notifications/read", notifications.markRead);
@@ -118,6 +153,7 @@ implementationRoutes.put("/", async (req: AuthenticatedRequest, res) => {
 export function implementationBoundary(req: AuthenticatedRequest, res: Response, next: () => void) {
   if (!req.auth || !scoped(req.auth)) return next();
   const chat = /^\/chat\/(?:presence|events(?:\/changes)?|participants|search|direct\/\d+|messages\/\d+|channels(?:\/\d+(?:\/(?:typing|inbox|pins|read|search|messages|attachments(?:\/\d+)?))?)?)\/?$/i;
-  if (chat.test(req.path) || (req.auth.permissions?.includes("knowledge") && /^\/knowledge\/(search|status)\/?$/i.test(req.path))) return next();
+  const general = /^\/(?:knowledge\/(?:search|status)|notifications\/meetings|global\/calendar(?:\/(?:weather(?:\/location)?|participants|meetings(?:\/\d+)?))?)\/?$/i;
+  if (chat.test(req.path) || general.test(req.path)) return next();
   res.status(403).json({ message: "Rotina indisponível para este perfil de Implantação." });
 }
