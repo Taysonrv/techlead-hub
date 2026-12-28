@@ -20,6 +20,13 @@ const horizontalPadding = { xs: 1.75, sm: 2.5 };
 
 export function DetailDrawer({ open, onClose, eyebrow, title, subtitle, children, actions, footer, compact, ModalProps }: DetailDrawerProps) {
   const titleId = useId();
+  return <DetailDrawerFrame {...{ open, onClose, compact, ModalProps, titleId }}>
+    <DetailDrawerContent {...{ titleId, onClose, eyebrow, title, subtitle, actions, footer }}>{children}</DetailDrawerContent>
+  </DetailDrawerFrame>;
+}
+
+export function DetailDrawerFrame({ open, onClose, compact, ModalProps, titleId, children }:
+  Pick<DetailDrawerProps,"open"|"onClose"|"compact"|"ModalProps"|"children"> & {titleId:string}) {
   return (
     <Drawer
       anchor="right"
@@ -36,6 +43,14 @@ export function DetailDrawer({ open, onClose, eyebrow, title, subtitle, children
         },
       }}
     >
+      {children}
+    </Drawer>
+  );
+}
+
+export function DetailDrawerContent({ titleId, onClose, eyebrow, title, subtitle, children, actions, footer }:
+  Omit<DetailDrawerProps,"open"|"compact"|"ModalProps"> & {titleId:string}) {
+  return <>
       <Box component="header" sx={{
         flexShrink: 0, px: horizontalPadding, py: 1.75, borderBottom: "1px solid", borderColor: "divider",
         bgcolor: "var(--hub-surface-raised)", maxHeight: "45dvh", overflowY: "auto",
@@ -45,7 +60,7 @@ export function DetailDrawer({ open, onClose, eyebrow, title, subtitle, children
             {eyebrow && <Typography variant="overline" color="text.secondary" sx={{ display: "block", lineHeight: 1.3, mb: .4 }}>
               {eyebrow}
             </Typography>}
-            <Typography component="h2" variant="h6" id={titleId} sx={{ fontWeight: 850, lineHeight: 1.25 }}>{title}</Typography>
+            <Typography component="h2" variant="h6" id={titleId} tabIndex={-1} sx={{ fontWeight: 850, lineHeight: 1.25 }}>{title}</Typography>
             {subtitle && <Typography component="div" variant="body2" color="text.secondary" sx={{ mt: .45 }}>{subtitle}</Typography>}
           </Box>
           <IconButton aria-label="Fechar detalhes" onClick={onClose} size="small"
@@ -67,6 +82,5 @@ export function DetailDrawer({ open, onClose, eyebrow, title, subtitle, children
       {footer && <Box component="footer" sx={{ flexShrink: 0, px: horizontalPadding, py: 1, borderTop: "1px solid", borderColor: "divider" }}>
         {footer}
       </Box>}
-    </Drawer>
-  );
+  </>;
 }

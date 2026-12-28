@@ -19,7 +19,7 @@ import { monitor, type Monitoring } from "./monitoring";
 import { ResultCharts } from "./ResultCharts";
 import { ProjectEditor } from "./ProjectEditor";
 import { GridTable, RecordDrawer, SelectionDrawer, TaskProgress, TitleCell } from "./Records";
-import { pendingByConsultant, detailTasks, recordKey, measuredSla, slaLabel, type Explore, categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
+import { pendingByConsultant, detailTasks, followLink, recordKey, measuredSla, slaLabel, type Explore, categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
 
 const adjustmentTab = 6;
 const tabs = [[0, "Visão geral"], [10,"Projetos"], [5,"Resultados"], [7, "Plano de ação"], [8, "Entregas"], [1, "Atendimentos"], [adjustmentTab, "Adequações e melhorias"],
@@ -134,7 +134,8 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
   const setEditor=(editor:Project | "new" | null)=>setDraft(editor?{editor,data}:null);
   const [subset,setSubset] = useState<{title:string; keys:string[]} | null>(null);
   const [batch,setBatch] = useState<{title: string; keys: string[]} | null>(null);
-  const [selection, setRecord] = useState<Ticket | Task | null>(null);
+  const [path, setPath] = useState<string[]>([]);
+  const setRecord = (item:Ticket | Task | null) => setPath(item ? [recordKey(item)] : []);
   const records = useMemo(() => detailTasks(data), [data]);
   const [unavailable, setUnavailable] = useState(false);
   const [openedAlert, setOpenedAlert] = useState("");
@@ -201,12 +202,11 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
     setRecord(items.length === 1 ? items[0] : null);
   };
   const openTask = (t:Ticket,id:number)=>{
-    const linked = records.filter(item=>item.client===t.client && item.phase===t.phase &&
-      (item.id===id || t.taskLinks.some(link=>link.id===item.id)));
-    if (linked.length) explore("Tarefas do atendimento #"+t.id,linked);
-    else setRecord(t);
+    const task = t.taskLinks.length===1 && records.find(item=>item.client===t.client && item.phase===t.phase && item.id===id);
+    setPath(task ? [recordKey(t),recordKey(task)] : [recordKey(t)]);
   };
-  const record = selection && index.get(recordKey(selection));
+  const trail = path.flatMap(key => index.get(key) ?? []);
+  const record = trail.at(-1);
   const openRecord = (r: Task | Ticket) => setRecord(r);
   const panel = <ProjectMonitor key={JSON.stringify([tab,filters.includePrevious,filters.phase,filters.client,filters.person,filters.creator,filters.scope,filters.from,filters.to])}
     {...{report,data,view,user,canEdit,refresh,tab,filters,records}} open={openRecord} explore={explore}
@@ -487,7 +487,10 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
         setTab("subject" in items[0]?1:3);
       }}
       items={batch.keys.flatMap(key => index.get(key) ?? [])} close={() => setBatch(null)} select={setRecord} />}
-    {record && <RecordDrawer key={recordKey(record)} record={record} back={batch ? () => setRecord(null) : undefined}
-      select={next => { if (!next) setBatch(null); setRecord(next); }} users={users} tasks={records} tickets={data.tickets} />}
+    {record && <RecordDrawer trail={trail} fromList={!!batch}
+      back={() => setPath(trail.slice(0,-1).map(recordKey))}
+      close={() => { setBatch(null); setPath([]); }}
+      select={next => setPath(followLink(trail.map(recordKey),next))}
+      users={users} tasks={records} tickets={data.tickets} />}
   </Stack>;
 }

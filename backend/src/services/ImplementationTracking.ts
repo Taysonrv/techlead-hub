@@ -9,6 +9,7 @@ import type { AppNotification } from "./NotificationService";
 type Target = { kind:"task"|"ticket"; id:number; client:string; phase:string };
 type Commitment = { requested:boolean; promise:string|null; agreed:string|null; revision:string|null };
 type RecordState = Target & {
+  taskIds?: number[];
   active:boolean; status:string|null; owner:string|null; priority:string; movement:string;
   interaction?:string|null; sla:Date|null; version:string|null; commitment:Commitment;
 };
@@ -39,7 +40,7 @@ async function records(user:Access) {
   }
   for(const task of view.tasks) addTask(task,task);
   for(const t of view.tickets){
-    add({kind:"ticket",id:t.id,client:t.client,phase:t.phase,active:t.open,status:t.status,owner:t.owner,
+    add({kind:"ticket",taskIds:t.taskLinks.map(link=>link.id),id:t.id,client:t.client,phase:t.phase,active:t.open,status:t.status,owner:t.owner,
       interaction:lastActions.get(t.id)?.toISOString()??null,priority:t.urgency ?? "",movement:t.lastMovement.toISOString(),sla:t.paused?null:t.due,
       version:JSON.stringify(t.taskLinks.map(l=>[l.id,l.state,l.version]).sort()),commitment:empty});
     for(const link of t.taskLinks) addTask(link,t,link.source==="Azure DevOps");
@@ -60,6 +61,16 @@ export function validDeadline(day:unknown) {
   const date = new Date(day);
   return Number.isFinite(+date) && date.toISOString().slice(0,10)===day;
 }
+// Reutiliza apenas os vínculos autorizados no mesmo projeto e fase, sem buscar cada tarefa novamente.
+export function linkedDeadlines(ticket: Target & {taskIds?: number[]}, find: (target:Target)=>Pick<RecordState,"sla"|"commitment"> | undefined) {
+  return [...new Set(ticket.taskIds)].flatMap(id=>{
+    const task = find({kind:"task",id,client:ticket.client,phase:ticket.phase});
+    if (!task) return [];
+    const {requested,promise,agreed} = task.commitment;
+    return [{id,sla:task.sla,requested,promise,agreed}];
+  });
+}
+
 export async function tracking(user:Access,input:Target,action:"read"|"save"|"follow"){
   if(!input || !Number.isSafeInteger(Number(input.id)) || Number(input.id)<=0 || typeof input.client!=="string" ||
     typeof input.phase!=="string" || !["ticket","task"].includes(input.kind)) reject("Registro inválido.");
@@ -90,7 +101,8 @@ export async function tracking(user:Access,input:Target,action:"read"|"save"|"fo
       create:{key:followKey,encrypted:false,updatedById:user.userId,value:JSON.stringify({snapshot:snapshot(r),events:[]})}});
   }
   const following = !!await prisma.systemSetting.findUnique({where:{key:followKey},select:{key:true}});
-  return {following,commitment:r.commitment,sla:r.sla};
+  return {following,commitment:r.commitment,sla:r.sla,
+    ...(r.kind==="ticket" ? {linkedTasks:linkedDeadlines(r, target=>map.get(identifier(target)))} : {})};
 }
 
 export function deadlineRisk(date:string,now:Date,instant?:Date):keyof typeof riskLabels {

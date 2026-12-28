@@ -1,8 +1,14 @@
 # Central de Implantação
 
+## Painel de atendimentos e tarefas
+
+Em **Tarefas vinculadas**, o cartão de cada tarefa apresenta o andamento, o responsável e o SLA da tarefa. Quando cadastrados, a promessa e o prazo combinado aparecem ao lado. O SLA de solução do atendimento continua separado.
+
+Selecione o cartão para abrir o detalhe no mesmo painel. **Voltar** ou **Esc** retorna um nível por vez, preservando a pesquisa da lista. O **X** fecha o painel inteiro. Selecione **Mais ações** para copiar o número, o link ou o resumo. Expanda as seções abaixo dos vínculos para consultar dados técnicos e histórico.
+
 ## Prazos e acompanhamento
 
-No painel de uma tarefa, a liderança de Implantação e a administração podem marcar a solicitação de prioridade, registrar a promessa do Desenvolvimento e informar o prazo negociado. O registro da solicitação é interno ao Hub. A prioridade e o SLA vindos do Azure permanecem intactos. Para antecipar uma data, altere o campo e salve. O Hub registra autor e valores anterior e novo em auditoria e recusa gravações sobre uma revisão desatualizada.
+Em **Prazos e prioridade → Editar**, a liderança de Implantação e a administração podem marcar a solicitação de prioridade, registrar a promessa do Desenvolvimento e informar o prazo negociado. O registro da solicitação é interno ao Hub. A prioridade e o SLA vindos do Azure permanecem intactos. Para antecipar uma data, altere o campo e salve. O Hub registra autor e valores anterior e novo em auditoria e recusa gravações sobre uma revisão desatualizada.
 
 No calendário, a data de promessa aparece em roxo e o prazo combinado em azul. O SLA aparece em verde quando faltam mais de dois dias corridos, amarelo nos dois dias anteriores, laranja no dia e vermelho após o vencimento. O SLA respeita o horário de Brasília. Promessas e combinados valem até o fim do dia. Os eventos mostram a situação por escrito, o cliente e o responsável. Selecione a tarefa para abrir os detalhes. Tarefas inativas saem da agenda.
 

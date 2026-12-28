@@ -35,6 +35,12 @@ export type Task = RecordBase & {
 export type Entry = Task | Ticket;
 export type Explore = (title: string, items: Entry[]) => void;
 export const recordKey = (item: Entry) => JSON.stringify(["subject" in item, item.id, item.client, item.phase]);
+// Ao reencontrar o ticket de origem, retorna ao quadro existente em vez de criar um ciclo.
+export function followLink(path: string[], target: Entry) {
+  const key = recordKey(target);
+  const position = path.indexOf(key);
+  return position < 0 ? [...path, key] : path.slice(0, position + 1);
+}
 export const measuredSla = (t: Ticket) => t.sla === "within" || t.sla === "outside";
 export const slaLabel = (t: Ticket) => t.sla === "within" ? "No prazo" : t.sla === "outside" ? "Fora do prazo"
   : t.sla === "excluded" ? "Fora da regra" : t.solved ? "Sem medição" : "—";

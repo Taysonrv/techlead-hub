@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { matchCustomer } from "../src/domain/ImplementationMatching";
 import { resolveSimerClient } from "../src/domain/OperationalScope";
-import { changes, deadlineRisk, validDeadline } from "../src/services/ImplementationTracking";
+import { changes, deadlineRisk, linkedDeadlines, validDeadline } from "../src/services/ImplementationTracking";
 import { canAccessRoutine } from "../src/middlewares/roleMiddleware";
 import { CalendarWeatherService } from "../src/services/CalendarWeatherService";
 import { systemConfigurationService } from "../src/services/SystemConfigurationService";
@@ -63,4 +63,14 @@ test("previsão sem chave usa a UF, agrupa turnos do INMET e não inventa probab
   await service.getForecast(1);
   assert.equal(calls.length,2);
   assert.match(calls[1]!,/inmet.gov.br\/previsao\/5218805$/);
+});
+
+test("prévia de prazos deduplica vínculos e usa cliente e fase do ticket sem expor revisões",()=>{
+  const ticket = {kind:"ticket" as const,id:42,client:"CAMP",phase:"implementation",taskIds:[12,12,13]};
+  const sla = new Date("2026-12-29T13:00:00Z");
+  const preview = linkedDeadlines(ticket,target=>{
+    assert.deepEqual(target,{kind:"task",id:target.id,client:"CAMP",phase:"implementation"});
+    return target.id===12 ? {sla,commitment:{promise:"2026-12-28",agreed:null,requested:true,revision:"abc"}} : undefined;
+  });
+  assert.deepEqual(preview,[{id:12,sla,promise:"2026-12-28",agreed:null,requested:true}]);
 });
