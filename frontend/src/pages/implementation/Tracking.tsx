@@ -76,7 +76,7 @@ export function TrackingPanel({record,editable}:{record:Task|Ticket;editable:boo
 }
 
 type Candidate={id:number;subject:string;date:string;openedBy:string;source:string;choices:string[];client:string|null;revision:string|null};
-export function MatrixReview({refresh}:{refresh:()=>void}) {
+export function MatrixReview({refresh,pending}:{refresh:()=>void;pending?:{name:string;ids:number[]}}) {
   const [open,setOpen]=useState(false);
   const [busy,setBusy]=useState(false);
   const [rows,setRows]=useState<Candidate[]>([]);
@@ -95,12 +95,13 @@ export function MatrixReview({refresh}:{refresh:()=>void}) {
     } catch(e){setError(getApiErrorMessage(e,"Não foi possível atualizar os vínculos."));}
     finally{setBusy(false);}
   }
-  const list=rows.filter(r=>(!onlyPending||!r.client)&&[r.openedBy,r.subject,r.id,r.client].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const list=rows.filter(r=>(!pending||pending.ids.includes(r.id))&&(!onlyPending||!r.client)&&[r.openedBy,r.subject,r.id,r.client].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   return <>
-    <Button variant="outlined" startIcon={<LinkOutlined/>}
-      onClick={()=>{setOpen(true);void load();}}>Vínculos SIAGRI</Button>
+    <Button variant={pending?"text":"outlined"} color={pending?"warning":"primary"} startIcon={pending?undefined:<LinkOutlined/>}
+      aria-label={pending?"Revisar vínculos SIAGRI de "+pending.name:undefined}
+      onClick={()=>{setOpen(true);void load();}}>{pending?pending.ids.length+" para revisar":"Vínculos SIAGRI"}</Button>
     <Dialog open={open} onClose={()=>setOpen(false)} fullWidth maxWidth="md">
-      <DialogTitle>Atendimentos abertos na SIAGRI</DialogTitle>
+      <DialogTitle>Atendimentos abertos na SIAGRI{pending && " · "+pending.name}</DialogTitle>
       <DialogContent dividers>
         <Typography variant="body2" color="text.secondary">O Hub considera o título e a descrição inicial. Casos sem vínculo ficam fora dos indicadores. A organização no Movidesk é preservada.</Typography>
         <Stack direction={{xs:"column",sm:"row"}} sx={{gap:1.5,my:2}}>

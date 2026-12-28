@@ -39,7 +39,7 @@ export const measuredSla = (t: Ticket) => t.sla === "within" || t.sla === "outsi
 export const slaLabel = (t: Ticket) => t.sla === "within" ? "No prazo" : t.sla === "outside" ? "Fora do prazo"
   : t.sla === "excluded" ? "Fora da regra" : t.solved ? "Sem medição" : "—";
 export type Recipient = {id:number; name:string; email:string|null; lead:boolean; version:string};
-export type Data = { receivesAlerts?: boolean; monitoring?: Monitoring; recipients: Recipient[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
+export type Data = { pendingSIAGRI?: {id:number;author:number;date:string}[]; receivesAlerts?: boolean; monitoring?: Monitoring; recipients: Recipient[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
 export const formatDate = (day?: string | null) => day ? day.split("-").reverse().join("/") : "—";
 export const short = (client: string) => client.includes("COOPERATIVA AGROPECUARIA COMAG") ? "COMAG" : client.split(" - ")[0];
 export const norm = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
@@ -83,6 +83,19 @@ export function detailTasks(data: Data) {
     else if (current.viaTicket && !current.linked.includes(ticket.id)) current.linked.push(ticket.id);
   }
   return [...indexed.values()];
+}
+
+// Sem projeto definido, as pendências não podem ser atribuídas ao filtro de cliente.
+export function pendingByConsultant(data: Data, f: Filter) {
+  const result = new Map<number,number[]>();
+  if(f.phase!=="implementation" || f.client || f.person || !["Carteira","Equipe"].includes(f.scope))return result;
+  for(const row of data.pendingSIAGRI??[]){
+    if(row.date<f.from || row.date>f.to || (f.creator && f.creator!==row.author))continue;
+    const ids=result.get(row.author)??[];
+    if(!ids.includes(row.id))ids.push(row.id);
+    result.set(row.author,ids);
+  }
+  return result;
 }
 
 export function selectPortfolio(data: Data, f: Filter, user: number) {

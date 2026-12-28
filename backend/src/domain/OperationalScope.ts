@@ -242,13 +242,15 @@ export function coopermutumSubjectScope(): Prisma.TicketWhereInput {
 
 // Usado apenas no enriquecimento remoto, sem ampliar o escopo do Suporte.
 let syncAuthors:string[] = [];
-export function setSyncAuthors(names:string[]) { syncAuthors = names; }
+let syncEmails:string[] = [];
+export function setSyncAuthors(names:string[],emails:string[]=[]) { syncAuthors = names; syncEmails = emails; }
 export function syncClientScope(): Prisma.TicketWhereInput {
   return { OR: [
     { client: { in: SIMER_CLIENT_SCOPE_NAMES, mode: "insensitive" } },
     coopermutumSubjectScope(),
-    ...(syncAuthors.length ? [{ticketType:2,client:{in:SIAGRI_ORGANIZATIONS,mode:"insensitive" as const},
-      createdBy:{in:syncAuthors,mode:"insensitive" as const}}] : []),
+    ...(syncAuthors.length || syncEmails.length ? [{ticketType:2,client:{in:SIAGRI_ORGANIZATIONS,mode:"insensitive" as const},
+      OR:[{createdBy:{in:syncAuthors,mode:"insensitive" as const}},
+        ...syncEmails.map(email=>({rawData:{path:["createdBy","email"],equals:email,mode:"insensitive" as const}}))]}] : []),
   ] };
 }
 

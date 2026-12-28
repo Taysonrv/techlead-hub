@@ -158,7 +158,7 @@ function SettingsForm({data,success,reload}: {data:SettingsData; success:boolean
               } catch (ex) { setError(ex instanceof Error ? ex.message : "Confira o arquivo da equipe."); }
             }} />
           </Button></Box>
-          <Typography variant="caption" color="text.secondary">Use o nome exato do Movidesk para identificar a participação nos indicadores. Os vínculos de acesso ficam em Projetos.</Typography>
+          <Typography variant="caption" color="text.secondary">A autoria usa o e-mail cadastrado e os nomes do consultor no Hub e no Movidesk. Se não houver e-mail, informe o nome exato usado no Movidesk. As permissões ficam em Projetos.</Typography>
           {!!roster?.length && <>
             <Box sx={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,310px),1fr))",gap:2,rowGap:2.25}}>
             {roster.map((r,i)=>[r.email,r.owner,r.name,r.client].join(" ").toLowerCase().includes(search.trim().toLowerCase()) &&

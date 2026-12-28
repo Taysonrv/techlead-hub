@@ -1,3 +1,4 @@
+import { MatrixReview } from "./Tracking";
 import { ProjectCards } from "./ProjectCards";
 import { ContentState } from "../../components/ContentState";
 import { canConfigureImplementation } from "../../utils/routineAccess";
@@ -18,7 +19,7 @@ import { monitor, type Monitoring } from "./monitoring";
 import { ResultCharts } from "./ResultCharts";
 import { ProjectEditor } from "./ProjectEditor";
 import { GridTable, RecordDrawer, SelectionDrawer, TaskProgress, TitleCell } from "./Records";
-import { detailTasks, recordKey, measuredSla, slaLabel, type Explore, categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
+import { pendingByConsultant, detailTasks, recordKey, measuredSla, slaLabel, type Explore, categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
 
 const adjustmentTab = 6;
 const tabs = [[0, "Visão geral"], [10,"Projetos"], [5,"Resultados"], [7, "Plano de ação"], [8, "Entregas"], [1, "Atendimentos"], [adjustmentTab, "Adequações e melhorias"],
@@ -170,7 +171,8 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
   const { config, today, users } = data;
   const options = projectOptions(data, filters.phase);
   const creatorsInScope=new Set(data.tickets.filter(t=>t.phase===filters.phase).flatMap(t=>t.creators??[]));
-  const people = users.filter(u => options.some(p => includesPerson(p, u)) || creatorsInScope.has(u.id));
+  const pending = pendingByConsultant(data,filters);
+  const people = users.filter(u => options.some(p => includesPerson(p, u)) || creatorsInScope.has(u.id) || pending.has(u.id));
   const names = (ids: number[]) => people.filter(u => ids.includes(u.id)).map(u => u.name).join(", ");
   const valid = !!filters.from && !!filters.to && filters.from >= "2026-01-01" && filters.from <= filters.to && filters.to <= today;
   const clearSearch = () => {
@@ -415,10 +417,12 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
           formatDate(t.created), t.overdue ? <Chip key="due" size="small" color="error" label="Vencido" /> : t.solved ? slaLabel(t) : t.open && t.paused ? "Pausado" : t.due ? new Date(t.due).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—",
         ] }))} />}
       {tab === 2 && <ExecutiveSection compact title="Participação dos consultores" icon={<GroupsOutlined />}
-        subtitle="Selecione a quantidade criada para ver os chamados abertos pelo consultor. Participações incluem também ações e atribuições.">
+        subtitle={"Criados de "+formatDate(filters.from)+" a "+formatDate(filters.to)+" pelo autor da abertura. Participações também incluem ações e atribuições."}>
         {partial && <Alert severity="info" sx={{ mb: 1 }} action={canConfigure ? <Button component={Link} to="/configuracoes#implantacao">Configurar equipe</Button> : undefined}>{mapping}</Alert>}
-        <GridTable numericSummary labels={["Consultor", "Criados no período", "Participações", "Em aberto como responsável", "Críticos", "Resolvidos", "SLA", "Média de solução"]}
-          rows={people.filter(m => summaries.some(({ p }) => includesPerson(p, m)) || tickets.some(t=>t.creators?.includes(m.id))).map(m => {
+        {!!pending.size && <Alert severity="info" sx={{mb:1}}>Os atendimentos da SIAGRI sem cliente aparecem na coluna “Sem vínculo”. Selecione a quantidade para revisar. Eles entram nos indicadores após a vinculação.</Alert>}
+        <GridTable numericSummary labels={["Consultor", "Criados no período", ...(pending.size?["Sem vínculo"]:[]), "Participações", "Em aberto como responsável", "Críticos", "Resolvidos", "SLA", "Média de solução"]}
+          rows={people.filter(m => (!filters.creator || m.id===filters.creator) && (summaries.some(({ p }) => includesPerson(p, m)) || tickets.some(t=>t.creators?.includes(m.id)) || pending.has(m.id))).map(m => {
+            const toReview=pending.get(m.id);
             const authored=opened.filter(t=>t.creators?.includes(m.id));
             const involved = (t: Ticket) => t.participants.includes(m.id);
             const done = solved.filter(involved);
@@ -429,7 +433,9 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
                 onClick={() => explore(label + " · " + m.name, items)}>{value}</Button>;
             return { id: m.id, cells: [<Button key="person" sx={{ maxWidth: 260, textAlign: "left", whiteSpace: "normal", minWidth: 175 }}
               onClick={() => explore(m.name, [...new Set([...authored, ...contributions, ...done])])}>{m.name}</Button>,
-              cell("Criados", authored), cell("Participações", contributions),
+              cell("Criados", authored),
+              ...(pending.size?[toReview?<MatrixReview key="pending" refresh={refresh} pending={{name:m.name,ids:toReview}}/>:"—"]:[]),
+              cell("Participações", contributions),
               cell("Em aberto como responsável", backlog.filter(t => t.assigned.includes(m.id))),
               cell("Críticos", backlog.filter(t => t.critical && involved(t))), cell("Resolvidos", done),
               cell("SLA", stats.measured ? done.filter(measuredSla) : done, stats.sla),

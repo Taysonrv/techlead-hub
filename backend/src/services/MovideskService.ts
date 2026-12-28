@@ -1,6 +1,7 @@
-import { consultantNames } from "./ImplementationService";
+import { consultantDirectory } from "./ImplementationService";
 import { setSyncAuthors } from "../domain/OperationalScope";
-import { normalizeOperationalText } from "../domain/OperationalLifecycleRules";
+import { authorIndex } from "../domain/ImplementationAuthors";
+import { createHash } from "node:crypto";
 import { publishChanges } from "../jobs/ImplementationLive";
 import { additionalProjectClients, DEX_SEEDS, portfolioNames, scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
 import axios from "axios";
@@ -160,7 +161,10 @@ let baselinePromise: Promise<void> | null = null;
 
 
 export class MovideskService {
-  private openers = new Map<string,string>();
+  private openers = authorIndex([]);
+  private get authorRevision() {
+    return createHash("sha256").update(JSON.stringify([...this.openers.emails].sort())).digest("hex");
+  }
   private readonly url = process.env.MOVIDESK_URL?.trim() || "https://api.movidesk.com/public/v1";
 
   private token() {
@@ -251,9 +255,12 @@ export class MovideskService {
     }
     for(const clause of chunks) backfill.add(clause);
     const authorScopes:string[] = [];
-    const names = [...this.openers.values()];
-    for(let i=0;i<names.length;i+=4){
-      const authors = names.slice(i,i+4).map(name=>"createdBy/businessName eq "+this.odataString(name));
+    const criteria = [
+      ...this.openers.names.map(name=>"createdBy/businessName eq "+this.odataString(name)),
+      ...this.openers.emails.map(email=>"createdBy/email eq "+this.odataString(email)),
+    ];
+    for(let i=0;i<criteria.length;i+=4){
+      const authors = criteria.slice(i,i+4);
       const scope = "("+this.siagriScope()+") and type eq 2 and ("+authors.join(" or ")+")";
       authorScopes.push(scope);
       if(options.openerBackfill) backfill.add(scope);
@@ -1432,9 +1439,9 @@ export class MovideskService {
     const ownerName = owner && typeof owner === "object" && !Array.isArray(owner)
       ? (owner as Record<string, unknown>).businessName
       : null;
-    const creator = (row as {createdBy?:{businessName?:string}}).createdBy?.businessName;
-    const byConsultant = typeof creator==="string" && Number((row as RemoteTicket).type)===2 &&
-      this.openers.has(normalizeOperationalText(creator).replace(/\s+/g," "));
+    const creator = (row as {createdBy?:{businessName?:string;email?:string}}).createdBy;
+    const byConsultant = Number((row as RemoteTicket).type)===2 &&
+      this.openers.resolve(typeof creator?.businessName==="string"?creator.businessName:null,creator?.email)!=null;
     const subject = (row as RemoteTicket).subject;
     return names.find(name => isSimerClient(name))
       ?? names.find(name => byConsultant && SIAGRI_ORGANIZATIONS.includes(name.toUpperCase()))
@@ -1483,10 +1490,11 @@ export class MovideskService {
     const reconciliation = movideskReconciliationDue(movideskSyncAnchor(lastReconciliation), now);
     const incrementalSince = computeMovideskIncrementalSince(movideskSyncAnchor(lastIncremental), now);
     const recoverySince = new Date(Math.max(SYNC_SCOPE_START.getTime(), now.getTime() - MOVIDESK_RECONCILIATION_DAYS * 24 * 60 * 60_000));
-    const previous = lastIncremental?.metadata as { coopermutumTitles?: boolean; dexSeeds?: boolean; additionalProjects?: string[]; openers?:string[] } | null;
+    const previous = lastIncremental?.metadata as { coopermutumTitles?: boolean; dexSeeds?: boolean; additionalProjects?: string[]; openers?:string[]; authorRevision?:string } | null;
     const additionalProjects = additionalProjectClients();
     const projectBackfill = additionalProjects.filter(c=>!previous?.additionalProjects?.includes(c));
-    return { additionalProjects, projectBackfill, openerBackfill:[...this.openers.values()].some(name=>!previous?.openers?.includes(name)), since: reconciliation && recoverySince < incrementalSince ? recoverySince : incrementalSince,
+    return { additionalProjects, projectBackfill, openerBackfill:this.openers.names.some(name=>!previous?.openers?.includes(name))
+        || (this.openers.emails.length>0 && previous?.authorRevision!==this.authorRevision), since: reconciliation && recoverySince < incrementalSince ? recoverySince : incrementalSince,
       reconciliation, titleBackfill: !previous?.coopermutumTitles, dexBackfill: !previous?.dexSeeds };
   }
 
@@ -1529,8 +1537,8 @@ export class MovideskService {
     refreshAnalyticalMetadata = true,
   ): Promise<SyncSummary> {
     const startedAt = new Date();
-    this.openers = await consultantNames();
-    setSyncAuthors([...this.openers.values()]);
+    this.openers = await consultantDirectory();
+    setSyncAuthors(this.openers.names,this.openers.emails);
     const window = forceFull ? null : await this.incrementalWindow(startedAt);
     const since = window?.since ?? null;
     const mode: SyncSummary["mode"] = since ? "INCREMENTAL" : "FULL";
@@ -1652,7 +1660,7 @@ export class MovideskService {
           metadata: {
             startedAt: startedAt.toISOString(),
             reconciliation: summary.reconciliation ?? false,
-            coopermutumTitles: true, dexSeeds: true, openers:[...this.openers.values()], additionalProjects: window?.additionalProjects ?? [],
+            coopermutumTitles: true, dexSeeds: true, openers:this.openers.names, authorRevision:this.authorRevision, additionalProjects: window?.additionalProjects ?? [],
             queriedPages: summary.queriedPages ?? 0,
             since: summary.since,
             pages: summary.pages,

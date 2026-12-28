@@ -404,6 +404,7 @@ test("carteira de produção exige autorização de liderança e nunca entra nos
 
 test("a lista identifica a equipe sem criar contas, divulgar e-mail ou alterar os vínculos de acesso", async t => {
   const config = setup();
+  mock(t,prisma,"$queryRaw",[]);
   const entry = { name: "Analista de teste", owner: "", email: "a@example.test", client: "", goLive: false };
   const roster = [entry, {...entry, name:"Especialista", email:"", client: COOPERMUTUM},
     {...entry, name:"Temporário", email:"", goLive:true}];
@@ -839,4 +840,47 @@ test("Clientes mantém múltiplas avaliações, aceita a ausência da tabela de 
   assert.equal(fallback.tickets.length,1);
   survey.mock.mockImplementation(async()=>{throw new Error("falha na consulta");});
   await assert.rejects(clientSnapshot(source),/falha na consulta/);
+});
+
+test("autoria reconhece o e-mail do Movidesk, os nomes de origem e a liderança sem confundir ações ou responsáveis",async t=>{
+  const config=setup();
+  config.projects[0]!.lead=9;
+  config.roster=[{name:"Ana Lima",owner:"Ana do Cadastro",email:"ana@example.test",client:"",goLive:false}];
+  mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(config)});
+  mock(t,prisma.systemSetting,"findMany",[]);
+  mock(t,prisma.user,"findMany",[
+    {id:7,name:"Ana do Hub",movideskOwnerName:"Ana do Movidesk",email:"ana@example.test"},
+    {id:9,name:"Líder Teste",movideskOwnerName:null}]);
+  const base={...ticket,client:config.projects[0]!.client,ticketType:2,ownerHistories:[],actions:[]};
+  const cases=["ANA DE SOUZA LIMA","Ana Lima","Ana do Cadastro","Ana do Movidesk","Lider Teste","Outro"];
+  mock(t,prisma.ticket,"findMany",[
+    ...cases.map((createdBy,i)=>({...base,id:i+1,movideskId:i+1,createdBy,owner:"Ana do Hub"})),
+    {...base,id:7,movideskId:7,client:"SIAGRI SISTEMAS",subject:"Erro em CAMP",createdBy:"Ana de Souza Lima"},
+    {...base,id:8,movideskId:8,client:"SIAGRI SISTEMAS",subject:"Projeto indefinido",createdBy:"Ana de Souza Lima"},
+  ]);
+  mock(t,prisma,"$queryRaw",[1,7,8].map(id=>({id,email:" ANA@EXAMPLE.TEST "})));
+  mock(t,prisma.azureWorkItem,"findMany",[]);
+  const view=await implementationView(lead);
+  assert.deepEqual(view.tickets.map(row=>row.creators),[[7],[7],[7],[7],[9],[],[7]]);
+  assert.deepEqual(view.tickets[0]?.participants,[7]);
+  assert.deepEqual(view.tickets[4]?.assigned,[7]);
+  assert.equal(view.tickets.at(-1)?.client,resolveSimerClient("CAMP"));
+  assert.deepEqual(view.pendingSIAGRI,[{id:8,author:7,date:"2026-12-17"}]);
+  assert.doesNotMatch(JSON.stringify(view),/example\.test|Projeto indefinido/);
+  assert.equal((await implementationView(consultant)).pendingSIAGRI,undefined);
+});
+
+test("e-mail diferencia homônimos, sem crédito por e-mail duplicado ou conflito com outro nome inequívoco",async()=>{
+  const {authorIndex}=await import("../src/domain/ImplementationAuthors");
+  const people=[
+    {id:1,name:"Ana Lima",movideskOwnerName:null,email:"ana1@example.test"},
+    {id:2,name:"Ana Lima",movideskOwnerName:null,email:"ana2@example.test"},
+    {id:3,name:"Outra Pessoa",movideskOwnerName:null,email:null},
+  ];
+  const index=authorIndex(people);
+  assert.equal(index.resolve("Ana Lima",null),null);
+  assert.equal(index.resolve("Ana Lima","ana2@example.test"),2);
+  assert.equal(index.resolve("Outra Pessoa","ana2@example.test"),null);
+  assert.equal(index.resolve("Ana",null),null);
+  assert.equal(authorIndex([...people,{...people[1]!,id:4}]).resolve("Ana Lima","ana2@example.test"),null);
 });

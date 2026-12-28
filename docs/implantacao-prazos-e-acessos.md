@@ -10,9 +10,9 @@ No calendário, a data de promessa aparece em roxo e o prazo combinado em azul. 
 
 ## Aberturas na SIAGRI
 
-1. Confira os nomes dos consultores, inclusive o nome usado no Movidesk, na carteira e nos perfis ativos. A sincronização pesquisa o autor e recupera o histórico ao incluir novos nomes.
+1. Confira o e-mail e os nomes de cada consultor em **Equipes e consultores** e nos perfis ativos. A sincronização recupera o histórico da SIAGRI ao incluir novos nomes ou alterar os e-mails. O Hub também consulta o e-mail do autor nos dados históricos já salvos.
 2. Use **Aberto por (Opened By)** na Central para filtrar pelo consultor. Apenas uma identificação inequívoca atribui crédito individual.
-3. Em **Vínculos SIAGRI**, revise os casos sem vínculo. O Hub verifica o assunto e a primeira ação pública disponível, com nomes e apelidos cadastrados. Se houver mais de um cliente possível, o ticket fica fora da apuração até a revisão. O processamento depende da sincronização das ações.
+3. Em **Vínculos SIAGRI**, revise os casos sem vínculo. A liderança também pode usar **Sem vínculo** na tabela de consultores para revisar as pendências de cada pessoa no período, sem filtrar por cliente ou participante. O Hub verifica o assunto e a primeira ação pública disponível, com nomes e apelidos cadastrados. Se houver mais de um cliente possível, o ticket fica fora da apuração até a revisão. O processamento depende da sincronização das ações.
 4. Selecione um projeto disponível na data da abertura. Para corrigir uma associação, desmarque **Só sem vínculo**. É possível mudar o cliente, retirar o vínculo ou restaurar a identificação automática. O vínculo manual fica no Hub e prevalece nas próximas consultas.
 
 ## Acessos e homologação

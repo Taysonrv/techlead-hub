@@ -216,3 +216,31 @@ test("Opened By recupera o histórico da SIAGRI com filtro por autor e preserva 
   assert.deepEqual(seen,[10,12]);
   assert.deepEqual(saved[0].metadata.openers,[author]);
 });
+
+test("Opened By por e-mail recupera nomes divergentes na matriz sem registrar e-mail na auditoria",async t=>{
+  const email="teste.implantacao@example.test";
+  const {saved}=setup(t,true,true,true,[{id:52,role:"ANALISTA",permissions:["implementation-consultant"],name:"Maria Prado",email}]);
+  const service=new MovideskService();
+  const seen:number[]=[];
+  t.mock.method(service as any,"token",()=>"fixture");
+  t.mock.method(service as any,"getWithRetry",async(url:string,config:any)=>{
+    const filter=config.params.$filter;
+    if(!filter.includes("createdBy/email eq"))return {data:[]};
+    assert.ok(filter.includes(email));
+    assert.ok(filter.includes("SIAGRI SISTEMAS"));
+    assert.match(filter,/createdDate ge 2026-01-01/);
+    const id=url.endsWith("/past")?50:40;
+    const row={id,type:2,subject:"CAMP",createdBy:{businessName:"MARIA SOUZA PRADO",email},
+      clients:[{organization:{businessName:"SIAGRI SISTEMAS"}}],lastUpdate:"2026-02-02T12:00:00.000Z"};
+    return {data:[row,{...row,id:id+1,createdBy:{businessName:"Maria"}}]};
+  });
+  t.mock.method(MovideskJsonImportService.prototype,"execute",async(buffer:Buffer)=>{
+    const rows=JSON.parse(buffer.toString());
+    seen.push(...rows.map((r:{id:number})=>r.id));
+    return {totalRows:rows.length,created:rows.length,updated:0,ignored:0,errors:0};
+  });
+  await service.syncTickets(null,false,false);
+  assert.deepEqual(seen,[40,50]);
+  assert.ok(!JSON.stringify(saved).includes(email));
+  assert.ok(saved[0].metadata.authorRevision);
+});

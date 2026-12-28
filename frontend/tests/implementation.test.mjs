@@ -294,3 +294,18 @@ test("Clientes e Relatórios iniciam em Implantação para a líder e respeitam 
   assert.equal(analysisPortfolio({role:"COORDENADOR"},"implantacao").endpoint,"/implementation/analytics/implementation");
   assert.equal(canConfigureImplementation({role:"COORDENADOR",permissions:["implementation-consultant"]}),false);
 });
+
+test("ano inteiro preserva aberturas resolvidas e separa SIAGRI sem vínculo por consultor e período",async()=>{
+  const {pendingByConsultant}=await import("../src/pages/implementation/portfolio.ts");
+  const year={...filters,from:"2026-01-01",to:"2026-12-31",includePrevious:false};
+  const input={...data,tickets:[
+    {...base,id:1,created:"2026-01-01",completed:"2026-01-02",creators:[1],open:false},
+    {...base,id:2,created:"2026-12-31",creators:[1],open:true},
+    {...base,id:3,created:"2026-05-05",creators:[],assigned:[1],open:true}
+  ],pendingSIAGRI:[{id:4,author:1,date:"2026-04-11"},{id:5,author:2,date:"2026-07-11"},{id:6,author:1,date:"2025-12-31"}]};
+  const scope={...year,creator:1};
+  assert.deepEqual(selectPortfolio(input,scope,1).opened.map(row=>row.id),[1,2]);
+  assert.deepEqual([...pendingByConsultant(input,scope)],[[1,[4]]]);
+  assert.equal(pendingByConsultant(input,{...year,client:"CAMP"}).size,0);
+  assert.equal(pendingByConsultant(input,{...year,phase:"production"}).size,0);
+});
