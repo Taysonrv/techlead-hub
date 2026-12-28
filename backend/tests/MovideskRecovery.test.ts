@@ -197,6 +197,8 @@ test("Opened By recupera o histórico da SIAGRI com filtro por autor e preserva 
     const filter=config.params.$filter;
     if(!filter.includes("createdBy/businessName"))return {data:[]};
     assert.match(filter,/SIAGRI SISTEMAS/);
+    assert.doesNotMatch(filter,/\btype\s+eq\s+\d/i);
+    assert.match(config.params.$select, /\btype\b/);
     assert.ok(filter.includes("Ana D''Ávila"));
     assert.match(filter,/createdDate ge 2026-01-01/);
     const id=url.endsWith("/past")?12:10;
@@ -226,13 +228,14 @@ test("Opened By por e-mail recupera nomes divergentes na matriz sem registrar e-
   t.mock.method(service as any,"getWithRetry",async(url:string,config:any)=>{
     const filter=config.params.$filter;
     if(!filter.includes("createdBy/email eq"))return {data:[]};
+    assert.doesNotMatch(filter,/\btype\s+eq\s+\d/i);
     assert.ok(filter.includes(email));
     assert.ok(filter.includes("SIAGRI SISTEMAS"));
     assert.match(filter,/createdDate ge 2026-01-01/);
     const id=url.endsWith("/past")?50:40;
     const row={id,type:2,subject:"CAMP",createdBy:{businessName:"MARIA SOUZA PRADO",email},
       clients:[{organization:{businessName:"SIAGRI SISTEMAS"}}],lastUpdate:"2026-02-02T12:00:00.000Z"};
-    return {data:[row,{...row,id:id+1,createdBy:{businessName:"Maria"}}]};
+    return {data:[row,{...row,id:id+1,createdBy:{businessName:"Maria"}},{...row,id:id+2,type:1}]};
   });
   t.mock.method(MovideskJsonImportService.prototype,"execute",async(buffer:Buffer)=>{
     const rows=JSON.parse(buffer.toString());

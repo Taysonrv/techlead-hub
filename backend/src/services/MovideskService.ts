@@ -4,7 +4,7 @@ import { authorIndex } from "../domain/ImplementationAuthors";
 import { createHash } from "node:crypto";
 import { publishChanges } from "../jobs/ImplementationLive";
 import { additionalProjectClients, DEX_SEEDS, portfolioNames, scopedSyncTicketWhere, scopedTicketWhere, SIMER_CLIENT_SCOPE_NAMES, SUPPORT_ANALYSTS, isSupportAnalyst } from "../domain/OperationalScope";
-import axios from "axios";
+import axios, { type AxiosResponse } from "axios";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
@@ -55,6 +55,7 @@ function normalizeMovideskDateTimeOffset(value: string) {
 
 type TicketCursor = { id: number; lastUpdate: string };
 type RemoteTicket = Record<string, unknown>;
+type MovideskRequest = [url: string, config: Parameters<typeof axios.get>[1], context: string];
 type ScopedRead = {
   since?: Date | null; cursor?: TicketCursor | null; past?: boolean; descending?: boolean;
   select?: string; expand?: string; size?: number;
@@ -261,7 +262,9 @@ export class MovideskService {
     ];
     for(let i=0;i<criteria.length;i+=4){
       const authors = criteria.slice(i,i+4);
-      const scope = "("+this.siagriScope()+") and type eq 2 and ("+authors.join(" or ")+")";
+      // OData rejeita TicketType comparado a um inteiro. ticketClientName valida
+      // o tipo público (2) após a paginação, tanto em /tickets quanto em /tickets/past.
+      const scope = `(${this.siagriScope()}) and (${authors.join(" or ")})`;
       authorScopes.push(scope);
       if(options.openerBackfill) backfill.add(scope);
     }
@@ -319,20 +322,22 @@ export class MovideskService {
     }
   }
 
+  private getWithRetry(...args: MovideskRequest): Promise<AxiosResponse>;
+  private getWithRetry(...args: [...MovideskRequest, lowPriority: true]): Promise<AxiosResponse | null>;
   private async getWithRetry(url: string, config: Parameters<typeof axios.get>[1], context: string, lowPriority = false) {
     let lastError: unknown = null;
     for (let attempt = 1; attempt <= REQUEST_RETRY_ATTEMPTS; attempt += 1) {
       try {
         await movideskRateLimiter.acquire();
-        if (lowPriority && hasMovideskApiPriorityRequest()) throw new Error("Metadados pausados para priorizar a sincronização de tickets.");
+        // A fila de tickets pode solicitar prioridade enquanto aguardamos o limite da API.
+        if (lowPriority && hasMovideskApiPriorityRequest()) return null;
         return await axios.get(url, config);
       } catch (error) {
         lastError = error;
-        if (lowPriority && hasMovideskApiPriorityRequest()) throw error;
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
         const code = axios.isAxiosError(error) ? error.code : undefined;
         const retryable = code === "ECONNRESET" || code === "ETIMEDOUT" || code === "ECONNABORTED" || status === 429 || (typeof status === "number" && status >= 500);
-        if (!retryable || attempt === REQUEST_RETRY_ATTEMPTS) {
+        if (!retryable || attempt === REQUEST_RETRY_ATTEMPTS || (lowPriority && hasMovideskApiPriorityRequest())) {
           const remoteMessage = axios.isAxiosError(error)
             ? typeof error.response?.data === "string"
               ? error.response.data.slice(0, 300)
@@ -1126,6 +1131,7 @@ export class MovideskService {
         params: { token: this.token(), id: ticket.movideskId },
         timeout: 20_000,
       }, `metadados analíticos ticket=${ticket.movideskId}`, true);
+      if (response === null) break;
       const row = response.data && typeof response.data === "object" && !Array.isArray(response.data)
         ? response.data as Record<string, unknown>
         : null;
