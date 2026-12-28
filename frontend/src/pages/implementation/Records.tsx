@@ -1,3 +1,4 @@
+import { taskDeadline } from "./taskDates";
 import { TaskDates, TrackingPanel } from "./Tracking";
 import { ShareRecordDialog, type ShareRecord } from "../../components/chat/ShareRecordDialog";
 import { drilldownRows } from "../../utils/drilldownRows";
@@ -87,9 +88,14 @@ export function SelectionDrawer({title, items, close, select, visible, showTable
   const [filters,setFilters] = useState<TicketDrilldownFilters>({query:"",status:"all"});
   const [sharing,setSharing] = useState<Entry>();
   const [notice,setNotice] = useState("");
-  const task = !!items.length && !("subject" in items[0]);
+  const [tasksSelected,setTasksSelected] = useState(false);
+  const tickets=items.filter(item=>"subject" in item);
+  const tasks=items.filter(item=>"title" in item);
+  const mixed=tickets.length>0 && tasks.length>0;
+  const task=mixed?tasksSelected:tasks.length>0;
+  const selection:Entry[]=task?tasks:tickets;
   const phase = items[0]?.phase==="production" ? "Produção" : "Implantação";
-  const rows = items.map(item=>({
+  const rows = selection.map(item=>({
     id:recordKey(item), movideskId:item.id, client:item.client, owner:item.owner, item,
     ...("subject" in item ? {subject:item.subject,status:item.status,category:item.category,urgency:item.urgency,service:item.squad,active:item.open}
       : {subject:item.title,status:item.state,category:item.type,service:item.version && "Versão "+item.version,active:item.active}),
@@ -110,14 +116,24 @@ export function SelectionDrawer({title, items, close, select, visible, showTable
     <Snackbar open={!!notice} autoHideDuration={3500} onClose={()=>setNotice("")}>
       <Alert severity="success" onClose={()=>setNotice("")}>{notice}</Alert>
     </Snackbar>
+    {mixed && <Stack direction="row" sx={{gap:1,mb:1.5}}>
+      {[false,true].map(isTask=><Chip key={String(isTask)} label={isTask?"Tarefas · "+tasks.length:"Tickets · "+tickets.length}
+        color={isTask===task?"primary":"default"} variant={isTask===task?"filled":"outlined"}
+        aria-pressed={isTask===task} onClick={()=>{setTasksSelected(isTask);setFilters({query:"",status:"all"});}}/>)}
+    </Stack>}
     {!items.length ? <Alert severity="info">Nenhum registro para este indicador com os filtros atuais.</Alert> :
-      <TicketDrilldownExplorer tickets={rows} taskMode={task} initialVisible={25} clickableRows
+      <TicketDrilldownExplorer key={String(task)} tickets={rows} taskMode={task} initialVisible={25} clickableRows
         isOpen={isOpen} matches={matches}
         filters={{value:filters,onChange:setFilters}} onSelect={row=>select(row.item)}
         emptyLabel="Nenhum registro encontrado. Confira a busca e o status."
         extra={({item})=><Typography component="div" variant="caption" sx={{mt:.85,color:"text.secondary"}}>
           {[item.created && "Abertura "+formatDate(item.created),item.completed && ("subject" in item?"Solução ":"Conclusão ")+formatDate(item.completed),
             "subject" in item && item.solved && slaLabel(item), "subject" in item && item.solved && ["excluded","unmeasured"].includes(item.sla) && item.slaReason,
+            "subject" in item && item.open && item.due && (item.paused?"SLA pausado":"SLA "+taskDeadline(item.due,true).time),
+            "title" in item && item.signal?.sla && "SLA "+taskDeadline(item.signal.sla,item.active).time,
+            "title" in item && item.signal?.promise && "Promessa "+formatDate(item.signal.promise),
+            "title" in item && item.signal?.agreed && "Combinado "+formatDate(item.signal.agreed),
+            "title" in item && item.signal?.lastContact?.next && "Cobrar em "+formatDate(item.signal.lastContact.next),
             "subject" in item && item.overdue && "Prazo vencido", "subject" in item && !!item.taskLinks.length && "Tarefas "+item.taskLinks.map(l=>"#"+l.id).join(", "),
             "title" in item && item.active && item.blocked && "Bloqueada"].filter(Boolean).join(" · ")}
         </Typography>}

@@ -44,8 +44,28 @@ export function dailyWork(view:View,today:string,asOf:string,after:string) {
   const updates:Entry[]=[...view.matching,...view.tasks].filter(changed);
   const urgent=tasks.filter(t=>t.due||t.overdue||t.todayDue||t.task.blocked)
     .sort((a,b)=>Number(b.task.blocked)-Number(a.task.blocked)||Number(b.overdue)-Number(a.overdue)||a.task.id-b.task.id);
-  const risks=view.backlog.filter(t=>t.critical||t.overdue);
-  return {tasks,updates,urgent,risks};
+  // O prazo do atendimento e o SLA da tarefa são independentes, mesmo quando vinculados.
+  const tickets=view.backlog.filter(t=>t.open).map(ticket=>{
+    const date=ticket.paused ? "" : dayOf(ticket.due);
+    return {ticket,expired:!ticket.paused && ticket.overdue,todayDue:date===today,
+      soon:date>today && dayDiff(date,today)<=3};
+  });
+  const risks=tickets.filter(t=>t.expired||t.todayDue||t.ticket.critical).map(t=>t.ticket);
+  const byDeadline=(key:"expired"|"todayDue"|"soon")=>({
+    tickets:tickets.filter(t=>t[key]).map(t=>t.ticket),
+    tasks:tasks.filter(t=>t[key]).map(t=>t.task),
+  });
+  const deadlines={expired:byDeadline("expired"),today:byDeadline("todayDue"),soon:byDeadline("soon")};
+  const blocked=tasks.filter(t=>t.task.blocked).map(t=>t.task);
+  const critical=tickets.filter(t=>t.ticket.critical).map(t=>t.ticket);
+  const missingSla=tasks.filter(t=>!t.task.signal?.sla).map(t=>t.task);
+  const commitments=[
+    {title:"Promessas vencidas",items:tasks.filter(t=>t.latePromise).map(t=>t.task),registered:tasks.some(t=>t.task.signal?.promise)},
+    {title:"Prazos combinados",items:tasks.filter(t=>t.task.signal?.agreed).map(t=>t.task),registered:tasks.some(t=>t.task.signal?.agreed)},
+    {title:"Sem retorno",items:tasks.filter(t=>t.waiting).map(t=>t.task),registered:tasks.some(t=>t.task.signal?.lastRequest||t.waiting)},
+    {title:"Cobrar até hoje",items:tasks.filter(t=>t.due).map(t=>t.task),registered:tasks.some(t=>t.task.signal?.lastContact?.next)},
+  ];
+  return {tasks,updates,urgent,risks,deadlines,blocked,critical,missingSla,commitments};
 }
 
 export function workload(person:Member,report:Report,view:View,today:string) {

@@ -20,7 +20,7 @@ import { monitor, type Monitoring } from "./monitoring";
 import { ResultCharts } from "./ResultCharts";
 import { ProjectEditor } from "./ProjectEditor";
 import { GridTable, RecordDrawer, SelectionDrawer, TaskProgress, TitleCell } from "./Records";
-import { attachSignals, pendingByConsultant, detailTasks, followLink, recordKey, measuredSla, slaLabel, type Explore, categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
+import { advanceClock, attachSignals, pendingByConsultant, detailTasks, followLink, recordKey, measuredSla, slaLabel, type Explore, categoryMatrix, categoryOf, statusOf, includesPerson, mondayCsv, projectOptions, csv, formatDate, groups, months, matchesRecord, taskFilters, taskLinkRows, results, scopes, selectPortfolio, short, type Data, type Filter, type Project, type Task, type Ticket } from "./portfolio";
 
 const adjustmentTab = 6;
 const tabs = [[0, "Visão geral"], [10,"Projetos"], [5,"Resultados"], [7, "Plano de ação"], [8, "Entregas"], [1, "Atendimentos"], [adjustmentTab, "Adequações e melhorias"],
@@ -70,8 +70,8 @@ export default function Implementation() {
           ready=true;
         }else if(!signal.aborted && status.asOf){
           // Atualiza os vencimentos mesmo nos ciclos sem alterações no Azure.
-          setData(current=>current && current.asOf.slice(0,16)!==status.asOf!.slice(0,16)
-            ? {...current,asOf:status.asOf!} : current);
+          const asOf=status.asOf;
+          setData(current=>current && advanceClock(current,asOf));
         }
         if(signal.aborted)return;
         after=revision;

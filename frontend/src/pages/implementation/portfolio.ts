@@ -335,3 +335,14 @@ export function attachSignals(data:Data):Data {
   return {...data,tasks:data.tasks.map(t=>({...t,signal:signals.get(key(t,t.id))})),
     tickets:data.tickets.map(t=>({...t,taskLinks:t.taskLinks.map(l=>({...l,signal:signals.get(key(t,l.id))}))}))};
 }
+
+// A sincronização pode não trazer alterações quando o prazo expira durante a consulta.
+export function advanceClock(data:Data,asOf:string):Data {
+  const now=Date.parse(asOf);
+  if (!Number.isFinite(now) || now<=Date.parse(data.asOf)) return data;
+  const tickets=data.tickets.map(t=>{
+    if (!t.open || t.paused || t.overdue || !t.due) return t;
+    return Date.parse(t.due)<now ? {...t,overdue:true} : t;
+  });
+  return {...data,asOf,tickets};
+}

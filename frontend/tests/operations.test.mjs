@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {attachSignals, selectPortfolio} from "../src/pages/implementation/portfolio.ts";
+import {advanceClock, attachSignals, selectPortfolio} from "../src/pages/implementation/portfolio.ts";
 import {defaultRules, health, monitor} from "../src/pages/implementation/monitoring.ts";
 import {dailyWork, dueState, teamsText, timeline, workload, readinessPercent} from "../src/pages/implementation/operations.ts";
 import {meetingSheets} from "../src/pages/implementation/meeting.ts";
@@ -60,4 +60,57 @@ test("equipe, prontidão e linha do tempo usam as referências do projeto",()=>{
   const events=timeline(p,view.tickets,view.tasks,report);
   assert.equal(events[0].record,view.tasks[0]);
   assert.equal(events.filter(e=>e.label.includes("Promessa")).length,1);
+});
+
+test("bloqueios e vencimentos aparecem nos indicadores mesmo sem contatos ou promessas",()=>{
+  const tickets=Array.from({length:19},(_,i)=>({...ticket,id:i+1,due:"2026-12-27T12:00:00Z",overdue:true,taskLinks:[]}));
+  const tasks=[{...task,blocked:true},{...task,id:8,blocked:true}];
+  const scoped=selectPortfolio({...data,tickets,tasks},f,1);
+  const day=dailyWork(scoped,today,asOf,asOf);
+  assert.equal(day.urgent.length+day.risks.length,21);
+  assert.equal(day.deadlines.expired.tickets.length,19);
+  assert.equal(day.deadlines.expired.tasks.length,0);
+  assert.deepEqual(day.blocked,tasks);
+  assert.deepEqual(day.missingSla,tasks);
+  assert.ok(day.commitments.every(c=>!c.registered&&c.items.length===0));
+});
+test("vencimentos do Movidesk respeitam horário de Brasília, pausas e o limite de três dias",()=>{
+  const tickets=[
+    {...ticket,id:1,due:"2026-12-29T02:59:00Z",critical:true},
+    {...ticket,id:2,due:"2026-12-29T03:00:00Z"},
+    {...ticket,id:3,due:"2027-01-01T02:59:59Z"},
+    {...ticket,id:4,due:"2027-01-01T03:00:00Z"},
+    {...ticket,id:5,due:asOf,paused:true},
+    {...ticket,id:6,due:asOf,open:false},
+    {...ticket,id:7,due:asOf,critical:true,overdue:true},
+  ];
+  const scoped=selectPortfolio({...data,tickets},f,1);
+  const day=dailyWork(scoped,today,asOf,asOf);
+  const ids=items=>items.map(r=>r.id);
+  assert.deepEqual(ids(day.deadlines.expired.tickets),[7]);
+  assert.deepEqual(ids(day.deadlines.today.tickets),[1,7]);
+  assert.deepEqual(ids(day.deadlines.soon.tickets),[2,3]);
+  assert.deepEqual(ids(day.critical),[1,7]);
+  assert.deepEqual(ids(day.risks),[1,7]);
+  assert.deepEqual(ids(day.deadlines.today.tasks),[7]);
+});
+test("ticket com prazo vencido durante a consulta passa a contar sem nova sincronização",()=>{
+  const pending={...ticket,due:asOf,overdue:false};
+  const current=advanceClock({...data,tickets:[pending,{...pending,id:15,paused:true},{...pending,id:16,open:false}]},"2026-12-28T15:01:00Z");
+  assert.deepEqual(current.tickets.map(t=>t.overdue),[true,false,false]);
+  assert.equal(pending.overdue,false);
+  const day=dailyWork(selectPortfolio(current,f,1),today,current.asOf,asOf);
+  assert.equal(day.deadlines.expired.tickets[0].id,ticket.id);
+  assert.equal(advanceClock(current,asOf),current);
+});
+test("um ticket e sua tarefa com SLAs vencidos contam separadamente e não duplicam prioridades",()=>{
+  const tickets=[{...ticket,due:"2026-12-27T10:00:00Z",overdue:true,critical:true}];
+  const signals=[{...signal,sla:tickets[0].due,promise:today,lastRequest:asOf,lastContact:{kind:"reply",next:null}}];
+  const scoped=selectPortfolio(attachSignals({...data,tickets,signals,tasks:[{...task,blocked:true}]}),f,1);
+  const day=dailyWork(scoped,today,asOf,asOf);
+  assert.equal(day.risks.length,1);
+  assert.equal(day.urgent.length,1);
+  assert.equal(day.deadlines.expired.tickets.length,1);
+  assert.equal(day.deadlines.expired.tasks.length,1);
+  assert.deepEqual(day.commitments.map(c=>[c.registered,c.items.length]),[[true,0],[true,1],[true,0],[false,0]]);
 });

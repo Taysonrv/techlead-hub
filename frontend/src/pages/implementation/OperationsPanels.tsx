@@ -22,31 +22,46 @@ export function Today({data,filters,explore,user}:{data:Data;filters:Filter;expl
   const [showRisks,setShowRisks]=useState(false);
   const liveFilter={...filters,from:"2026-01-01",to:data.today,includePrevious:true};
   const live=selectPortfolio(data,liveFilter,user);
-  const {urgent,risks:critical,tasks,updates}=dailyWork(live,data.today,data.asOf,after??data.today+"T00:00:00-03:00");
+  const {urgent,risks,updates,deadlines,critical,blocked,missingSla,commitments}=dailyWork(live,data.today,data.asOf,after??data.today+"T00:00:00-03:00");
   const risky=monitor(data,live,liveFilter).projects.filter(r=>["Crítico","Atenção"].includes(r.level));
   const [entered]=useState(data.asOf);
   useEffect(()=>{write(key,entered);},[key,entered]);
-  const tiles:[string,Entry[],string][]=[
-    ["SLA vencido",tasks.filter(t=>t.expired).map(t=>t.task),"error"],
-    ["Para hoje",tasks.filter(t=>t.todayDue).map(t=>t.task),"warning"],
-    ["Próximos 3 dias",tasks.filter(t=>t.soon).map(t=>t.task),"info"],
-    ["Promessa vencida",tasks.filter(t=>t.latePromise).map(t=>t.task),"error"],
-    ["Prazos combinados",tasks.filter(t=>t.task.signal?.agreed).map(t=>t.task),"info"],
-    ["Sem retorno",tasks.filter(t=>t.waiting).map(t=>t.task),"warning"],
-    ["Cobrar até hoje",tasks.filter(t=>t.due).map(t=>t.task),"warning"],
+  const split=(group:typeof deadlines.today)=>({
+    items:[...group.tickets,...group.tasks],
+    detail:group.tickets.length+" "+(group.tickets.length===1?"ticket":"tickets")+" · "+
+      group.tasks.length+" "+(group.tasks.length===1?"tarefa":"tarefas"),
+  });
+  const tiles=[
+    {title:"SLA vencido",...split(deadlines.expired),color:"error"},
+    {title:"Para hoje",...split(deadlines.today),color:"warning"},
+    {title:"Próximos 3 dias",...split(deadlines.soon),color:"info"},
+    {title:"Tarefas bloqueadas",items:blocked,detail:"Azure DevOps",color:"warning"},
+    {title:"Tickets críticos",items:critical,detail:"Movidesk",color:"error"},
   ];
-  const priorities:Entry[]=[...urgent.map(t=>t.task),...critical];
+  const priorities:Entry[]=[...urgent.map(t=>t.task),...risks];
   const updatesOf=(ticket:boolean)=>updates.filter(t=>("subject" in t)===ticket);
   return <ExecutiveSection compact title="Minha Central" icon={<TodayOutlined/>}
-    subtitle={"Agenda de "+formatDate(data.today)+" · Inclui pendências anteriores, independentemente do período. Cada tarefa conta uma vez por indicador."}
+    subtitle={"Agenda de "+formatDate(data.today)+" · Inclui pendências anteriores, independentemente do período. Cada registro conta uma vez por indicador."}
     action={<Button size="small" variant="outlined" disabled={!risky.length} aria-expanded={showRisks} onClick={()=>setShowRisks(!showRisks)}>Projetos em risco · {risky.length}</Button>}>
-    <Box sx={{display:"grid",gap:1,gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,140px),1fr))"}}>
-      {tiles.map(([title,items,color])=><ButtonBase key={title} disabled={!items.length} onClick={()=>explore(title,items)}
+    <Box sx={{display:"grid",gap:1,gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,165px),1fr))"}}>
+      {tiles.map(({title,items,color,detail})=><ButtonBase key={title} disabled={!items.length} onClick={()=>explore(title,items)}
         sx={{p:1.4,alignItems:"start",flexDirection:"column",border:1,borderRadius:"12px",borderColor:"divider",bgcolor:"action.hover",
           "&:hover":{borderColor:color+".main"},"&:focus-visible":{outline:"2px solid"}}}>
         <Typography variant="caption" sx={{fontWeight:700,color:"text.secondary"}}>{title}</Typography>
         <Typography variant="h5" sx={{fontWeight:800,color:theme=>items.length?color+(theme.palette.mode==="light"?".dark":".light"):"text.secondary"}}>{items.length}</Typography>
+        <Typography variant="caption" color="text.secondary">{detail}</Typography>
       </ButtonBase>)}
+    </Box>
+    <Box sx={{...row,mt:1.25,gap:.75}}>
+      <Typography variant="body2" sx={{fontWeight:700,mr:.5}}>Compromissos das tarefas</Typography>
+      {commitments.map(({title,items,registered})=><Chip key={title} size="small" variant="outlined"
+        label={title+" · "+(registered?items.length:"—")}
+        color={items.length?"primary":"default"}
+        onClick={items.length?()=>explore(title,items):undefined}/>)}
+      {commitments.some(c=>!c.registered) && <Typography variant="caption" color="text.secondary">— sem registro nas tarefas ativas</Typography>}
+      {!!missingSla.length && <Button size="small" sx={{ml:"auto"}} onClick={()=>explore("Tarefas ativas sem SLA",missingSla)}>
+        Sem SLA no Azure · {missingSla.length}
+      </Button>}
     </Box>
     <Box sx={{...row,mt:1.5}}>
       <Typography variant="subtitle2" sx={{fontWeight:800,mr:"auto"}}>Prioridades de hoje · {priorities.length}</Typography>
@@ -56,7 +71,7 @@ export function Today({data,filters,explore,user}:{data:Data;filters:Filter;expl
       <Button size="small" sx={{flex:"1 1 235px",justifyContent:"start",textAlign:"left",overflowWrap:"anywhere"}} onClick={()=>explore("Prioridade",[item])}>
         #{item.id} · {short(item.client)} · {"subject" in item?item.subject:item.title}</Button>
       <Typography variant="caption">{item.owner||"Sem responsável"}</Typography>
-      <Chip size="small" variant="outlined" label={"subject" in item?item.overdue?"Ticket vencido":"Ticket crítico":urgent[i].label}/>
+      <Chip size="small" variant="outlined" label={"subject" in item?item.overdue?"Ticket vencido":item.critical?"Ticket crítico":"Vence hoje":urgent[i].label}/>
     </Box>)}
     {!priorities.length && <Typography color="text.secondary" variant="body2">Sem bloqueios, atrasos ou compromissos para hoje nos registros disponíveis.</Typography>}
     <Box sx={{...row,mt:1.25}}>
