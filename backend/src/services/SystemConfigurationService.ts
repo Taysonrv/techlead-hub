@@ -68,14 +68,14 @@ class SystemConfigurationService {
     return crypto.createHash("sha256").update(secret).digest();
   }
 
-  private encrypt(value: string) {
+  encrypt(value: string) {
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv("aes-256-gcm", this.encryptionKey(), iv);
     const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
     return ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"), encrypted.toString("base64")].join(":");
   }
 
-  private decrypt(value: string) {
+  decrypt(value: string) {
     const secrets = [
       process.env.SYSTEM_CONFIG_KEY?.trim(),
       process.env.JWT_SECRET?.trim(),

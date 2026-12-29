@@ -1,3 +1,4 @@
+import { implementationTeamsSettings, saveImplementationTeams } from "../services/ImplementationTeamsSettings";
 import { tracking,trackingEvents } from "../services/ImplementationTracking";
 import { reviewMatrix } from "../services/ImplementationService";
 import { NotificationService } from "../services/NotificationService";
@@ -60,6 +61,14 @@ implementationRoutes.use("/analytics/:phase/reports", async (req: AuthenticatedR
     next();
   } catch(e) { failure(res,e); }
 },reportEndpoints);
+implementationRoutes.get("/settings/teams", async (req: AuthenticatedRequest, res) => {
+  try { res.set("Cache-Control", "no-store").json(await implementationTeamsSettings(req.auth!)); }
+  catch (e) { failure(res, e); }
+});
+implementationRoutes.put("/settings/teams", async (req: AuthenticatedRequest, res) => {
+  try { res.set("Cache-Control", "no-store").json(await saveImplementationTeams(req.auth!, req.body)); }
+  catch (e) { failure(res, e); }
+});
 implementationRoutes.get("/settings", async (req: AuthenticatedRequest, res) => {
   try { res.set("Cache-Control","no-store").json(await implementationSettings(req.auth!)); }
   catch (e) { failure(res,e); }

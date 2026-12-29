@@ -1,3 +1,4 @@
+import { ImplementationTeams } from "./ImplementationTeams";
 import { useEffect, useState } from "react";
 import { Alert, Autocomplete, Box, Button, Checkbox, Chip, FormControlLabel, LinearProgress, Paper, Stack, Switch, TextField, Typography } from "@mui/material";
 import { NotificationsOutlined, GroupsOutlined, TuneOutlined, SaveOutlined } from "@mui/icons-material";
@@ -132,6 +133,7 @@ function SettingsForm({data,success,reload}: {data:SettingsData; success:boolean
         </> : <Typography variant="body2" color="text.secondary">Ao reativar, a Central retoma os avisos a partir daquele momento e mantém o destinatário salvo.</Typography>}
       </Stack>
     </ExecutiveSection>
+    <ImplementationTeams />
     <ExecutiveSection compact title="Critérios de acompanhamento" icon={<TuneOutlined/>}
       subtitle="A pontuação soma os pesos de cada ocorrência. Fase bloqueada, virada atrasada ou na janela crítica com pendências continuam críticas independentemente dos pesos.">
       <Box sx={{display:"flex",flexWrap:"wrap",gap:1.5,pt:1}}>

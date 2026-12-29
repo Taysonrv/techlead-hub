@@ -151,6 +151,10 @@ export async function ensureApplicationSchema() {
 
 
   await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "AzureWorkItem_updatedAt_idx" ON "AzureWorkItem" ("updatedAt")
+  `);
+
+  await prisma.$executeRawUnsafe(`
     CREATE INDEX IF NOT EXISTS "AzureWorkItem_registeredVersion_idx"
     ON "AzureWorkItem" ("registeredVersion")
   `);
@@ -398,7 +402,7 @@ export async function ensureApplicationSchema() {
       "id" TEXT NOT NULL PRIMARY KEY,
       "eventKey" VARCHAR(180) NOT NULL UNIQUE,
       "eventType" VARCHAR(40) NOT NULL,
-      "movideskId" INTEGER NOT NULL,
+      "movideskId" INTEGER,
       "azureWorkItemId" INTEGER,
       "payload" JSONB NOT NULL,
       "status" "TeamsAlertStatus" NOT NULL DEFAULT 'PENDING',
@@ -412,6 +416,13 @@ export async function ensureApplicationSchema() {
       "updatedAt" TIMESTAMP(3) NOT NULL
     )
   `);
+  await prisma.$executeRawUnsafe(`
+    DO $$ BEGIN
+      IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema = current_schema()
+        AND table_name = 'TeamsWorkflowOutbox' AND column_name = 'movideskId' AND is_nullable = 'NO') THEN
+        ALTER TABLE "TeamsWorkflowOutbox" ALTER COLUMN "movideskId" DROP NOT NULL;
+      END IF;
+    END $$`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "TeamsWorkflowOutbox_status_nextAttemptAt_idx" ON "TeamsWorkflowOutbox" ("status", "nextAttemptAt")`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "TeamsWorkflowOutbox_lockedUntil_idx" ON "TeamsWorkflowOutbox" ("lockedUntil")`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "TeamsWorkflowOutbox_eventType_createdAt_idx" ON "TeamsWorkflowOutbox" ("eventType", "createdAt")`);

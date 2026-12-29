@@ -79,3 +79,22 @@ export function buildAzureTaskCreatedCard(payload: JsonRecord, ticketBaseUrl: st
 export function buildAzureTaskRegistroCard(payload: JsonRecord, ticketBaseUrl: string): AdaptiveCard {
   return buildTaskCard("Task retornou para Registro", payload, ticketBaseUrl);
 }
+
+export function buildImplementationTaskCard(task: {
+  id: number; title: string; client: string; creator: string | null; azureUrl: string;
+  ticket: number | null; scope: string | null; version: string | null;
+}, ticketBaseUrl: string): AdaptiveCard {
+  const facts = [
+    { title: "Tarefa", value: `#${task.id} · ${text(task.title)}` },
+    { title: "Criada por", value: text(task.creator) },
+    { title: "Cliente", value: task.client },
+  ];
+  if (task.version) facts.push({ title: "Versão entregue", value: task.version });
+  else if (task.scope) facts.push({ title: "Escopo previsto", value: task.scope });
+  const actions = [{ type: "Action.OpenUrl", title: "Abrir tarefa", url: task.azureUrl }];
+  if (task.ticket) {
+    facts.push({ title: "Atendimento", value: `#${task.ticket}` });
+    actions.push({ type: "Action.OpenUrl", title: "Abrir atendimento", url: ticketUrl(ticketBaseUrl, task.ticket) });
+  }
+  return buildCard(task.version ? "Tarefa concluída · Implantação SIMER" : "Nova tarefa · Implantação SIMER", facts, actions);
+}
