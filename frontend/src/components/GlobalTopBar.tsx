@@ -17,6 +17,14 @@ type SearchItem = {
   path: string;
   details?: { openedAt?: string; owner?: string | null; taskNumber?: number | null; taskState?: string | null; deliveredVersion?: string | null };
 };
+function resultGroup(item: SearchItem) {
+  if (item.id.startsWith("ticket-")) return "Atendimentos";
+  if (item.id.startsWith("problem-")) return "Problemas conhecidos";
+  if (item.id.startsWith("task-")) return item.path.startsWith("/evolucoes") || /evolu/i.test(item.type) ? "Evoluções" : "Outras tarefas";
+  if (item.type === "Cliente") return "Clientes";
+  if (item.type === "Versão") return "Versões";
+  return "Navegação";
+}
 type CalendarPerson = { id: number; name: string; username: string; email: string | null; role: string };
 type CalendarMeeting = {
   id:number; title:string; description:string|null; startAt:string; endAt:string; timezone:string; reminderMinutes:number;
@@ -45,6 +53,9 @@ export function GlobalTopBar({ controlsRef,compact=false }: { controlsRef?: Ref<
   const { mode, toggleMode } = useColorMode();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchItem[]>([]);
+  const [filter, setFilter] = useState("Todos");
+  const groups = useMemo(() => [...new Set(results.map(resultGroup))], [results]);
+  const visibleResults = filter === "Todos" ? results : results.filter(r => resultGroup(r) === filter);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [calendarAnchor, setCalendarAnchor] = useState<HTMLElement | null>(null);
@@ -111,6 +122,7 @@ export function GlobalTopBar({ controlsRef,compact=false }: { controlsRef?: Ref<
   }, []);
 
   useEffect(() => {
+    setFilter("Todos");
     if (query.trim().length < 2) { setResults([]); setSearching(false); setSearchError(""); return; }
     const controller = new AbortController();
     setResults([]);
@@ -349,7 +361,7 @@ export function GlobalTopBar({ controlsRef,compact=false }: { controlsRef?: Ref<
   function go(path: string) { setQuery(""); setResults([]); setCalendarAnchor(null); navigate(path); }
 
   function handleSearchKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Enter" && results[0]) go(results[0].path);
+    if (event.key === "Enter" && visibleResults[0]) go(visibleResults[0].path);
     if (event.key === "Escape") { setQuery(""); setResults([]); searchInputRef.current?.blur(); }
   }
 
@@ -372,23 +384,39 @@ export function GlobalTopBar({ controlsRef,compact=false }: { controlsRef?: Ref<
             }} data-accessibility-patched="global-search" />
           {query.trim().length >= 2 && (
             <Paper elevation={8} sx={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, maxHeight: "min(430px, 60dvh)", overflowY: "auto", border: "1px solid", borderColor: "divider", zIndex: 20 }}>
-              {results.length ? <List dense disablePadding>{results.map((item) => {
+              {groups.length > 1 && <Stack direction="row" role="group" aria-label="Filtrar resultados da busca"
+                sx={{ gap: .7, p: 1.25, flexWrap: "wrap", position: "sticky", top: 0, zIndex: 1, bgcolor: "background.paper", borderBottom: "1px solid", borderColor: "divider" }}>
+                {["Todos", ...groups].map(group => <Chip key={group} size="small" label={group}
+                  aria-pressed={filter === group} onClick={e => {
+                    setFilter(group);
+                    e.currentTarget.closest(".MuiPaper-root")?.scrollTo(0, 0);
+                  }} color={filter === group ? "primary" : "default"} variant={filter === group ? "filled" : "outlined"} />)}
+              </Stack>}
+              {results.length ? <List dense disablePadding>{visibleResults.map((item) => {
+                const group = resultGroup(item);
+                const accent = group === "Atendimentos" ? "info.main" : group === "Evoluções" ? "success.main"
+                  : group === "Problemas conhecidos" ? "warning.main" : "text.secondary";
                 const details = item.details ? [
                   item.details.openedAt && `Aberto ${new Date(item.details.openedAt).toLocaleDateString("pt-BR")}`,
                   item.details.owner && `Resp. ${item.details.owner}`,
                   item.details.taskNumber && `Task #${item.details.taskNumber}${item.details.taskState ? ` · ${item.details.taskState}` : ""}`,
                   item.details.deliveredVersion && `Versão entregue ${item.details.deliveredVersion}`,
                 ].filter(Boolean).join(" · ") : "";
-                return <ListItemButton key={item.id} onClick={() => go(item.path)} sx={{ py: .7, gap: 1, alignItems: "flex-start", flexDirection: { xs: "column", sm: "row" } }}>
-                  <Box sx={{ minWidth: { sm: 82 }, maxWidth:{sm:90}, pt: .15 }}><Typography variant="caption" color={item.type==="Problema conhecido"?"info.main":"text.secondary"} sx={{ fontWeight: 750 }}>{item.type}</Typography></Box>
+                return <ListItemButton key={item.id} onClick={() => go(item.path)} sx={{ py: .85, gap: 1, alignItems: "flex-start", borderBottom: "1px solid", borderColor: "divider", "&:last-child": { borderBottom: 0 }, flexDirection: { xs: "column", sm: "row" } }}>
+                  <Box sx={{ width: { sm: 110 }, flexShrink: 0, pt: .15, display: "flex", gap: .8, alignItems: "flex-start" }}>
+                    <Box aria-hidden sx={{ width: 7, height: 7, mt: .6, borderRadius: "50%", flexShrink: 0, bgcolor: accent }} />
+                    <Typography variant="caption" sx={{ fontWeight: 750, lineHeight: 1.4 }}>
+                      {item.type === "Ticket" ? "Atendimento" : item.type}
+                    </Typography>
+                  </Box>
                   <ListItemText
                     primary={item.title}
-                    secondary={<Box sx={{ minWidth: 0 }}>
+                    secondary={<Box component="span" sx={{ minWidth: 0, display: "block" }}>
                       <Typography component="span" variant="caption" noWrap sx={{ display: "block", fontSize: ".7rem", color: "text.secondary" }}>{item.subtitle}</Typography>
                       {details && <Typography component="span" variant="caption" noWrap title={details} sx={{ display: "block", fontSize: ".66rem", lineHeight: 1.3, color: "text.secondary", opacity: .82 }}>{details}</Typography>}
                     </Box>}
                     sx={{ m: 0, minWidth: 0, width: "100%" }}
-                    slotProps={{ primary: { sx: { fontSize: ".82rem", fontWeight: 700, overflowWrap: "anywhere" } } }}
+                    slotProps={{ primary: { title: item.title, sx: { fontSize: ".82rem", fontWeight: 700, overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" } } }}
                   />
                 </ListItemButton>;
               })}</List> : !searching && <Typography variant="body2" color={searchError ? "error" : "text.secondary"} sx={{ p: 2 }}>{searchError || "Nenhum resultado encontrado."}</Typography>}

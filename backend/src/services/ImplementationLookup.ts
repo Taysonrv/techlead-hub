@@ -1,3 +1,4 @@
+import { searchCandidates } from "./HubSearch";
 import { deliveryScope, withDeliveryScope } from "../domain/AzureDelivery";
 import { prisma } from "../database/prisma";
 import { canBrowseImplementation, scoped, visiblePortfolio, productionPortfolio, phaseAt, reject, type Access } from "../domain/Implementation";
@@ -16,7 +17,7 @@ async function context(user:Access) {
   const projects = new Map([...allowed.projects,...productionPortfolio(allowed,user)].map(p=>[p.client,p]));
   return {projects,production};
 }
-export async function implementationSearch(user:Access, value:string, global=false) {
+export async function implementationSearch(user:Access, value:string, global=false, candidates?: Awaited<ReturnType<typeof searchCandidates>>) {
   const q=value.trim().replace(/^#(?=\d)/,"").slice(0,120);
   const key=identity(q);
   if(key.length<2) return [];
@@ -26,6 +27,7 @@ export async function implementationSearch(user:Access, value:string, global=fal
   const hits=clients.filter(p=>[p.client,...portfolioNames(p.client)].some(n=>identity(n).includes(key)))
     .sort((a,b)=>Number(identity(b.client)===key)-Number(identity(a.client)===key));
   const id=/^\d{1,9}$/.test(q)?Number(q):null;
+  const found = candidates ?? await searchCandidates(q, true, true);
   const contains={contains:q,mode:"insensitive" as const};
   const same={in:hits.flatMap(p=>portfolioNames(p.client)),mode:"insensitive" as const};
   const coop=projects.has(COOPERMUTUM)?[coopermutumSubjectScope()]:[];
@@ -33,12 +35,12 @@ export async function implementationSearch(user:Access, value:string, global=fal
   const byClient=[{client:same},...(hits.some(p=>p.client===COOPERMUTUM)?coop:[])];
   const [tickets,tasks]=await Promise.all([
     prisma.ticket.findMany({where:{ticketType:2,isDeleted:false,createdDate:{gte:OPERATIONAL_SCOPE_START},
-      AND:[{OR:[{client:accessible},matrixScope,...coop]},{OR:[...byClient,{subject:contains},{createdBy:contains},...(id?[{movideskId:id}]:[])]}]},
+      AND:[{OR:[{client:accessible},matrixScope,...coop]},{OR:[...byClient,{id:{in:found.tickets}},{subject:contains},{createdBy:contains},...(id?[{movideskId:id}]:[])]}]},
       select:{...scopeFields,movideskId:true,status:true,owner:true,taskNumber:true,taskStatus:true},
       orderBy:{createdDate:"desc"},take:40}),
     prisma.azureWorkItem.findMany({where:{client:accessible,azureCreatedAt:{gte:OPERATIONAL_SCOPE_START},
       workItemType:{in:Object.values(AZURE_PRODUCTIVITY_TYPES),mode:"insensitive"},
-      OR:[{client:same},{title:contains},...(id?[{id}]:[])]},
+      OR:[{client:same},{id:{in:found.tasks}},{title:contains},...(id?[{id}]:[])]},
       select:{id:true,workItemType:true,iterationPath:true,azureCreatedAt:true,title:true,client:true,state:true,areaPath:true},orderBy:{azureChangedAt:"desc"},take:32}),
   ]);
   const link=(client:string,phase:string)=>"/implantacao?cliente="+encodeURIComponent(client)+"&fase="+phase;
@@ -59,7 +61,7 @@ export async function implementationSearch(user:Access, value:string, global=fal
     if(!p || !t.azureCreatedAt || /\bagrosys\b/i.test(t.areaPath+" "+t.title))return [];
     const phase=phaseAt(p,t.azureCreatedAt);
     if(!phase || (phase==="production" && (!production || global))) return [];
-    return [{id:"task-"+t.id,type:"Tarefa",title:"#"+t.id+" · "+t.title,subtitle:[p.client,t.state,deliveryScope(t)].filter(Boolean).join(" · "),
+    return [{id:"task-"+t.id,type:t.workItemType,title:"#"+t.id+" · "+t.title,subtitle:[p.client,t.state,deliveryScope(t)].filter(Boolean).join(" · "),
       path:link(p.client,phase)+"&task="+t.id}];
   });
   return [...results,...records.slice(0,8),...work.slice(0,5)];

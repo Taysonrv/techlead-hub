@@ -1,3 +1,4 @@
+import { HubToast } from "../components/HubToast";
 import { HubCardHeader } from "../components/HubCardHeader";
 import { MoveToInboxOutlined, PendingActionsOutlined, PauseCircleOutlined, WarningAmberRounded, PersonOffOutlined } from "@mui/icons-material";
 import { separateProtocol } from "../utils/drilldownRows";
@@ -27,7 +28,6 @@ import {
   MenuItem,
   Menu,
   Select,
-  Snackbar,
   Stack,
   Table,
   TableBody,
@@ -2861,24 +2861,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
         </Box>
       </DetailDrawer>
 
-      <Snackbar
-        open={
-          Boolean(
-            copyMessage
-          )
-        }
-        autoHideDuration={
-          2600
-        }
-        onClose={() =>
-          setCopyMessage(
-            ""
-          )
-        }
-        message={
-          copyMessage
-        }
-      />
+      <HubToast message={copyMessage} onClose={() => setCopyMessage("")} />
     </>
   );
 }

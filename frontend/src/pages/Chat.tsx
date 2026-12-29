@@ -1,9 +1,10 @@
+import { HubToast } from "../components/HubToast";
 import { canAccessRoutine } from "../utils/routineAccess";
 import { ArchiveConversationDialog } from "../components/chat/ArchiveConversationDialog";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { useTheme } from "@mui/material/styles";
 import { ArrowBackRounded, ForumOutlined, ReplyOutlined, CloseOutlined, SearchOutlined, Circle, ArchiveOutlined, StarOutlineRounded, VolumeOffOutlined, GroupsOutlined, PersonOutlineRounded, BoltOutlined, AssignmentTurnedInOutlined, AlternateEmailOutlined, KeyboardArrowDownRounded } from "@mui/icons-material";
-import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popover, Skeleton, Snackbar, Stack, TextField, Typography, useMediaQuery } from "@mui/material";
+import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popover, Skeleton, Stack, TextField, Typography, useMediaQuery } from "@mui/material";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../services/api";
@@ -663,7 +664,7 @@ export function Chat() {
         </Stack>
       </Box>}
     </Paper>
-    <Snackbar open={Boolean(maintenanceMessage)} autoHideDuration={6500} onClose={() => setMaintenanceMessage("")} message={maintenanceMessage} anchorOrigin={{ vertical: "bottom", horizontal: "center" }} />
+    <HubToast message={maintenanceMessage} onClose={() => setMaintenanceMessage("")} duration={6500} />
     <Menu anchorEl={quickActionsAnchor} open={Boolean(quickActionsAnchor)} onClose={() => setQuickActionsAnchor(null)} slotProps={{ paper: { sx: { minWidth: 270, borderRadius: 2.5 } } }}>
       <MenuItem onClick={() => { setContent("📌 PRIORIDADE DO TIME\nAssunto: \nResponsável: \nPrazo: \nPróximo passo: "); setQuickActionsAnchor(null); }}><ListItemIcon><BoltOutlined fontSize="small" /></ListItemIcon>Registrar prioridade</MenuItem>
       <MenuItem onClick={() => { setContent("✅ ALINHAMENTO / DECISÃO\nDecisão: \nResponsável: \nPrazo: \nImpacto: "); setQuickActionsAnchor(null); }}><ListItemIcon><AssignmentTurnedInOutlined fontSize="small" /></ListItemIcon>Registrar decisão</MenuItem>

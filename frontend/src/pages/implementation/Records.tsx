@@ -1,3 +1,4 @@
+import { HubToast } from "../../components/HubToast";
 import {scopeOf, taskSla} from "./portfolio";
 import { taskDeadline } from "./taskDates";
 import { TaskDates, TrackingPanel } from "./Tracking";
@@ -11,7 +12,7 @@ import { useAuth } from "../../context/AuthContext";
 import { canAccessRoutine,isImplementationWorkspace } from "../../utils/routineAccess";
 import { DetailSection,DetailFieldGrid as FieldGrid } from "../../components/DetailPanel";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Box, Button, ButtonBase, IconButton, Menu, MenuItem, Chip, Alert, Snackbar, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { Box, Button, ButtonBase, IconButton, Menu, MenuItem, Chip, Alert, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import { DownloadOutlined, ArrowBackRounded, MoreHorizRounded, ExpandMoreRounded, ChevronRightRounded, OpenInNewOutlined, ShareOutlined, SearchOffRounded } from "@mui/icons-material";
 import { DetailDrawer, DetailDrawerContent, DetailDrawerFrame } from "../../components/DetailDrawer";
 import { matchesRecord, recordKey, slaLabel, type Entry, formatDate, short, type Member, type Task, type Ticket } from "./portfolio";
@@ -114,9 +115,7 @@ export function SelectionDrawer({title, items, close, select, visible, showTable
         Ir para {task?"Tarefas":"Atendimentos"}
       </Button>
     </>}>
-    <Snackbar open={!!notice} autoHideDuration={3500} onClose={()=>setNotice("")}>
-      <Alert severity="success" onClose={()=>setNotice("")}>{notice}</Alert>
-    </Snackbar>
+    <HubToast message={notice} onClose={() => setNotice("")} />
     {mixed && <Stack direction="row" sx={{gap:1,mb:1.5}}>
       {[false,true].map(isTask=><Chip key={String(isTask)} label={isTask?"Tarefas · "+tasks.length:"Tickets · "+tickets.length}
         color={isTask===task?"primary":"default"} variant={isTask===task?"filled":"outlined"}
@@ -269,7 +268,7 @@ function RecordPage({record,visible,previous,titleId,tickets,tasks,users,select,
         {general && <MenuItem onClick={()=>navigate("/chat?"+new URLSearchParams({[ticket?"contextTicket":"contextTask"]:String(record.id),contextTitle:title,contextClient:record.client}))}>Abrir sala</MenuItem>}
         {version && general && canAccessRoutine(user,"versions") && <MenuItem onClick={()=>navigate("/versoes?search="+encodeURIComponent(version.split(",")[0]))}>Ver versão</MenuItem>}
       </Menu>
-      <Snackbar open={visible && !!notice} autoHideDuration={2500} message={notice} onClose={()=>setNotice("")}/>
+      <HubToast message={visible ? notice : ""} onClose={() => setNotice("")} />
       {sharing && <ShareRecordDialog record={info} close={()=>setSharing(false)}
         sent={name=>{setSharing(false);setNotice("Enviado para "+name+".");}}/>}
       <Stack sx={{overflowWrap:"anywhere"}}>

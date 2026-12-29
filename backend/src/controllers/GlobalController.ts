@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+import { balanceResults, searchCandidates } from "../services/HubSearch";
 import { deliveryScope } from "../domain/AzureDelivery";
 import { findProblems, problemResult } from "../services/KnownProblemSearch";
 import { scoped } from "../domain/Implementation";
@@ -103,38 +105,68 @@ export class GlobalController {
         : false;
       return allowed && normalizeSearch([item.title, item.subtitle, ...item.keywords].join(" ")).includes(normalizedQuery);
     }).slice(0, 10);
-    const [central,tickets, workItems, versions] = await Promise.all([
-      authenticatedRequest.auth && canBrowseImplementation(authenticatedRequest.auth) && clientScope==="all"
-        ? implementationSearch(authenticatedRequest.auth,query,true) : [],
-      canReadTickets ? prisma.ticket.findMany({
-        where: scopedTicketWhere({ AND: [ticketOperationalScope(), clientFilter, { OR: [
-          { subject: { contains: query, mode: "insensitive" } },
-          { client: { contains: query, mode: "insensitive" } },
-          { category: { contains: query, mode: "insensitive" } },
-          { service: { contains: query, mode: "insensitive" } },
-          ...(Number.isSafeInteger(numeric) ? [{ movideskId: numeric }] : []),
-        ] }] }),
-        select: { movideskId: true, subject: true, client: true, status: true, createdDate: true, owner: true, taskNumber: true, taskStatus: true, deliveredVersion: true },
-        orderBy: { createdDate: "desc" }, take: 8,
-      }) : Promise.resolve([]),
-      allowedWorkItemTypes.length ? prisma.azureWorkItem.findMany({
-        where: scopedAzureWhere({ AND: [azureOperationalScope(), clientFilter, { OR: allowedWorkItemTypes }, { OR: [
-          { title: { contains: query, mode: "insensitive" } },
-          { client: { contains: query, mode: "insensitive" } },
-          { module: { contains: query, mode: "insensitive" } },
-          { process: { contains: query, mode: "insensitive" } },
-          ...(Number.isSafeInteger(numeric) ? [{ id: numeric }] : []),
-        ] }] }),
-        select: { id: true, title: true, workItemType: true, state: true, client: true, movideskTicket:true, iterationPath:true },
-        orderBy: { azureChangedAt: "desc" }, take: 8,
-      }) : Promise.resolve([]),
+    const centralUser = authenticatedRequest.auth && canBrowseImplementation(authenticatedRequest.auth) && clientScope === "all"
+      ? authenticatedRequest.auth : null;
+    const candidates = await searchCandidates(query, canReadTickets || !!centralUser, !!allowedWorkItemTypes.length || !!centralUser);
+    const ticketText = { OR: [
+      { id: { in: candidates.tickets } },
+      { subject: { contains: query, mode: "insensitive" as const } },
+      { category: { contains: query, mode: "insensitive" as const } },
+      { service: { contains: query, mode: "insensitive" as const } },
+    ] };
+    const taskText = { OR: [
+      { id: { in: candidates.tasks } },
+      { title: { contains: query, mode: "insensitive" as const } },
+      { client: { contains: query, mode: "insensitive" as const } },
+      { module: { contains: query, mode: "insensitive" as const } },
+      { process: { contains: query, mode: "insensitive" as const } },
+      ...(Number.isSafeInteger(numeric) ? [{ id: numeric }] : []),
+    ] };
+    const fetchTickets = (where: Prisma.TicketWhereInput) => prisma.ticket.findMany({
+      where: scopedTicketWhere({ AND: [clientFilter, where] }),
+      select: { movideskId: true, subject: true, client: true, status: true, createdDate: true, owner: true, taskNumber: true, taskStatus: true, deliveredVersion: true },
+      orderBy: { createdDate: "desc" }, take: 8,
+    });
+    const fetchTasks = (where: Prisma.AzureWorkItemWhereInput) => prisma.azureWorkItem.findMany({
+      where: scopedAzureWhere({ AND: [clientFilter, { OR: allowedWorkItemTypes }, where] }),
+      select: { id: true, title: true, workItemType: true, state: true, client: true, movideskTicket:true, iterationPath:true },
+      orderBy: { azureChangedAt: "desc" }, take: 8,
+    });
+    const evolution = { workItemType: { contains: "evolu", mode: "insensitive" as const } };
+    const [central, tickets, evolutions, otherTasks, versions] = await Promise.all([
+      centralUser ? implementationSearch(centralUser, query, true, candidates) : [],
+      canReadTickets ? fetchTickets({ OR: [
+        ticketText, { client: { contains: query, mode: "insensitive" } },
+        ...(Number.isSafeInteger(numeric) ? [{ movideskId: numeric }] : []),
+      ] }) : [],
+      canReadEvolutions ? fetchTasks({ AND: [taskText, evolution] }) : [],
+      canReadCorrections || canReadSupport ? fetchTasks({ AND: [taskText, { NOT: evolution }] }) : [],
       canReadVersions ? prisma.azureWorkItem.findMany({
-        where: scopedAzureWhere({ AND: [azureOperationalScope(), { deliveredVersion: { contains: query, mode: "insensitive" } }] }),
+        where: scopedAzureWhere({ deliveredVersion: { contains: query, mode: "insensitive" } }),
         select: { deliveredVersion: true }, distinct: ["deliveredVersion"], take: 6,
       }) : Promise.resolve([]),
     ]);
 
-    const linkedTaskIds = [...new Set(tickets.map((item) => item.taskNumber).filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0))];
+    const workItems = [...evolutions, ...otherTasks];
+    const problems = can("known-problems") ? await findProblems({
+      query, client, clientScope, limit: 8,
+      tickets: [...tickets.map(t => t.movideskId), ...workItems.flatMap(t => t.movideskTicket ? [t.movideskTicket] : [])],
+      tasks: [...tickets.flatMap(t => t.taskNumber ? [t.taskNumber] : []), ...workItems.map(t => t.id)],
+    }).catch(() => { console.warn("[global] Pesquisa de problemas conhecidos indisponível."); return []; }) : [];
+
+    // O assunto do chamado pode ser diferente do título da tarefa ou da publicação.
+    const linkedTickets = new Set([...problems.map(p => Number(p.movideskTicket)), ...workItems.map(t => Number(t.movideskTicket))]);
+    const linkedWork = new Set([...problems.map(p => Number(p.azureWorkItem)), ...tickets.map(t => Number(t.taskNumber))]);
+    const valid = (id: number) => Number.isInteger(id) && id > 0 && id <= 2147483647;
+    const missingTickets = [...linkedTickets].filter(id => valid(id) && !tickets.some(t => t.movideskId === id));
+    const missingTasks = [...linkedWork].filter(id => valid(id) && !workItems.some(t => t.id === id));
+    const [relatedTickets, relatedTasks] = await Promise.all([
+      canReadTickets && missingTickets.length ? fetchTickets({ movideskId: { in: missingTickets } }) : [],
+      allowedWorkItemTypes.length && missingTasks.length ? fetchTasks({ id: { in: missingTasks } }) : [],
+    ]);
+    const allTickets = [...tickets, ...relatedTickets];
+    workItems.push(...relatedTasks);
+    const linkedTaskIds = [...new Set(allTickets.map((item) => item.taskNumber).filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0))];
     const linkedTasks = linkedTaskIds.length && allowedWorkItemTypes.length
       ? await prisma.azureWorkItem.findMany({
           where: scopedAzureWhere({ AND: [azureOperationalScope(), { id: { in: linkedTaskIds } }, { OR: allowedWorkItemTypes }] }),
@@ -153,30 +185,11 @@ export class GlobalController {
     });
 
     const comparison = client && canReadTickets ? await Promise.all([
-      prisma.ticket.count({ where: scopedTicketWhere({ AND: [{ client: { equals: client, mode: "insensitive" } }, { OR: [
-        { subject: { contains: query, mode: "insensitive" } },
-        { category: { contains: query, mode: "insensitive" } },
-        { service: { contains: query, mode: "insensitive" } },
-      ] }] }) }),
-      prisma.ticket.count({ where: scopedTicketWhere({ AND: [{ NOT: { client: { equals: client, mode: "insensitive" } } }, { OR: [
-        { subject: { contains: query, mode: "insensitive" } },
-        { category: { contains: query, mode: "insensitive" } },
-        { service: { contains: query, mode: "insensitive" } },
-      ] }] }) }),
-      prisma.ticket.findMany({ where: scopedTicketWhere({ AND: [{ NOT: { client: { equals: client, mode: "insensitive" } } }, { OR: [
-        { subject: { contains: query, mode: "insensitive" } },
-        { category: { contains: query, mode: "insensitive" } },
-        { service: { contains: query, mode: "insensitive" } },
-      ] }] }), select: { client: true }, distinct: ["client"], take: 100 }),
+      prisma.ticket.count({ where: scopedTicketWhere({ AND: [{ client: { equals: client, mode: "insensitive" } }, ticketText] }) }),
+      prisma.ticket.count({ where: scopedTicketWhere({ AND: [{ NOT: { client: { equals: client, mode: "insensitive" } } }, ticketText] }) }),
+      prisma.ticket.findMany({ where: scopedTicketWhere({ AND: [{ NOT: { client: { equals: client, mode: "insensitive" } } }, ticketText] }), select: { client: true }, distinct: ["client"], take: 100 }),
     ]) : null;
 
-    const problems=can("known-problems") ? await findProblems({
-      query,client,clientScope,limit:5,
-      tickets:[...tickets.map(t=>t.movideskId), ...visibleWorkItems.flatMap(t=>t.movideskTicket?[t.movideskTicket]:[])],
-      tasks:[...linkedTaskIds,...visibleWorkItems.map(t=>t.id)],
-    }).catch(()=>{console.warn("[global] Pesquisa de problemas conhecidos indisponível.");return [];}) : [];
-    const problemItems=problems.map(problemResult);
-    const byNumber=Number.isSafeInteger(numeric);
     const matches = new Set(central.map(item=>item.id));
     const clients = can("clients") && clientScope==="all" ? PRODUCTION_CLIENTS.filter(name=>
       portfolioNames(name).some(alias=>normalizeSearch(alias).includes(normalizedQuery))).slice(0,5).map(name=>({
@@ -186,9 +199,9 @@ export class GlobalController {
       predominantTickets: comparison[0],
       otherTickets: comparison[1],
       otherClients: comparison[2].filter((item) => Boolean(item.client)).length,
-    } : null, items: [
-      ...clients, ...(!byNumber?problemItems:[]), ...central, ...navigation,
-      ...tickets.filter(item=>!matches.has("ticket-"+item.movideskId)).map((item) => {
+    } : null, items: balanceResults([
+      ...clients, ...central,
+      ...allTickets.filter(item=>!matches.has("ticket-"+item.movideskId)).map((item) => {
         const linkedTask = item.taskNumber ? linkedTaskById.get(item.taskNumber) : undefined;
         const taskState = linkedTask?.state ?? item.taskStatus;
         const deliveredVersion = isCompletedTask(taskState) ? linkedTask?.deliveredVersion ?? item.deliveredVersion : null;
@@ -196,7 +209,7 @@ export class GlobalController {
           id: `ticket-${item.movideskId}`,
           type: "Ticket",
           title: `#${item.movideskId} · ${item.subject}`,
-          subtitle: [item.client, item.status, linkedTask && deliveryScope(linkedTask)].filter(Boolean).join(" · "),
+          subtitle: [missingTickets.includes(item.movideskId) && "Vinculado", item.client, item.status, linkedTask && deliveryScope(linkedTask)].filter(Boolean).join(" · "),
           details: {
             openedAt: item.createdDate,
             owner: item.owner,
@@ -207,10 +220,10 @@ export class GlobalController {
           path: `/tickets?movidesk=${item.movideskId}`,
         };
       }),
-      ...visibleWorkItems.filter(item=>!matches.has("task-"+item.id)).map((item) => ({ id: `task-${item.id}`, type: item.workItemType, title: `#${item.id} · ${item.title}`, subtitle: [item.client, item.state, deliveryScope(item)].filter(Boolean).join(" · "), path: `${workItemPath(item.workItemType)}?task=${item.id}` })),
-      ...(byNumber?problemItems:[]),
+      ...visibleWorkItems.filter(item=>!matches.has("task-"+item.id)).map((item) => ({ id: `task-${item.id}`, type: item.workItemType, title: `#${item.id} · ${item.title}`, subtitle: [missingTasks.includes(item.id) && "Vinculada", item.client, item.state, deliveryScope(item)].filter(Boolean).join(" · "), path: `${workItemPath(item.workItemType)}?task=${item.id}` })),
+      ...problems.map(problemResult), ...navigation,
       ...versions.filter((item) => item.deliveredVersion).map((item) => ({ id: `version-${item.deliveredVersion}`, type: "Versão", title: item.deliveredVersion!, subtitle: "Versão entregue em Work Items", path: `/versoes?search=${encodeURIComponent(item.deliveredVersion!)}` })),
-    ] });
+    ], query) });
   };
 
   investigateTopic = async (req: Request, res: Response) => {

@@ -13,22 +13,14 @@ import {
   Stack,
   Switch,
   Typography,
-  Snackbar,
+  useTheme,
   Alert,
 } from "@mui/material";
 
-import {
-  ChatBubbleOutlineRounded,
-  CheckCircleRounded,
-  Inventory2Rounded,
-  NotificationsActiveRounded,
-  OpenInNewOutlined,
-  TaskAltRounded,
-  AlternateEmailRounded,
-  WarningAmberRounded,
-  VideoCallRounded,
-  PersonAddAltRounded,
-} from "@mui/icons-material";
+import { NotificationsActiveRounded } from "@mui/icons-material";
+import { HubToast } from "./HubToast";
+import { noticeAppearance } from "../utils/noticeAppearance";
+import type { NotificationKind } from "../utils/notificationStyle";
 
 import {
   useCallback,
@@ -51,25 +43,9 @@ import {
   api,
 } from "../services/api";
 
-import {
-  aliareColors,
-} from "../theme/theme";
 import { getDesktopAlertsEnabled, getLocalNotificationPreferences, saveDesktopAlertsEnabled, saveLocalNotificationPreferences, playNotificationSound, type LocalNotificationPreferences } from "../utils/notificationSound";
 import { mergeNotificationItems } from "../utils/notificationItems";
 import { TopBarActionButton } from "./TopBarActionButton";
-
-type NotificationKind =
-  | "APP_VERSION"
-  | "SIMER_VERSION"
-  | "AZURE_COMPLETED"
-  | "AZURE_UPDATED"
-  | "USER_ONLINE"
-  | "CHAT_MESSAGE"
-  | "CHAT_MENTION"
-  | "OPERATION_ALERT"
-  | "KNOWN_PROBLEM"
-  | "MEETING_REMINDER"
-  | "TEAM_ACTION";
 
 type HubNotification = {
   key: string;
@@ -121,6 +97,7 @@ function chatSoundMuted(item: HubNotification) {
 }
 
 export function NotificationCenter({ inbox, implementation = false }: { inbox: ChatInbox | null; implementation?: boolean }) {
+  const dark = useTheme().palette.mode === "dark";
   const endpoint = implementation ? "/implementation/notifications" : "/notifications";
   const [enabled, setEnabled] = useState(!implementation);
   const navigate = useNavigate();
@@ -593,33 +570,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
         {!loading && onlyUnread && unread.length===0 && items.length>0 && <Typography variant="body2" color="text.secondary" sx={{p:2}}>Nenhuma notificação não lida.</Typography>}
         {items.filter(item=>enabledForKind(item.kind)&&(!onlyUnread||isUnreadItem(item))).map((item) => {
           const isUnread = isUnreadItem(item);
-          const Icon = item.kind === "APP_VERSION"
-            ? Inventory2Rounded
-            : item.kind === "SIMER_VERSION"
-              ? OpenInNewOutlined
-              : item.kind === "MEETING_REMINDER"
-                ? VideoCallRounded
-              : item.kind === "USER_ONLINE"
-                ? PersonAddAltRounded
-              : item.kind === "CHAT_MESSAGE"
-                ? ChatBubbleOutlineRounded
-              : item.kind === "CHAT_MENTION"
-                ? AlternateEmailRounded
-                : (item.kind === "OPERATION_ALERT" || item.kind === "KNOWN_PROBLEM")
-                  ? WarningAmberRounded
-              : item.kind === "AZURE_COMPLETED"
-                ? CheckCircleRounded
-                : TaskAltRounded;
-          const iconColor = item.kind === "OPERATION_ALERT" || item.kind === "KNOWN_PROBLEM"
-            ? "#f59e0b"
-            : item.kind === "MEETING_REMINDER"
-              ? "#7c83ff"
-              : item.kind === "CHAT_MESSAGE" || item.kind === "CHAT_MENTION" || item.kind === "USER_ONLINE"
-                ? "#20c9b5"
-                : item.kind === "AZURE_COMPLETED"
-                  ? "#18c77a"
-                  : "#48a9ff";
-
+          const { Icon, color: iconColor } = noticeAppearance(item.kind, item.title, dark);
           return (
             <MenuItem
               key={item.key}
@@ -630,10 +581,10 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
                 px: 1.75,
                 py: 1.35,
                 whiteSpace: "normal",
-                backgroundColor: isUnread ? "rgba(24,199,122,0.07)" : "transparent",
-                borderLeft: isUnread ? "2px solid rgba(24,199,122,.8)" : "2px solid transparent",
+                backgroundColor: isUnread ? `${iconColor}10` : "transparent",
+                borderLeft: isUnread ? `2px solid ${iconColor}` : "2px solid transparent",
                 transition: "background-color .16s ease, border-color .16s ease",
-                "&:hover": { backgroundColor: isUnread ? "rgba(24,199,122,.12)" : "action.hover" },
+                "&:hover": { backgroundColor: isUnread ? `${iconColor}20` : "action.hover" },
               }}
             >
               <Box sx={{ mt: .05, width: 36, height: 36, flex: "0 0 36px", display: "grid", placeItems: "center", borderRadius: "12px", color: iconColor, bgcolor: `${iconColor}18`, border: `1px solid ${iconColor}38`, boxShadow: isUnread ? `0 0 18px ${iconColor}20` : "none" }}>
@@ -651,7 +602,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
                 </Typography>
                 {item.kind === "CHAT_MESSAGE" && <Button size="small" onClick={e => { e.stopPropagation(); beginReply(item); }}>Responder</Button>}
               </Box>
-              {isUnread && <Box sx={{ mt: 0.7, width: 7, height: 7, borderRadius: "50%", bgcolor: aliareColors.green }} />}
+              {isUnread && <Box sx={{ mt: 0.7, width: 7, height: 7, borderRadius: "50%", bgcolor: iconColor }} />}
             </MenuItem>
           );
         })}
@@ -706,31 +657,14 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
           <Button disabled={replySending || !reply?.text.trim()} variant="contained" onClick={() => void sendReply()}>Enviar</Button>
         </DialogActions>
       </Dialog>
-      <Snackbar
-        key={toast?.key ?? "notification-toast"}
-        open={Boolean(toast)}
-        autoHideDuration={5000}
-        onClose={(_, reason) => { if (reason !== "clickaway") setToastQueue((current) => current.slice(1)); }}
-        anchorOrigin={{vertical:implementation?"top":"bottom",horizontal:"right"}}
-      >
-        <Alert
-          severity={toast?.kind === "OPERATION_ALERT" || toast?.kind === "KNOWN_PROBLEM" ? "warning" : toast?.kind === "AZURE_COMPLETED" ? "success" : "info"}
-          variant="filled"
-          onClose={(event) => {event.stopPropagation();setToastQueue((current) => current.slice(1));}}
-          onClick={() => {
-            if (!toast) return;
-            const item = toast;
-            setToastQueue((current) => current.slice(1));
-            openNotification(item);
-          }}
-          sx={{ cursor:"pointer",width:{xs:"calc(100vw - 32px)",sm:360},maxWidth:360,minHeight:100,maxHeight:toast?.kind === "CHAT_MESSAGE" ? 150 : 100,boxSizing:"border-box",alignItems:"flex-start",boxShadow:"0 10px 28px rgba(0,0,0,.20)","& .MuiAlert-icon":{mt:.5},"& .MuiAlert-message":{minWidth:0,overflow:"hidden",flex:1,py:.2},"& .MuiAlert-action":{pt:0} }}
-        >
-          <Typography sx={{fontWeight:850,fontSize:".82rem",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={toast?.title}>{toast?.title}</Typography>
-          <Typography sx={{fontSize:".76rem",opacity:.92,display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden",overflowWrap:"anywhere"}} title={toast?.message}>{toast?.message}</Typography>
-          
-          {toast?.kind === "CHAT_MESSAGE" && <Button color="inherit" size="small" onClick={e => { e.stopPropagation(); beginReply(toast); }}>Responder</Button>}
-        </Alert>
-      </Snackbar>
+      {toast && <HubToast key={toast.key} kind={toast.kind} title={toast.title} message={toast.message}
+        onClose={() => setToastQueue(current => current.filter(item => item.key !== toast.key))}
+        onOpen={() => {
+          setToastQueue(current => current.filter(item => item.key !== toast.key));
+          openNotification(toast);
+        }}
+        onReply={toast.kind === "CHAT_MESSAGE" ? () => beginReply(toast) : undefined}
+      />}
     </>
   );
 }

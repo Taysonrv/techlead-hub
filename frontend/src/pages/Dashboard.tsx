@@ -1,3 +1,4 @@
+import { HubToast } from "../components/HubToast";
 import { InfoPopover } from "../components/InfoPopover";
 import {
   MoveToInboxOutlined, HourglassEmptyRounded, PendingActionsOutlined, TaskAltRounded,
@@ -25,7 +26,6 @@ import {
   Chip,
   Divider,
   IconButton,
-  Snackbar,
   Stack,
   Typography,
 } from "@mui/material";
@@ -2406,14 +2406,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
         </Box>
       </DetailDrawer>
 
-      <Snackbar
-        open={Boolean(copyMessage)}
-        autoHideDuration={2200}
-        onClose={() =>
-          setCopyMessage("")
-        }
-        message={copyMessage}
-      />
+      <HubToast message={copyMessage} onClose={() => setCopyMessage("")} />
     </Box>
   );
 }

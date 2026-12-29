@@ -1,5 +1,6 @@
+import { HubToast } from "../components/HubToast";
 import { useMemo, useState } from "react";
-import { Alert, Autocomplete, Box, Button, Dialog, MenuItem, Snackbar, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Autocomplete, Box, Button, Dialog, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { ChevronLeftRounded, ChevronRightRounded, ContentCopyOutlined, FileDownloadOutlined, PresentToAllOutlined, RefreshRounded } from "@mui/icons-material";
 import { useFilters } from "../context/FiltersContext";
 import { useTicketSnapshot } from "../hooks/useTicketSnapshot";
@@ -186,6 +187,6 @@ export default function TeamResults() {
         {node}
       </Box>)}
     {detailDrawer}
-    <Snackbar open={!!notice} autoHideDuration={3200} message={notice} onClose={() => notify("")} />
+    <HubToast message={notice} onClose={() => notify("")} />
   </Stack>;
 }

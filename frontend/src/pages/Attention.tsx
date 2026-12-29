@@ -1,3 +1,4 @@
+import { HubToast } from "../components/HubToast";
 import { HubCardHeader } from "../components/HubCardHeader";
 import { separateProtocol } from "../utils/drilldownRows";
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -19,7 +20,6 @@ import {
   InputLabel,
   MenuItem,
   Select,
-  Snackbar,
   Stack,
   Table,
   TableBody,
@@ -2200,14 +2200,7 @@ export function Attention() {
         </Box>
       </DetailDrawer>
 
-      <Snackbar
-        open={Boolean(copyMessage)}
-        autoHideDuration={2200}
-        onClose={() =>
-          setCopyMessage("")
-        }
-        message={copyMessage}
-      />
+      <HubToast message={copyMessage} onClose={() => setCopyMessage("")} />
     </>
   );
 }

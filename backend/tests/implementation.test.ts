@@ -194,6 +194,7 @@ test("o administrador e a coordenação do Suporte veem a Central mesmo com perm
 });
 
 test("busca global encontra Implantação apenas para administração e coordenação do Suporte", async t => {
+  mock(t, prisma, "$queryRaw", []);
   const { GlobalController } = await import("../src/controllers/GlobalController");
   const controller = new GlobalController();
   mock(t, prisma.systemSetting, "findUnique", {value:JSON.stringify(setup())});
@@ -594,6 +595,7 @@ test("busca e painel lateral respeitam projetos, grafias, origem pública e cort
   mock(t,prisma.ticket,"findMany",[sample]);
   mock(t,prisma.azureWorkItem,"findMany",[]);
   mock(t,prisma.ticket,"findFirst",sample);
+  mock(t,prisma,"$queryRaw",[]);
   const hits=await implementationSearch(lead,"copermutum");
   assert.ok(hits.some(h=>h.path.includes("cliente=COOPERMUTUM")));
   assert.ok(hits.some(h=>h.path.includes("ticket=912345")));
