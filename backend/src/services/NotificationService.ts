@@ -350,7 +350,7 @@ export class NotificationService {
         prisma.$queryRaw<Array<{ id: number; title: string; updatedAt: Date; client: string | null; movideskTicket: string | null; azureWorkItem: string | null }>>`
           SELECT "id", "title", "updatedAt", "client", "movideskTicket", "azureWorkItem"
           FROM "KnownProblem"
-          WHERE "archived" = FALSE AND "updatedAt" >= ${since}
+          WHERE "archived" = FALSE AND ("sourceTaskId" IS NULL OR "reviewedAt" IS NOT NULL) AND "updatedAt" >= ${since}
           ORDER BY "updatedAt" DESC
           LIMIT 30
         `,
@@ -380,7 +380,7 @@ export class NotificationService {
       }];
     });
 
-    const knownProblems = await filterKnownProblemsToScope(rawKnownProblems);
+    const knownProblems = canAccessRoutine(user,"known-problems") ? await filterKnownProblemsToScope(rawKnownProblems) : [];
 
     const itemNotifications = workItems.filter(item => !followStart.has(item.id)).map((item) => {
       const completed = TERMINAL_STATES.some(

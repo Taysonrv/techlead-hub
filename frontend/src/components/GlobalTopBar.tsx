@@ -358,7 +358,7 @@ export function GlobalTopBar({ controlsRef,compact=false }: { controlsRef?: Ref<
       <Box sx={{ display: "grid", gridTemplateColumns: compact ? "auto" : { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) auto" }, alignItems: "center", gap: { xs: 1, md: 2 } }}>
         {!compact && <Box ref={searchContainerRef} sx={{ position: "relative", width: "100%", maxWidth: 740, minWidth: 0 }}>
           <TextField id="global-search" inputRef={searchInputRef} fullWidth size="small" value={query}
-            onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Buscar no Hub por cliente, ticket, tarefa ou rotina"
+            onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Buscar cliente, ticket, tarefa, problema conhecido ou rotina"
             slotProps={{
               htmlInput: { "aria-label": "Busca global do Hub" },
               input: {
@@ -380,7 +380,7 @@ export function GlobalTopBar({ controlsRef,compact=false }: { controlsRef?: Ref<
                   item.details.deliveredVersion && `Versão entregue ${item.details.deliveredVersion}`,
                 ].filter(Boolean).join(" · ") : "";
                 return <ListItemButton key={item.id} onClick={() => go(item.path)} sx={{ py: .7, gap: 1, alignItems: "flex-start", flexDirection: { xs: "column", sm: "row" } }}>
-                  <Box sx={{ minWidth: { sm: 78 }, pt: .15 }}><Typography variant="caption" color="text.secondary" sx={{ fontWeight: 750 }}>{item.type}</Typography></Box>
+                  <Box sx={{ minWidth: { sm: 82 }, maxWidth:{sm:90}, pt: .15 }}><Typography variant="caption" color={item.type==="Problema conhecido"?"info.main":"text.secondary"} sx={{ fontWeight: 750 }}>{item.type}</Typography></Box>
                   <ListItemText
                     primary={item.title}
                     secondary={<Box sx={{ minWidth: 0 }}>

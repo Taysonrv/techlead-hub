@@ -1,3 +1,4 @@
+import { syncKnownProblems } from "./KnownProblemSync";
 import { publishChanges } from "../jobs/ImplementationLive";
 import { randomUUID } from "node:crypto";
 
@@ -1328,6 +1329,12 @@ export class AzureDevOpsSyncService {
         },
       });
 
+    if (input.insertedItems || input.updatedItems) {
+      // Uma falha na projeção não invalida a importação do Azure já concluída.
+      await syncKnownProblems(input.runId).catch(error=>{
+        console.warn("[known-problems] Atualização pendente.",error instanceof Error?error.name:"erro");
+      });
+    }
     publishChanges();
     return {
       runId:

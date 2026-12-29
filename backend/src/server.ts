@@ -1,3 +1,4 @@
+import { prepareKnownProblems } from "./services/KnownProblemSync";
 import { readPortfolio } from "./services/ImplementationService";
 import {
   prisma,
@@ -72,6 +73,7 @@ let databaseRecoveryAttempts = 0;
 
 function startSchedulers() {
   if (schedulersStarted) return;
+  void prepareKnownProblems();
   if (process.env.APP_INTEGRATIONS_CONFIG_STATUS === "ready") {
     void systemConfigurationService.shareWeatherApiKeyFromEnvironment()
       .then(shared => { if (shared) console.log("[weather] Chave do ambiente salva na configuração compartilhada."); })

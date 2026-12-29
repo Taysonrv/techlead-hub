@@ -1,3 +1,4 @@
+import { findProblems, problemResult } from "../services/KnownProblemSearch";
 import { scoped } from "../domain/Implementation";
 import { deliveryCalendar } from "../services/ImplementationTracking";
 import { implementationSearch } from "../services/ImplementationLookup";
@@ -21,6 +22,7 @@ const normalizeSearch = (value: string) => value.normalize("NFD").replace(/[\u03
 
 type NavigationItem = { id: string; type: "Tela" | "Rotina" | "Card"; title: string; subtitle: string; path: string; keywords: string[] };
 const navigationItems: NavigationItem[] = [
+  { id:"screen-problems",type:"Tela",title:"Problemas Conhecidos",subtitle:"Sintomas, paliativos e soluções",path:"/problemas-conhecidos",keywords:["problemas conhecidos","paliativos","soluções"] },
   { id: "screen-dashboard", type: "Tela", title: "Dashboard", subtitle: "Visão executiva da operação", path: "/", keywords: ["dashboard","indicadores","executivo","saude da operacao"] },
   { id: "screen-my-operation", type: "Tela", title: "Minha Operação", subtitle: "Fila operacional, tickets e tarefas em execução", path: "/minha-operacao", keywords: ["minha operacao","kanban","fila","trabalho"] },
   { id: "screen-tickets", type: "Tela", title: "Tickets", subtitle: "Consulta e investigação de atendimentos Movidesk", path: "/tickets", keywords: ["tickets","atendimentos","movidesk"] },
@@ -77,6 +79,7 @@ export class GlobalController {
     const navigation = navigationItems.filter((item) => {
       const path = item.path.split("?")[0] ?? "";
       const allowed = path === "/" ? can("dashboard")
+        : path==="/problemas-conhecidos" ? can("known-problems")
         : path.includes("tickets") ? can("tickets")
         : path.includes("minha-operacao") ? can("my-operation")
         : path.includes("atencao") ? can("attention")
@@ -121,7 +124,7 @@ export class GlobalController {
           { process: { contains: query, mode: "insensitive" } },
           ...(Number.isSafeInteger(numeric) ? [{ id: numeric }] : []),
         ] }] }),
-        select: { id: true, title: true, workItemType: true, state: true, client: true },
+        select: { id: true, title: true, workItemType: true, state: true, client: true, movideskTicket:true },
         orderBy: { azureChangedAt: "desc" }, take: 8,
       }) : Promise.resolve([]),
       canReadVersions ? prisma.azureWorkItem.findMany({
@@ -166,6 +169,13 @@ export class GlobalController {
       ] }] }), select: { client: true }, distinct: ["client"], take: 100 }),
     ]) : null;
 
+    const problems=can("known-problems") ? await findProblems({
+      query,client,clientScope,limit:5,
+      tickets:[...tickets.map(t=>t.movideskId), ...visibleWorkItems.flatMap(t=>t.movideskTicket?[t.movideskTicket]:[])],
+      tasks:[...linkedTaskIds,...visibleWorkItems.map(t=>t.id)],
+    }).catch(()=>{console.warn("[global] Pesquisa de problemas conhecidos indisponível.");return [];}) : [];
+    const problemItems=problems.map(problemResult);
+    const byNumber=Number.isSafeInteger(numeric);
     const matches = new Set(central.map(item=>item.id));
     const clients = can("clients") && clientScope==="all" ? PRODUCTION_CLIENTS.filter(name=>
       portfolioNames(name).some(alias=>normalizeSearch(alias).includes(normalizedQuery))).slice(0,5).map(name=>({
@@ -176,7 +186,7 @@ export class GlobalController {
       otherTickets: comparison[1],
       otherClients: comparison[2].filter((item) => Boolean(item.client)).length,
     } : null, items: [
-      ...clients, ...central, ...navigation,
+      ...clients, ...(!byNumber?problemItems:[]), ...central, ...navigation,
       ...tickets.filter(item=>!matches.has("ticket-"+item.movideskId)).map((item) => {
         const linkedTask = item.taskNumber ? linkedTaskById.get(item.taskNumber) : undefined;
         const taskState = linkedTask?.state ?? item.taskStatus;
@@ -197,6 +207,7 @@ export class GlobalController {
         };
       }),
       ...visibleWorkItems.filter(item=>!matches.has("task-"+item.id)).map((item) => ({ id: `task-${item.id}`, type: item.workItemType, title: `#${item.id} · ${item.title}`, subtitle: [item.client, item.state].filter(Boolean).join(" · "), path: `${workItemPath(item.workItemType)}?task=${item.id}` })),
+      ...(byNumber?problemItems:[]),
       ...versions.filter((item) => item.deliveredVersion).map((item) => ({ id: `version-${item.deliveredVersion}`, type: "Versão", title: item.deliveredVersion!, subtitle: "Versão entregue em Work Items", path: `/versoes?search=${encodeURIComponent(item.deliveredVersion!)}` })),
     ] });
   };
@@ -257,7 +268,7 @@ export class GlobalController {
         select: { id:true,title:true,workItemType:true,state:true,client:true,module:true,process:true,reason:true,description:true,workaround:true,technicalSolution:true,tags:true,movideskTicket:true,deliveredVersion:true,registeredVersion:true,azureChangedAt:true,remoteUrl:true },
         orderBy: { azureChangedAt: "desc" }, take: 100,
       }),
-      prisma.$queryRawUnsafe<any[]>(`
+      hasRoutinePermission(req as AuthenticatedRequest,"known-problems") ? prisma.$queryRawUnsafe<any[]>(`
         SELECT * FROM "KnownProblem"
         WHERE "archived"=FALSE AND (
           LOWER(COALESCE("title",'')) LIKE ANY($1::text[]) OR
@@ -270,7 +281,7 @@ export class GlobalController {
           LOWER(COALESCE("tags",'')) LIKE ANY($1::text[])
         )
         ORDER BY "pinned" DESC, "updatedAt" DESC LIMIT 40
-      `, terms.map((term) => `%${term}%`)),
+      `, terms.map((term) => `%${term}%`)) : [],
     ]);
     const knownRows = await filterKnownProblemsToScope(rawKnownRows);
 

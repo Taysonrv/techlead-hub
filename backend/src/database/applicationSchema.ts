@@ -291,6 +291,12 @@ export async function ensureApplicationSchema() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "KnownProblem" ADD COLUMN IF NOT EXISTS "azureWorkItemType" VARCHAR(80)`);
   await prisma.$executeRawUnsafe(`ALTER TABLE "KnownProblem" ADD COLUMN IF NOT EXISTS "azureUrl" TEXT`);
   await prisma.$executeRawUnsafe(`ALTER TABLE "KnownProblem" ADD COLUMN IF NOT EXISTS "releaseNotes" TEXT`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE "KnownProblem"
+    ADD COLUMN IF NOT EXISTS "sourceTaskId" INTEGER,
+    ADD COLUMN IF NOT EXISTS "sourceUpdatedAt" TIMESTAMP(3),
+    ADD COLUMN IF NOT EXISTS "reviewedAt" TIMESTAMP(3)`);
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "KnownProblem_sourceTaskId_key" ON "KnownProblem" ("sourceTaskId")`);
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "KnownProblem_azureWorkItem_idx" ON "KnownProblem" ("azureWorkItem")`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "KnownProblem_status_updatedAt_idx" ON "KnownProblem" ("status","updatedAt" DESC)`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "KnownProblem_service_idx" ON "KnownProblem" ("service")`);
   await prisma.$executeRawUnsafe(`
