@@ -5,8 +5,8 @@ import {ExecutiveSection} from "../../components/ExecutiveSection";
 import {api,getApiErrorMessage} from "../../services/api";
 import {GridTable} from "./Records";
 import {MatrixReview} from "./Tracking";
-import {monitor, type View, type Report} from "./monitoring";
-import {formatDate, pendingByConsultant, recordKey, selectPortfolio, short, type Data, type Entry, type Explore, type Filter, type Member, type Project} from "./portfolio";
+import type {View, Report} from "./monitoring";
+import {formatDate, pendingByConsultant, recordKey, lacksSla, scopeOf, short, type Data, type Entry, type Explore, type Filter, type Member, type Project} from "./portfolio";
 import {dailyWork, dateOf, readinessLabels, readinessPercent, timeline, workload} from "./operations";
 
 const row={display:"flex",alignItems:"center",gap:1,flexWrap:"wrap"} as const;
@@ -15,15 +15,13 @@ const keyFor=(user:number,f:Filter)=>"hub:implantacao:leitura:"+JSON.stringify([
 function read(key:string) {try{return localStorage.getItem(key);}catch{return null;}}
 function write(key:string,value:string){try{localStorage.setItem(key,value);}catch{/* Armazenamento privado desabilitado. */}}
 
-export function Today({data,filters,explore,user}:{data:Data;filters:Filter;explore:Explore;user:number}){
+export function Today({data,filters,explore,user,view,report}:Props & {user:number}){
   const key=keyFor(user,filters);
   const [after,setAfter]=useState(()=>read(key));
   const [expanded,setExpanded]=useState(false);
   const [showRisks,setShowRisks]=useState(false);
-  const liveFilter={...filters,from:"2026-01-01",to:data.today,includePrevious:true};
-  const live=selectPortfolio(data,liveFilter,user);
-  const {urgent,risks,updates,deadlines,critical,blocked,missingSla,commitments}=dailyWork(live,data.today,data.asOf,after??data.today+"T00:00:00-03:00");
-  const risky=monitor(data,live,liveFilter).projects.filter(r=>["Crítico","Atenção"].includes(r.level));
+  const {urgent,risks,updates,deadlines,critical,blocked,missingSla,evolutions,commitments}=dailyWork(view,data.today,data.asOf,after??data.today+"T00:00:00-03:00");
+  const risky=report.projects.filter(r=>["Crítico","Atenção"].includes(r.level));
   const [entered]=useState(data.asOf);
   useEffect(()=>{write(key,entered);},[key,entered]);
   const split=(group:typeof deadlines.today)=>({
@@ -41,7 +39,7 @@ export function Today({data,filters,explore,user}:{data:Data;filters:Filter;expl
   const priorities:Entry[]=[...urgent.map(t=>t.task),...risks];
   const updatesOf=(ticket:boolean)=>updates.filter(t=>("subject" in t)===ticket);
   return <ExecutiveSection compact title="Minha Central" icon={<TodayOutlined/>}
-    subtitle={"Agenda de "+formatDate(data.today)+" · Inclui pendências anteriores, independentemente do período. Cada registro conta uma vez por indicador."}
+    subtitle={formatDate(filters.from)+" a "+formatDate(filters.to)+(filters.includePrevious?" · Inclui pendências anteriores":"")+" · Prazos avaliados em "+formatDate(data.today)}
     action={<Button size="small" variant="outlined" disabled={!risky.length} aria-expanded={showRisks} onClick={()=>setShowRisks(!showRisks)}>Projetos em risco · {risky.length}</Button>}>
     <Box sx={{display:"grid",gap:1,gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,165px),1fr))"}}>
       {tiles.map(({title,items,color,detail})=><ButtonBase key={title} disabled={!items.length} onClick={()=>explore(title,items)}
@@ -59,6 +57,9 @@ export function Today({data,filters,explore,user}:{data:Data;filters:Filter;expl
         color={items.length?"primary":"default"}
         onClick={items.length?()=>explore(title,items):undefined}/>)}
       {commitments.some(c=>!c.registered) && <Typography variant="caption" color="text.secondary">— sem registro nas tarefas ativas</Typography>}
+      {!!evolutions.length && <Button size="small" onClick={()=>explore("Evoluções ativas · Previsão de entrega",evolutions)}>
+        Evoluções por escopo · {evolutions.length}
+      </Button>}
       {!!missingSla.length && <Button size="small" sx={{ml:"auto"}} onClick={()=>explore("Tarefas ativas sem SLA",missingSla)}>
         Sem SLA no Azure · {missingSla.length}
       </Button>}
@@ -124,7 +125,8 @@ export function Diagnostics({data,view,report,filters,explore,refresh,people}:Pr
   const pending=[...new Set([...pendingByConsultant(data,filters).values()].flat())];
   const groups:[string,Entry[]][]=[
     ["Sem atendimento vinculado",view.tasks.filter(t=>!t.linked.length)],
-    ["Tarefas ativas sem SLA",view.tasks.filter(t=>t.active&&!t.signal?.sla)],
+    ["Tarefas ativas sem SLA",view.tasks.filter(lacksSla)],
+    ["Evoluções sem escopo",view.tasks.filter(t=>t.active && scopeOf(t)==="Sem escopo definido")],
     ["Ticket aberto com todas as tarefas encerradas",view.backlog.filter(t=>t.taskLinks.length&&t.taskLinks.every(l=>!l.active))],
     ["Ticket encerrado com tarefa ativa",view.tickets.filter(t=>!t.open&&t.taskLinks.some(l=>l.active))],
   ];

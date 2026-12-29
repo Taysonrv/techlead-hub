@@ -39,7 +39,7 @@ export function calculateTimestampSla<T extends CalculatedSlaTicket>(
 
   tickets.forEach((ticket) => {
     const category = (ticket.category ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
-    if (kind === "solution" && ["adequacao", "solicitacao", "solicitacao de servico"].includes(category)) return;
+    if (kind === "solution" && ["adequacao", "solicitacao", "solicitacao de servico", "evolucao"].includes(category)) return;
     if (kind === "response" && (ticket.canceledDate || /cancel/i.test(ticket.baseStatus ?? "") || /cancel/i.test(ticket.status ?? ""))) return;
     const due = parseDate(kind === "response" ? ticket.firstResponseDueDate : ticket.dueDate);
     const completed = parseDate(

@@ -1,3 +1,4 @@
+import { taskTiming } from "../domain/AzureDelivery";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../database/prisma";
 import { canBrowseImplementation, reject, scoped, visiblePortfolio, type Access } from "../domain/Implementation";
@@ -11,7 +12,7 @@ type Commitment = { requested:boolean; promise:string|null; agreed:string|null; 
 type RecordState = Target & {
   taskIds?: number[];
   active:boolean; status:string|null; owner:string|null; priority:string; movement:string;
-  interaction?:string|null; sla:Date|null; version:string|null; commitment:Commitment;
+  interaction?:string|null; deliveryScope?:string; sla:Date|null; version:string|null; commitment:Commitment;
 };
 const empty:Commitment = {requested:false,promise:null,agreed:null,revision:null};
 const prefix = (user:Access) => "implementation.follow."+user.userId+".";
@@ -28,13 +29,13 @@ async function records(user:Access) {
   }
   const lastActions = new Map(rows.map(r=>[r.movideskId,r.lastActionDate]));
   const azure = new Map(items.map(item=>[item.id,item]));
-  function addTask(task:{id:number;active:boolean;state:string|null;owner:string|null;version:string|null},
+  function addTask(task:{id:number;type:string|null;active:boolean;state:string|null;owner:string|null;version:string|null},
     {client,phase}:{client:string;phase:string},linked=true) {
     // Só consultar os dados do Azure após validar o vínculo do projeto.
     const item = linked ? azure.get(task.id) : undefined;
     add({kind:"task",id:task.id,client,phase,active:task.active,status:task.state,owner:task.owner,
       priority:JSON.stringify([item?.prioritized,item?.criticality]),movement:JSON.stringify([item?.revision,item?.azureChangedAt]),
-      sla:item?.slaLimit ?? null,version:task.version,commitment:empty});
+      ...taskTiming(item??{workItemType:task.type}),version:task.version,commitment:empty});
   }
   for(const task of view.tasks) addTask(task,task);
   for(const t of view.tickets){
@@ -60,12 +61,12 @@ export function validDeadline(day:unknown) {
   return Number.isFinite(+date) && date.toISOString().slice(0,10)===day;
 }
 // Reutiliza apenas os vínculos autorizados no mesmo projeto e fase, sem buscar cada tarefa novamente.
-export function linkedDeadlines(ticket: Target & {taskIds?: number[]}, find: (target:Target)=>Pick<RecordState,"sla"|"commitment"> | undefined) {
+export function linkedDeadlines(ticket: Target & {taskIds?: number[]}, find: (target:Target)=>Pick<RecordState,"sla"|"commitment"|"deliveryScope"> | undefined) {
   return [...new Set(ticket.taskIds)].flatMap(id=>{
     const task = find({kind:"task",id,client:ticket.client,phase:ticket.phase});
     if (!task) return [];
     const {requested,promise,agreed} = task.commitment;
-    return [{id,sla:task.sla,requested,promise,agreed}];
+    return [{id,sla:task.sla,requested,promise,agreed,...(task.deliveryScope?{deliveryScope:task.deliveryScope}:{})}];
   });
 }
 
@@ -111,7 +112,7 @@ export async function tracking(user:Access,input:Target,action:"read"|"save"|"fo
       create:{key:followKey,encrypted:false,updatedById:user.userId,value:JSON.stringify({snapshot:snapshot(r),events:[]})}});
   }
   const following = !!await prisma.systemSetting.findUnique({where:{key:followKey},select:{key:true}});
-  return {following,commitment:r.commitment,sla:r.sla,...(manage?{log}:{}),
+  return {following,commitment:r.commitment,sla:r.sla,deliveryScope:r.deliveryScope,...(manage?{log}:{}),
     ...(r.kind==="ticket" ? {linkedTasks:linkedDeadlines(r, target=>map.get(identifier(target)))} : {})};
 }
 
@@ -151,7 +152,7 @@ export async function deliveryCalendar(user:Access,start:Date,end:Date) {
 function snapshot(r:RecordState){
   return {status:r.status,priority:r.priority,requested:r.commitment.requested,owner:r.owner,
     promise:r.commitment.promise,agreed:r.commitment.agreed,sla:r.sla?.toISOString()??null,
-    version:r.version,movement:r.movement,interaction:r.interaction??null};
+    ...(r.deliveryScope?{deliveryScope:r.deliveryScope}:{}),version:r.version,movement:r.movement,interaction:r.interaction??null};
 }
 type Snapshot = ReturnType<typeof snapshot>;
 export function changes(a:Snapshot,b:Snapshot){
@@ -159,7 +160,9 @@ export function changes(a:Snapshot,b:Snapshot){
   if(a.status!==b.status) labels.push("Status · "+(b.status||"Sem status"));
   if(a.priority!==b.priority || a.requested!==b.requested) labels.push("Prioridade alterada");
   if(a.owner!==b.owner) labels.push("Responsável alterado");
-  if(a.sla!==b.sla) labels.push("SLA alterado");
+  if(!b.deliveryScope && a.sla!==b.sla) labels.push("SLA alterado");
+  if(a.deliveryScope && b.deliveryScope && a.deliveryScope!==b.deliveryScope)
+    labels.push("Previsão de entrega · "+b.deliveryScope);
   if(a.promise!==b.promise) labels.push("Promessa · "+(b.promise?.split("-").reverse().join("/")||"removida"));
   if(a.agreed!==b.agreed) labels.push("Prazo combinado · "+(b.agreed?.split("-").reverse().join("/")||"removido"));
   if(a.version!==b.version) labels.push("Entrega atualizada");

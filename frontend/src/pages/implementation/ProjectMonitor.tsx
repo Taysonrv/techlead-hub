@@ -116,13 +116,13 @@ export function ProjectMonitor({report, data, filters, view, user, canEdit, refr
         <MenuItem value="*">Todas</MenuItem>
         {[...new Set(view.tasks.map(t=>taskStage(t,report.selected)))].map(s=><MenuItem key={s} value={s}>{s}</MenuItem>)}
       </TextField>}>
-      <GridTable labels={["Projeto","Tarefa","Tickets","Status","Versão","Etapa","Responsável","Validação"]} rows={tasks.map(t=>{
+      <GridTable labels={["Projeto","Tarefa","Tickets","Status","Versão","Escopo de entrega","Etapa","Responsável","Validação"]} rows={tasks.map(t=>{
         const entry=getEntry(report.selected,t);
         return {id:t.client+":"+t.id,open:()=>open(t),cells:[short(t.client),<Button key="item" onClick={()=>open(t)}>#{t.id}</Button>,
           <Box key="tickets" sx={wrap}>{t.linked.length ? t.linked.map(id=>{
             const ticket = data.tickets.find(row=>row.id===id && row.client===t.client);
             return ticket ? <Button size="small" key={id} onClick={()=>open(ticket)}>#{id}</Button> : "#"+id;
-          }) : "—"}</Box>,t.state,t.version||"—",taskStage(t,report.selected),
+          }) : "—"}</Box>,t.state,t.version||"—",t.deliveryScope||"—",taskStage(t,report.selected),
           entry?latest(entry).owner:t.owner,
           t.version && (entry || write) ? <Button key="validation" onClick={()=>setEdit({kind:"delivery",task:t,entry})}>{entry?"Histórico":"Registrar"}</Button>:"—"]};
       })}/>

@@ -19,6 +19,7 @@ export type Signal = {
   history:{at:string;by:number|null;before:string|null;after:string|null}[];
 };
 export type TaskLink = {
+  deliveryScope?:string|null;
   signal?:Signal;
   created?: string; completed?: string | null;
   id: number; source: "Movidesk" | "Azure DevOps"; type: string | null; state: string | null;
@@ -36,11 +37,17 @@ export type Ticket = RecordBase & {
   assigned: number[]; tasks: number[]; taskNumber: number | null;
 };
 export type Task = RecordBase & {
+  deliveryScope?:string|null;
   signal?:Signal;
   completed: string | null;
   viaTicket?: number; linkSource?: TaskLink["source"]; title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
 };
 export type Entry = Task | Ticket;
+export function scopeOf(task:Pick<TaskLink,"type"|"deliveryScope">) {
+  return task.deliveryScope || (norm(task.type??"").replace(/^\d+\s*[-–.:]\s*/,"")==="evolucao" ? "Sem escopo definido" : null);
+}
+export const taskSla=(task:Task)=>scopeOf(task) ? null : task.signal?.sla??null;
+export const lacksSla=(task:Task)=>task.active && !scopeOf(task) && !task.signal?.sla;
 export type Explore = (title: string, items: Entry[]) => void;
 export const recordKey = (item: Entry) => JSON.stringify(["subject" in item, item.id, item.client, item.phase]);
 // Ao reencontrar o ticket de origem, retorna ao quadro existente em vez de criar um ciclo.
@@ -76,7 +83,7 @@ export function projectOptions(data: Data, phase: string) {
   return phase === "production" ? data.config.projects.filter(p => !!p.live).concat(data.productionProjects ?? []) : data.config.projects;
 }
 function sharedTask(t: Ticket, link: TaskLink): Task {
-  return { id: link.id, client: t.client, phase: t.phase, signal:link.signal, viaTicket: t.id, linkSource: link.source, linked: [t.id],
+  return { id: link.id, client: t.client, phase: t.phase, signal:link.signal, deliveryScope:link.deliveryScope, viaTicket: t.id, linkSource: link.source, linked: [t.id],
       title: "Andamento pelo ticket #" + t.id, owner: link.owner, state: link.state || "Sem status",
       active: link.active, blocked: link.blocked, version: link.version, type: link.type || "Sem tipo",
       created: link.created || "", completed: link.completed ?? null };
@@ -206,17 +213,17 @@ export function matchesRecord(record: Ticket | Task, query: string) {
   if (!query) return true;
   const fields = "subject" in record
     ? [record.subject, record.createdBy, record.squad, record.urgency, record.sourceClient, record.status, record.category, record.adjustment,
-      ...record.taskLinks.flatMap(l => [l.id, l.owner, l.state, l.version, l.type])]
-    : [record.title, record.state, record.type, record.version, ...record.linked];
+      ...record.taskLinks.flatMap(l => [l.id, l.owner, l.state, l.version, l.type, scopeOf(l)])]
+    : [record.title, record.state, record.type, record.version, scopeOf(record), ...record.linked];
   return searchKey([record.id, record.client, record.owner, ...fields].join(" ")).includes(searchKey(query).replace(/^#/, ""));
 }
 export function taskLinkRows(tickets: Ticket[]) {
   return [
-    ["Ticket", "Projeto", "Natureza", "Status do atendimento", "Tarefa", "Fonte", "Tipo", "Status da tarefa", "Responsável pela tarefa", "Bloqueada", "Versão entregue", "Última alteração no Azure"],
+    ["Ticket", "Projeto", "Natureza", "Status do atendimento", "Tarefa", "Fonte", "Tipo", "Status da tarefa", "Responsável pela tarefa", "Bloqueada", "Versão entregue", "Última alteração no Azure", "Escopo de entrega"],
     ...tickets.flatMap(t => {
       const base = [t.id, t.client, t.adjustment, t.status];
       return t.taskLinks.length ? t.taskLinks.map(l => [...base, l.id, l.source, l.type, l.state, l.owner,
-        l.source === "Azure DevOps" ? (l.blocked ? "Sim" : "Não") : "", l.version, l.changed]) : [[...base, "Sem tarefa", "", "", "", "", "", "", ""]];
+        l.source === "Azure DevOps" ? (l.blocked ? "Sim" : "Não") : "", l.version, l.changed, scopeOf(l)]) : [[...base, "Sem tarefa", "", "", "", "", "", "", "", ""]];
     }),
   ];
 }

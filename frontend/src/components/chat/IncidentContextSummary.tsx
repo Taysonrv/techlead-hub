@@ -19,6 +19,7 @@ type ContextRecord = {
   responseSlaIndicator?: string | null;
   dueDate?: string | null;
   slaLimit?: string | null;
+  deliveryScope?:string|null;
 };
 type ContextResponse = {
   source: "MOVIDESK" | "AZURE" | "UNAVAILABLE";
@@ -70,8 +71,10 @@ export function IncidentContextSummary({ channel, onOpenActions, onSearchHistory
       {owner && <Typography variant="body2"><b>Responsável:</b> {owner}</Typography>}
       {record?.solutionSlaIndicator && <Typography variant="body2"><b>SLA solução:</b> {record.solutionSlaIndicator}</Typography>}
       {record?.responseSlaIndicator && <Typography variant="body2"><b>SLA resposta:</b> {record.responseSlaIndicator}</Typography>}
+      {record?.deliveryScope && <Typography variant="body2"><b>Previsão de entrega</b> · {record.deliveryScope}</Typography>}
       {deadline && <Typography variant="body2"><b>Prazo:</b> {new Date(deadline).toLocaleString("pt-BR")}</Typography>}
       {context?.linked && <Typography variant="body2"><b>Registro relacionado:</b> #{context.linked.id ?? context.linked.movideskId} · {context.linked.state ?? context.linked.status ?? "Sem situação"}</Typography>}
+      {context?.linked?.deliveryScope && <Typography variant="body2"><b>Previsão da tarefa</b> · {context.linked.deliveryScope}</Typography>}
       {context?.syncedAt && <Typography variant="caption" color="text.secondary">Base sincronizada em {new Date(context.syncedAt).toLocaleString("pt-BR")}</Typography>}
       <Button variant="contained" size="small" onClick={onOpenActions}>Decisões e acompanhamento</Button>
       <Button variant="outlined" size="small" onClick={onSearchHistory}>Pesquisar histórico</Button>

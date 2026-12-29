@@ -1,3 +1,4 @@
+import { isEvolution, withDeliveryScope } from "../domain/AzureDelivery";
 import { operationalRisk } from "../domain/OperationalRisk";
 import { qualityTicketOpen } from "../domain/OperationalQualityEvidence";
 import { scopedTicketWhere, scopedAzureWhere, parsePortfolio, movideskDashboardScope } from "../domain/OperationalScope";
@@ -977,7 +978,7 @@ export class DashboardController {
               ],
             }),
             select: {
-              id: true, workItemType: true, title: true, state: true,
+              id: true, workItemType: true, iterationPath:true, title: true, state: true,
               assignedToName: true, client: true, criticality: true,
               module: true, process: true, movideskTicket: true,
               deliveredVersion: true, prioritized: true, blockedProcess: true,
@@ -997,8 +998,9 @@ export class DashboardController {
         const reverse = byMovidesk.get(ticket.movideskId);
         const task = (ticket.taskNumber ? byId.get(ticket.taskNumber) : reverse) ?? null;
         return {
-          ...ticket, team: ticket.ownerTeam, isWithSimer: true, azureWorkItem: task,
-          dueDate: ticket.slaSolutionDueDate ?? ticket.dueDate,
+          ...ticket, team: ticket.ownerTeam, isWithSimer: true, azureWorkItem: task && withDeliveryScope(task),
+          dueDate: isEvolution(ticket.category) ? null : ticket.slaSolutionDueDate ?? ticket.dueDate,
+          ...(isEvolution(ticket.category)?{slaSolutionDueDate:null,slaPaused:false}:{}),
           firstResponseDueDate: ticket.slaResponseDueDate ?? ticket.firstResponseDueDate,
           firstResponseDate: ticket.slaRealResponseDate ?? ticket.firstResponseDate,
           riskEvidence: operationalRisk(ticket, task, !ticket.taskNumber && reverse === null, now),
@@ -1116,6 +1118,7 @@ export class DashboardController {
                   true,
                 workItemType:
                   true,
+                iterationPath: true,
                 title:
                   true,
                 state:
@@ -1152,7 +1155,7 @@ export class DashboardController {
 
       const azureById =
         new Map(
-          azureWorkItems.map(
+          azureWorkItems.map(withDeliveryScope).map(
             (workItem) => [
               workItem.id,
               workItem,
@@ -1161,7 +1164,7 @@ export class DashboardController {
         );
       const azureByMovideskId = new Map<number, (typeof azureWorkItems)[number]>();
       azureWorkItems.forEach((workItem) => {
-        if (workItem.movideskTicket) azureByMovideskId.set(workItem.movideskTicket, workItem);
+        if (workItem.movideskTicket) azureByMovideskId.set(workItem.movideskTicket, withDeliveryScope(workItem));
       });
 
       const result =
@@ -1263,9 +1266,9 @@ export class DashboardController {
             createdDate:
               ticket.createdDate,
 
-            dueDate: ticket.dueDate,
-            slaSolutionDueDate: ticket.slaSolutionDueDate,
-            slaPaused: ticket.slaPaused,
+            dueDate: categoryKey==="evolucao" ? null : ticket.dueDate,
+            slaSolutionDueDate: categoryKey==="evolucao" ? null : ticket.slaSolutionDueDate,
+            slaPaused: categoryKey!=="evolucao" && ticket.slaPaused,
 
             firstResponseDueDate:
               ticket.firstResponseDueDate,

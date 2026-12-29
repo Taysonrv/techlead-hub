@@ -1,3 +1,4 @@
+import { deliveryScope } from "../domain/AzureDelivery";
 import { findProblems } from "../services/KnownProblemSearch";
 import { prepareKnownProblems } from "../services/KnownProblemSync";
 import { filterKnownProblemsToScope } from "../services/KnownProblemScopeService";
@@ -39,8 +40,9 @@ knownProblemRoutes.get("/", async (req: AuthenticatedRequest,res) => {
     const page=Math.min(pages,Math.max(1,Math.floor(Number(req.query.page)||1)));
     const ids=matches.slice((page-1)*size,page*size).map(item=>item.id);
     const reviewed=matches.filter(item=>!item.pending).map(item=>item.id);
-    const [items,unread]=await Promise.all([
-      prisma.$queryRaw`
+    const taskIds=matches.slice((page-1)*size,page*size).flatMap(row=>row.azureWorkItem?[Number(row.azureWorkItem)]:[]);
+    const [items,unread,tasks]=await Promise.all([
+      prisma.$queryRaw<{azureWorkItem:string|null}[]>`
         SELECT kp.*,u.name AS "updatedByName",
           (SELECT COUNT(*)::int FROM "KnownProblemRead" r WHERE r."problemId"=kp.id) AS "readCount",
           EXISTS(SELECT 1 FROM "KnownProblemRead" r WHERE r."problemId"=kp.id AND r."userId"=${userId}
@@ -51,9 +53,12 @@ knownProblemRoutes.get("/", async (req: AuthenticatedRequest,res) => {
         SELECT COUNT(*)::int AS total FROM "KnownProblem" kp
         WHERE kp.archived=FALSE AND kp.id=ANY(${reviewed}::int[]) AND NOT EXISTS
         (SELECT 1 FROM "KnownProblemRead" r WHERE r."problemId"=kp.id AND r."userId"=${userId} AND r."readAt">=kp."updatedAt")`,
+      taskIds.length ? prisma.azureWorkItem.findMany({where:scopedAzureWhere({id:{in:taskIds}}),
+        select:{id:true,workItemType:true,iterationPath:true}}) : [],
     ]);
+    const scopes=new Map(tasks.map(t=>[t.id,deliveryScope(t)]));
     const active=matches.filter(row=>row.status!=="RESOLVIDO");
-    res.json({items,page,pages,total:matches.length,active:active.length,critical:active.filter(row=>row.severity==="CRITICA").length,
+    res.json({items:items.map(row=>({...row,deliveryScope:scopes.get(Number(row.azureWorkItem))})),page,pages,total:matches.length,active:active.length,critical:active.filter(row=>row.severity==="CRITICA").length,
       pending:matches.length-reviewed.length,unread:unread[0]?.total??0,serverTime:new Date().toISOString()});
   } catch(error){console.error("[known-problems] list",error);res.status(500).json({error:"Não foi possível carregar os problemas conhecidos."});}
 });

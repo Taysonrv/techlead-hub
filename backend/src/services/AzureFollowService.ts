@@ -1,3 +1,4 @@
+import { withDeliveryScope } from "../domain/AzureDelivery";
 import { prisma } from "../database/prisma";
 import { scopedAzureWhere } from "../domain/OperationalScope";
 
@@ -30,9 +31,9 @@ export class AzureFollowService {
   async list(userId: number) {
     const follows = await prisma.azureWorkItemFollow.findMany({
       where: { userId, workItem: { AND: [scopedAzureWhere()] } },
-      include: { workItem: { select: { id: true, title: true, state: true, workItemType: true, azureChangedAt: true } } },
+      include: { workItem: { select: { id: true, title: true, state: true, workItemType: true, iterationPath:true, azureChangedAt: true } } },
       orderBy: { followedAt: "desc" }, take: 200,
     });
-    return follows.map(f => ({ ...f.workItem, source: f.source, followedAt: f.followedAt }));
+    return follows.map(f => ({ ...withDeliveryScope(f.workItem), source: f.source, followedAt: f.followedAt }));
   }
 }

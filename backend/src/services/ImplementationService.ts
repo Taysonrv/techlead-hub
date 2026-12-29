@@ -1,3 +1,4 @@
+import { deliveryScope, isEvolution } from "../domain/AzureDelivery";
 import { taskSignals } from "./ImplementationOperations";
 import { authorIndex, emailKey, memberKeys, nameKey, type Author } from "../domain/ImplementationAuthors";
 import { randomUUID } from "node:crypto";
@@ -262,6 +263,7 @@ export function ticketProject(t: Routing & Pick<Row, "ticketType"|"client"|"subj
 }
 // Mesma base do Dashboard. O fechamento pode contar como solução, mas não mede SLA.
 function solutionSla(t: Row, solved: boolean, due: Date | null) {
+  if (isEvolution(t.category)) return { sla:"excluded", slaReason:"Evolução acompanhada por escopo de entrega" };
   if (!solved) return { sla: "unmeasured", slaReason: "Sem solução final" };
   if (["adequacao", "solicitacao", "solicitacao de servico"].includes(norm(t.category)))
     return { sla: "excluded", slaReason: "Categoria fora do SLA de solução" };
@@ -296,7 +298,7 @@ export function projectTickets(rows: (Row & Routing)[], config: Portfolio, users
     const solved = qualityTicketFinalized(t);
     const resolved = solved ? t.resolvedDate ?? t.closedDate : null;
     const completed = resolved && resolved >= t.createdDate ? resolved : null;
-    const deadline = t.dueDate ?? t.slaSolutionDueDate;
+    const deadline = isEvolution(t.category) ? null : t.dueDate ?? t.slaSolutionDueDate;
     const due = deadline && deadline >= t.createdDate ? deadline : null;
     const missing = [
       !t.owner?.trim() && "Responsável", !hasQualityField(t.category, "category") && "Categoria",
@@ -316,7 +318,7 @@ export function projectTickets(rows: (Row & Routing)[], config: Portfolio, users
       created: coordinationDayKey(t.createdDate), completed: completed && coordinationDayKey(completed),
       hours: completed && completed >= t.createdDate ? (completed.getTime() - t.createdDate.getTime()) / 3600000 : null,
       ...solutionSla(t, solved, due),
-      due, paused: Boolean(t.slaPaused), overdue: Boolean(open && due && !t.slaPaused && due < now),
+      due, paused: !isEvolution(t.category) && Boolean(t.slaPaused), overdue: Boolean(open && due && !t.slaPaused && due < now),
       taskNumber: t.taskNumber, taskType: t.taskType, taskLinks, adjustment: adjustmentOf({ ...t, taskLinks }),
       tasks: [] as number[], development: taskLinks.some(link => link.active),
     }];
@@ -324,7 +326,7 @@ export function projectTickets(rows: (Row & Routing)[], config: Portfolio, users
 }
 
 const taskSelect = {
-  slaLimit:true, module:true, process:true, criticality:true, prioritized:true, createdByName:true,
+  slaLimit:true, iterationPath:true, module:true, process:true, criticality:true, prioritized:true, createdByName:true,
   id: true, client: true, title: true, state: true, workItemType: true, assignedToName: true, deliveredVersion: true,
   azureClosedAt: true, stateChangedAt: true, revision: true, createdAt: true, tags: true, participantClients: true, azureChangedAt: true, areaPath: true, blockedProcess: true, movideskTicket: true, participantMovideskTickets: true, azureCreatedAt: true,
 } satisfies Prisma.AzureWorkItemSelect;
@@ -364,7 +366,7 @@ export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof proje
       }
       const previous = t.taskLinks.find(link => link.id === item.id);
       t.taskLinks = t.taskLinks.filter(link => link.id !== item.id);
-      t.taskLinks.push({ id: item.id, source: "Azure DevOps", state: item.state, type: item.workItemType,
+      t.taskLinks.push({ id: item.id, source: "Azure DevOps", state: item.state, type: item.workItemType, deliveryScope:deliveryScope(item),
         version: item.deliveredVersion || (qualityTaskCompleted(item.state) && previous?.done ? previous.version : null),
         owner: item.assignedToName, active, done, blocked, nature, created, completed,
         changed: item.azureChangedAt ? coordinationDayKey(item.azureChangedAt) : null });
@@ -375,7 +377,7 @@ export function linkProjectTasks(items: Task[], tickets: ReturnType<typeof proje
     if (!phase || (phase === "production" && !production)) return [];
     return [{ id: item.id, client: p.client, phase,
       completed, created, active,
-      title: item.title, type: item.workItemType, state: item.state, owner: item.assignedToName,
+      title: item.title, type: item.workItemType, deliveryScope:deliveryScope(item), state: item.state, owner: item.assignedToName,
       version: item.deliveredVersion, blocked, linked }];
   });
   for (const t of tickets) {

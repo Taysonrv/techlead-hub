@@ -38,6 +38,7 @@ import { api, getApiErrorMessage } from "../services/api";
 import { aliareColors } from "../theme/theme";
 
 type Problem = {
+  deliveryScope?: string | null;
   sourceTaskId: number | null;
   reviewedAt: string | null;
   isRead: boolean;
@@ -933,6 +934,7 @@ function ProblemBoard() {
                     variant="outlined"
                     color={severityColor[item.severity]}
                   />
+                  {item.deliveryScope && <Chip size="small" color="info" variant="outlined" label={"Previsão · " + item.deliveryScope} />}
                   {item.version && <Chip size="small" variant="outlined" label={"Versão " + item.version} />}
                 </Stack>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>

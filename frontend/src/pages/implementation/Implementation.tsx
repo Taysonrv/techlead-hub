@@ -276,8 +276,8 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
       [], ["Ticket", "Cliente", "Organização de origem", "Assunto", "Criado por", "Responsável", "Equipe", "Status", "Categoria", "Natureza", "Abertura", "Solução", "SLA", "Critério do SLA", "Vencido", "Dados incompletos"],
       ...exported.map(t => [t.id, t.client, t.sourceClient || t.client, t.subject, t.createdBy, t.owner, t.squad, t.status, t.category, t.adjustment, t.created, t.completed, slaLabel(t), t.slaReason, t.overdue ? "Sim" : "", t.missing.join(", ")]),
       [], ...taskLinkRows(exported),
-      [], ["Task", "Tipo", "Cliente", "Título", "Responsável", "Situação", "Versão", "Tickets"],
-      ...exportedTasks.map(t => [t.id, t.type, t.client, t.title, t.owner, t.state, t.version, t.linked.filter(id => tab === 3 || selectedIds.has(id)).join(", ")]),
+      [], ["Task", "Tipo", "Cliente", "Título", "Responsável", "Situação", "Versão", "Escopo de entrega", "Tickets"],
+      ...exportedTasks.map(t => [t.id, t.type, t.client, t.title, t.owner, t.state, t.version, t.deliveryScope, t.linked.filter(id => tab === 3 || selectedIds.has(id)).join(", ")]),
     ];
     saveCsv(csv(lines), "implantacao-simer");
   }
@@ -343,7 +343,7 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
       </Box>
       {[7,8,9].includes(tab) && panel}
       {tab === 0 && <>
-        {data.signals && filters.phase==="implementation" && <Today {...{data,filters,explore,user}}
+        {data.signals && filters.phase==="implementation" && <Today {...{data,filters,explore,user,view,report}}
           key={JSON.stringify([user,filters.phase,filters.scope,filters.client,filters.person,filters.creator])}
           />}
         <KpiGrid sx={metrics}>
@@ -453,11 +453,11 @@ function Workspace({ data, busy, offline, refresh, user, admin, canConfigure, ca
               cell("Tempo médio", done.filter(groups["Com tempo medido"]), stats.average)] };
           })} />
       </ExecutiveSection>}
-      {tab === 3 && <GridTable labels={["Tarefa e título", "Tipo", "Status", "Responsável", "Abertura", "Versão", "Tickets"]}
+      {tab === 3 && <GridTable labels={["Tarefa e título", "Tipo", "Status", "Responsável", "Abertura", "Versão", "Escopo de entrega", "Tickets"]}
         rows={work.map(t => ({ id: t.client+":"+t.id, open: () => openRecord(t), cells: [<TitleCell key="task" record={t} select={openRecord} />, t.type,
           <Chip key="state" size="small" variant="outlined" color={t.blocked ? "error" : t.active ? "info" : t.completed ? "success" : "default"} label={t.state || "Sem status"} />,
           <Typography key="owner" variant="body2" sx={{ minWidth: 130, maxWidth: 220, whiteSpace: "normal" }}>{t.owner || "—"}</Typography>,
-          formatDate(t.created), t.version, t.linked.length ?
+          formatDate(t.created), t.version, t.deliveryScope||"—", t.linked.length ?
             <Button key="links" onClick={()=>explore("Atendimentos · #"+t.id,
               data.tickets.filter(ticket=>ticket.client===t.client && t.linked.includes(ticket.id)))}>{t.linked.length}</Button> : 0] }))} />}
       {tab === 4 && data.signals && <Diagnostics {...{data,report,view,filters,explore,refresh,people}}/>}

@@ -1,3 +1,4 @@
+import {scopeOf, taskSla} from "./portfolio";
 import { taskDeadline } from "./taskDates";
 import { TaskDates, TrackingPanel } from "./Tracking";
 import { ShareRecordDialog, type ShareRecord } from "../../components/chat/ShareRecordDialog";
@@ -63,7 +64,7 @@ type Info = Record<string, string|number|boolean|null|undefined>;
 type Details = { url?:string; statusHistories?:Info[]; history?:Info[] } & Record<string,unknown>;
 const dateTime=(v:unknown)=>typeof v==="string" && v ? new Date(v).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"}):null;
 const plain=(v:unknown)=>typeof v==="string"?v.replace(/<br\s*\/?>|<\/p>/gi,"\n").replace(/<[^>]*>/g,"").replace(/&nbsp;/g," ").replace(/&amp;/g,"&").trim():null;
-const historyNames:Record<string,string>={state:"Status",blockedProcess:"Bloqueio",assignedToName:"Responsável",prioritized:"Priorizada",deliveredVersion:"Versão entregue",registeredVersion:"Versão registrada"};
+const historyNames:Record<string,string>={iterationPath:"Escopo de entrega",state:"Status",blockedProcess:"Bloqueio",assignedToName:"Responsável",prioritized:"Priorizada",deliveredVersion:"Versão entregue",registeredVersion:"Versão registrada"};
 const shareInfo = (record:Entry): ShareRecord => {
   const ticket = "subject" in record;
   return {
@@ -130,7 +131,8 @@ export function SelectionDrawer({title, items, close, select, visible, showTable
           {[item.created && "Abertura "+formatDate(item.created),item.completed && ("subject" in item?"Solução ":"Conclusão ")+formatDate(item.completed),
             "subject" in item && item.solved && slaLabel(item), "subject" in item && item.solved && ["excluded","unmeasured"].includes(item.sla) && item.slaReason,
             "subject" in item && item.open && item.due && (item.paused?"SLA pausado":"SLA "+taskDeadline(item.due,true).time),
-            "title" in item && item.signal?.sla && "SLA "+taskDeadline(item.signal.sla,item.active).time,
+            "title" in item && scopeOf(item) && "Previsão de entrega · "+scopeOf(item),
+            "title" in item && taskSla(item) && "SLA "+taskDeadline(taskSla(item),item.active).time,
             "title" in item && item.signal?.promise && "Promessa "+formatDate(item.signal.promise),
             "title" in item && item.signal?.agreed && "Combinado "+formatDate(item.signal.agreed),
             "title" in item && item.signal?.lastContact?.next && "Cobrar em "+formatDate(item.signal.lastContact.next),
@@ -225,7 +227,8 @@ function RecordPage({record,visible,previous,titleId,tickets,tasks,users,select,
   const others=ticket?[]:tickets.filter(t=>record.linked.includes(t.id)&&t.client===record.client&&t.phase===record.phase);
   const summary=[context+" · "+title,record.client,status,record.owner&&"Responsável · "+record.owner,
     "Abertura · "+formatDate(record.created),version&&"Versão · "+version,
-    ticket?record.taskLinks.map(l=>"#"+l.id+" · "+l.state).join("\n"):others.map(t=>"#"+t.id+" · "+t.subject).join("\n")].filter(Boolean).join("\n");
+    !ticket && scopeOf(record) && "Previsão de entrega · "+scopeOf(record),
+    ticket?record.taskLinks.map(l=>["#"+l.id,l.state,scopeOf(l)].filter(Boolean).join(" · ")).join("\n"):others.map(t=>"#"+t.id+" · "+t.subject).join("\n")].filter(Boolean).join("\n");
   async function copy(value:string,message:string){
     try{await navigator.clipboard.writeText(value);setNotice(message);}catch{setNotice("Não foi possível acessar a área de transferência.");}
   }
@@ -234,13 +237,17 @@ function RecordPage({record,visible,previous,titleId,tickets,tasks,users,select,
   const backLabel = previous ? ("subject" in previous ? "Voltar ao ticket #" : "Voltar à tarefa #")+previous.id : "Voltar à lista";
   const responsible = record.owner || "Sem responsável";
   const opener = ticket && (field("createdBy") || record.createdBy);
+  const scopeOnly=ticket && !record.due && (record.taskLinks.some(scopeOf) ||
+    !!scopeOf({type:record.category}) || !!scopeOf({type:record.taskType}));
   const summaryFields = [
     ...(!ticket ? [["Responsável",responsible]] : []),
     ["Abertura",formatDate(record.created)],
-    ticket ? [record.solved?"Solução":"Prazo de solução",record.solved?formatDate(record.completed):dateTime(record.due) || "Sem previsão"]
-      : ["Conclusão",formatDate(record.completed)],
-    ticket ? ["SLA de solução",record.open ? record.paused?"Pausado":record.overdue?"Vencido":record.due?"Em curso":"Sem prazo" : slaLabel(record)]
-      : ["Versão",record.version],
+    ...(ticket ? [
+      ...(record.solved ? [["Solução",formatDate(record.completed)]] :
+        scopeOnly ? [["Tipo","Evolução"]] : [["Prazo de solução",dateTime(record.due)||"Sem previsão"]]),
+      ...(!scopeOnly ? [["SLA de solução",record.open ? record.paused?"Pausado":record.overdue?"Vencido":record.due?"Em curso":"Sem prazo" : slaLabel(record)]] :
+        !record.taskLinks.some(scopeOf) ? [["Previsão de entrega","Sem escopo definido"]] : []),
+    ] : [["Conclusão",formatDate(record.completed)],["Versão",record.version]]),
   ].filter(([,value])=>value && value!=="—");
   return <Box ref={root} sx={{display:visible?"flex":"none",flexDirection:"column",height:"100%",minHeight:0,
     "& h2[tabindex='-1']:focus":{outline:"none"},
@@ -304,8 +311,9 @@ function RecordPage({record,visible,previous,titleId,tickets,tasks,users,select,
                     <Typography variant="caption" color="text.secondary">
                       {[link.owner||"Sem responsável",link.version&&"Versão "+link.version,link.source,link.changed&&"Atualizada em "+formatDate(link.changed)].filter(Boolean).join(" · ")}
                     </Typography>
+                    {!dates && scopeOf(link) && <Typography variant="body2">Previsão de entrega · {scopeOf(link)}</Typography>}
                     {dates && <Box sx={{borderTop:1,borderColor:"divider",pt:1,mt:.3}}>
-                      <TaskDates dates={dates} active={link.active} preview/>
+                      <TaskDates dates={{...dates,deliveryScope:dates.deliveryScope??scopeOf(link)}} active={link.active} preview/>
                     </Box>}
                   </Stack>
                   {task && <ChevronRightRounded color="primary"/>}
@@ -372,6 +380,6 @@ export function TaskProgress({ ticket, select }: { ticket: Ticket; select: (r: T
     <Chip size="small" variant="outlined" onClick={() => select(ticket,link.id)}
       color={link.blocked ? "error" : link.done ? "success" : link.active ? "primary" : "default"}
       label={`#${link.id} · ${link.blocked ? "Bloqueada" : link.state || "Sem status"}${ticket.taskLinks.length > 1 ? " +" + (ticket.taskLinks.length - 1) : ""}`} />
-    <Typography variant="caption" color="text.secondary">{[link.source, link.blocked && link.state, link.version].filter(Boolean).join(" · ")}</Typography>
+    <Typography variant="caption" color="text.secondary">{[link.source, link.blocked && link.state, scopeOf(link), link.version].filter(Boolean).join(" · ")}</Typography>
   </Stack>;
 }

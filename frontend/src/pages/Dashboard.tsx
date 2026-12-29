@@ -71,6 +71,7 @@ import {
 ========================================================= */
 
 type AzureTaskSummary = {
+  deliveryScope?:string|null;
   id: number;
   workItemType: string;
   title: string;
@@ -2035,6 +2036,7 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
                   <Typography variant="body2" sx={{fontWeight:800,mt:.35}}>{item.title}</Typography>
                   <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:.5}}>{item.client ?? "Cliente não informado"}{item.assignedToName ? " • " + item.assignedToName : " • Sem responsável"}</Typography>
                   <Typography variant="caption" color="text.secondary" sx={{display:"block"}}>{item.module ?? "Módulo não informado"}{item.process ? " • " + item.process : ""}{item.movideskTicket ? " • Ticket #" + item.movideskTicket : ""}</Typography>
+                  {item.deliveryScope && <Typography variant="caption" color="info.main" sx={{display:"block",mt:.5,fontWeight:700}}>Previsão · {item.deliveryScope}</Typography>}
                   {item.deliveredVersion && <Chip size="small" label={"Versão " + item.deliveredVersion} variant="outlined" sx={{mt:.75}}/>}
                 </Box>
                 <Stack spacing={0.5} sx={{ alignItems: "flex-end" }}><Chip size="small" label={item.state || "Sem status"} variant="outlined"/>{item.criticality && <Chip size="small" label={item.criticality} color={normalize(item.criticality) === "critica" ? "error" : normalize(item.criticality) === "alta" ? "warning" : "default"} variant="outlined"/>}</Stack>

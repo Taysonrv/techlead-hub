@@ -4,6 +4,7 @@ import { qualityTaskActive, qualityTaskCompleted } from "./OperationalQualityEvi
 
 type Nature = ReturnType<typeof reportAdjustmentType>;
 export type TaskLink = {
+  deliveryScope?: string | null;
   id: number; source: "Movidesk" | "Azure DevOps"; type: string | null; state: string | null;
   version: string | null; owner: string | null; changed: string | null; blocked: boolean;
   created?: string; completed?: string | null;

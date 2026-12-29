@@ -305,7 +305,7 @@ test("atendimentos mantêm status próprio e o Azure prevalece sem contar três 
   assert.deepEqual(first!.tasks, [100]);
   assert.deepEqual(result.tasks[0]!.linked, [demand.movideskId]);
   assert.equal(first!.taskLinks.length, 1);
-  assert.deepEqual(first!.taskLinks[0], { id: 100, source: "Azure DevOps", state: "Concluído", type: "Evolução", owner: "Equipe",
+  assert.deepEqual(first!.taskLinks[0], { id: 100, source: "Azure DevOps", state: "Concluído", type: "Evolução", owner: "Equipe", deliveryScope:"Sem escopo definido",
     version: "1.2.3", changed: "2026-12-17", created: "2026-12-17", completed: null, active: false, blocked: false, done: true, nature: "evolution" });
   assert.equal(second!.adjustment, "Adequação");
   assert.deepEqual(second!.taskLinks, []);
@@ -935,4 +935,14 @@ test("prazos e cobranças são lidos em lote e separados por tarefa, cliente e f
   assert.equal(rows[0]?.lastContact?.kind,"reply");
   assert.equal(rows[2]?.sla,null);
   for(const r of rows.slice(1))assert.deepEqual([r.lastContact,r.promise,r.history],[null,null,[]]);
+});
+
+test("a categoria Evolução não gera atraso de solução e preserva o SLA de outros atendimentos",()=>{
+  const source={...ticket,createdDate:new Date("2026-12-16T16:20Z")};
+  const rows = [{...source,category:"Evolução"}, {...source,category:"Problema",movideskId:900002}];
+  const result = projectTickets(rows as Parameters<typeof projectTickets>[0],setup(),users,false,now);
+  assert.equal(result[0]?.sla,"excluded");
+  assert.equal(result[0]?.due,null);
+  assert.equal(result[0]?.overdue,false);
+  assert.equal(result[1]?.overdue,true);
 });

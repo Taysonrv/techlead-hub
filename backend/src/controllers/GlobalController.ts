@@ -1,3 +1,4 @@
+import { deliveryScope } from "../domain/AzureDelivery";
 import { findProblems, problemResult } from "../services/KnownProblemSearch";
 import { scoped } from "../domain/Implementation";
 import { deliveryCalendar } from "../services/ImplementationTracking";
@@ -124,7 +125,7 @@ export class GlobalController {
           { process: { contains: query, mode: "insensitive" } },
           ...(Number.isSafeInteger(numeric) ? [{ id: numeric }] : []),
         ] }] }),
-        select: { id: true, title: true, workItemType: true, state: true, client: true, movideskTicket:true },
+        select: { id: true, title: true, workItemType: true, state: true, client: true, movideskTicket:true, iterationPath:true },
         orderBy: { azureChangedAt: "desc" }, take: 8,
       }) : Promise.resolve([]),
       canReadVersions ? prisma.azureWorkItem.findMany({
@@ -137,7 +138,7 @@ export class GlobalController {
     const linkedTasks = linkedTaskIds.length && allowedWorkItemTypes.length
       ? await prisma.azureWorkItem.findMany({
           where: scopedAzureWhere({ AND: [azureOperationalScope(), { id: { in: linkedTaskIds } }, { OR: allowedWorkItemTypes }] }),
-          select: { id: true, state: true, deliveredVersion: true },
+          select: { id: true, state: true, deliveredVersion: true, workItemType:true, iterationPath:true },
         })
       : [];
     const linkedTaskById = new Map(linkedTasks.map((item) => [item.id, item]));
@@ -195,7 +196,7 @@ export class GlobalController {
           id: `ticket-${item.movideskId}`,
           type: "Ticket",
           title: `#${item.movideskId} · ${item.subject}`,
-          subtitle: [item.client, item.status].filter(Boolean).join(" · "),
+          subtitle: [item.client, item.status, linkedTask && deliveryScope(linkedTask)].filter(Boolean).join(" · "),
           details: {
             openedAt: item.createdDate,
             owner: item.owner,
@@ -206,7 +207,7 @@ export class GlobalController {
           path: `/tickets?movidesk=${item.movideskId}`,
         };
       }),
-      ...visibleWorkItems.filter(item=>!matches.has("task-"+item.id)).map((item) => ({ id: `task-${item.id}`, type: item.workItemType, title: `#${item.id} · ${item.title}`, subtitle: [item.client, item.state].filter(Boolean).join(" · "), path: `${workItemPath(item.workItemType)}?task=${item.id}` })),
+      ...visibleWorkItems.filter(item=>!matches.has("task-"+item.id)).map((item) => ({ id: `task-${item.id}`, type: item.workItemType, title: `#${item.id} · ${item.title}`, subtitle: [item.client, item.state, deliveryScope(item)].filter(Boolean).join(" · "), path: `${workItemPath(item.workItemType)}?task=${item.id}` })),
       ...(byNumber?problemItems:[]),
       ...versions.filter((item) => item.deliveredVersion).map((item) => ({ id: `version-${item.deliveredVersion}`, type: "Versão", title: item.deliveredVersion!, subtitle: "Versão entregue em Work Items", path: `/versoes?search=${encodeURIComponent(item.deliveredVersion!)}` })),
     ] });

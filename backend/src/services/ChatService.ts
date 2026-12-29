@@ -1,3 +1,4 @@
+import { withDeliveryScope } from "../domain/AzureDelivery";
 import { prisma } from "../database/prisma";
 import { Prisma } from "@prisma/client";
 import { dataProtectionService } from "./DataProtectionService";
@@ -612,9 +613,9 @@ export class ChatService {
       });
       const linked = ticket?.taskNumber ? await prisma.azureWorkItem.findUnique({
         where: { id: ticket.taskNumber },
-        select: { id: true, title: true, state: true, workItemType: true, assignedToName: true, criticality: true, syncedAt: true },
+        select: { id: true, title: true, state: true, workItemType: true, iterationPath:true, assignedToName: true, criticality: true, syncedAt: true },
       }) : null;
-      return { source: "MOVIDESK", record: ticket, linked, syncedAt: ticket?.importedAt ?? null };
+      return { source: "MOVIDESK", record: ticket, linked:linked && withDeliveryScope(linked), syncedAt: ticket?.importedAt ?? null };
     }
     if (kind === "AZURE" || kind === "TASK" || kind === "WORK_ITEM") {
       const task = await prisma.azureWorkItem.findUnique({
@@ -622,14 +623,14 @@ export class ChatService {
         select: {
           id: true, title: true, state: true, workItemType: true,
           assignedToName: true, client: true, criticality: true,
-          slaLimit: true, movideskTicket: true, syncedAt: true,
+          iterationPath:true, slaLimit: true, movideskTicket: true, syncedAt: true,
         },
       });
       const linked = task?.movideskTicket ? await prisma.ticket.findUnique({
         where: { movideskId: task.movideskTicket },
         select: { movideskId: true, subject: true, status: true, urgency: true, owner: true, importedAt: true },
       }) : null;
-      return { source: "AZURE", record: task, linked, syncedAt: task?.syncedAt ?? null };
+      return { source: "AZURE", record: task && withDeliveryScope(task), linked, syncedAt: task?.syncedAt ?? null };
     }
     return { source: "UNAVAILABLE", record: null, linked: null, syncedAt: null };
   }

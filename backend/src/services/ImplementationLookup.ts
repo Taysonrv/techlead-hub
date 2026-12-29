@@ -1,3 +1,4 @@
+import { deliveryScope, withDeliveryScope } from "../domain/AzureDelivery";
 import { prisma } from "../database/prisma";
 import { canBrowseImplementation, scoped, visiblePortfolio, productionPortfolio, phaseAt, reject, type Access } from "../domain/Implementation";
 import { resolveSimerClient, portfolioNames, coopermutumSubjectScope, COOPERMUTUM, OPERATIONAL_SCOPE_START } from "../domain/OperationalScope";
@@ -38,7 +39,7 @@ export async function implementationSearch(user:Access, value:string, global=fal
     prisma.azureWorkItem.findMany({where:{client:accessible,azureCreatedAt:{gte:OPERATIONAL_SCOPE_START},
       workItemType:{in:Object.values(AZURE_PRODUCTIVITY_TYPES),mode:"insensitive"},
       OR:[{client:same},{title:contains},...(id?[{id}]:[])]},
-      select:{id:true,azureCreatedAt:true,title:true,client:true,state:true,areaPath:true},orderBy:{azureChangedAt:"desc"},take:32}),
+      select:{id:true,workItemType:true,iterationPath:true,azureCreatedAt:true,title:true,client:true,state:true,areaPath:true},orderBy:{azureChangedAt:"desc"},take:32}),
   ]);
   const link=(client:string,phase:string)=>"/implantacao?cliente="+encodeURIComponent(client)+"&fase="+phase;
   const results=hits.slice(0,5).map(p=>({id:"project-"+p.client,type:"Cliente",title:p.client,
@@ -58,7 +59,7 @@ export async function implementationSearch(user:Access, value:string, global=fal
     if(!p || !t.azureCreatedAt || /\bagrosys\b/i.test(t.areaPath+" "+t.title))return [];
     const phase=phaseAt(p,t.azureCreatedAt);
     if(!phase || (phase==="production" && (!production || global))) return [];
-    return [{id:"task-"+t.id,type:"Tarefa",title:"#"+t.id+" · "+t.title,subtitle:p.client+" · "+t.state,
+    return [{id:"task-"+t.id,type:"Tarefa",title:"#"+t.id+" · "+t.title,subtitle:[p.client,t.state,deliveryScope(t)].filter(Boolean).join(" · "),
       path:link(p.client,phase)+"&task="+t.id}];
   });
   return [...results,...records.slice(0,8),...work.slice(0,5)];
@@ -81,7 +82,7 @@ export async function implementationDetail(user:Access,kind:string,id:number) {
   if(kind==="task"){
     const row=await prisma.azureWorkItem.findFirst({where:{id,azureCreatedAt:{gte:OPERATIONAL_SCOPE_START},
       workItemType:{in:Object.values(AZURE_PRODUCTIVITY_TYPES),mode:"insensitive"}},
-      select:{client:true,areaPath:true,title:true,iterationPath:true,azureCreatedAt:true,azureChangedAt:true,azureClosedAt:true,
+      select:{workItemType:true,client:true,areaPath:true,title:true,iterationPath:true,azureCreatedAt:true,azureChangedAt:true,azureClosedAt:true,
         reason:true,createdByName:true,changedByName:true,boardColumn:true,module:true,process:true,origin:true,criticality:true,
         registeredVersion:true,prioritized:true,impactScale:true,defectType:true,correctionType:true,slaLimit:true,revision:true,
         description:true,technicalSolution:true,workaround:true}});
@@ -95,9 +96,9 @@ export async function implementationDetail(user:Access,kind:string,id:number) {
       }catch { /* A configuração é opcional. */ }
       const history=await prisma.$queryRaw<{field:string;newValue:string|null;changedAt:Date}[]>`
         SELECT "field","newValue","changedAt" FROM "AzureWorkItemHistory" WHERE "workItemId"=${id}
-        AND "field" IN ('state','assignedToName','blockedProcess','prioritized','deliveredVersion','registeredVersion')
+        AND "field" IN ('state','assignedToName','blockedProcess','prioritized','deliveredVersion','registeredVersion','iterationPath')
         ORDER BY "changedAt" DESC LIMIT 20`;
-      return {...row,url,history};
+      return {...withDeliveryScope(row),url,history};
     }
   }
   return reject("Registro indisponível nesta carteira.",404);

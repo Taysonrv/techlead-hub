@@ -188,6 +188,7 @@ type TicketAnalytics = {
 };
 
 type AzureTaskSummary = {
+  deliveryScope?:string|null;
   id: number;
   workItemType: string;
   title: string;
@@ -844,7 +845,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
             ).includes(
               normalizedSearch
             ) ||
-            normalize(
+            normalize(ticket.azureWorkItem?.deliveryScope).includes(normalizedSearch) || normalize(
               ticket.azureWorkItem?.deliveredVersion
             ).includes(
               normalizedSearch
@@ -2632,14 +2633,9 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
                   }
                 />
 
-                <TicketField
-                  label="Vencimento"
-                  value={
-                    formatDate(
-                      selectedTicket.dueDate
-                    )
-                  }
-                />
+                {!selectedTicket.dueDate && (selectedTicket.azureWorkItem?.deliveryScope || normalize(selectedTicket.category)==="evolucao") ?
+                  <TicketField label="Previsão de entrega" value={selectedTicket.azureWorkItem?.deliveryScope || "Sem escopo definido"} /> :
+                  <TicketField label="Vencimento" value={formatDate(selectedTicket.dueDate)} />}
 
                 <TicketField
                   label="Primeira resposta"
@@ -2812,6 +2808,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
                         </Stack>
 
                         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5, mt: 1.5 }}>
+                          {azureTask.deliveryScope && <TicketField label="Previsão de entrega" value={azureTask.deliveryScope} />}
                           <TicketField label="Responsável Azure" value={azureTask.assignedToName} />
                           <TicketField label="Cliente Azure" value={azureTask.client} />
                           <TicketField label="Módulo" value={azureTask.module} />
@@ -3020,6 +3017,7 @@ function DevelopmentSummary({
           {azure.state}
         </Typography>
 
+        {azure.deliveryScope && <Typography variant="caption" color="info.main" sx={{display:"block",fontWeight:700}}>Previsão · {azure.deliveryScope}</Typography>}
         {(azure.deliveredVersion ||
           azure.criticality) && (
           <Typography

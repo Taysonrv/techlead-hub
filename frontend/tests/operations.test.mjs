@@ -114,3 +114,37 @@ test("um ticket e sua tarefa com SLAs vencidos contam separadamente e não dupli
   assert.equal(day.deadlines.expired.tasks.length,1);
   assert.deepEqual(day.commitments.map(c=>[c.registered,c.items.length]),[[true,0],[true,1],[true,0],[false,0]]);
 });
+
+test("Minha Central respeita período, pendências anteriores e mudanças no recorte",()=>{
+  const source={...data,tickets:[{...ticket,critical:true,lastMovement:asOf,overdue:true}],
+    tasks:[{...data.tasks[0],blocked:true}]};
+  const day=(filter)=>dailyWork(selectPortfolio(source,filter,1),today,asOf,today+"T11:00:00Z");
+  const selected={...f,from:today};
+  assert.equal(day(f).deadlines.expired.tickets.length,1);
+  assert.equal(day(f).blocked.length,1);
+  assert.equal(day(selected).deadlines.expired.tickets.length,0);
+  assert.equal(day(selected).blocked.length,0);
+  assert.equal(day(selected).updates.length,0);
+  assert.equal(day(selected).urgent.length,0);
+  assert.equal(day(selected).risks.length,0);
+  assert.equal(day({...selected,includePrevious:true}).updates.length,2);
+  assert.equal(day({...selected,includePrevious:true}).blocked.length,1);
+});
+
+test("Evoluções têm escopo de entrega e ficam fora dos alertas e pendências de SLA",async()=>{
+  const {selectionSheet}=await import("../src/pages/implementation/meeting.ts");
+  const scope="4º trimestre de 2026";
+  const evolution={...task,id:27182,deliveryScope:scope,type:"Evolução",signal:{sla:"2026-12-01T12:00:00Z"}};
+  const missing={...task,id:2,type:"Evolucao"};
+  const correction={...task,id:3,type:"Correção Clientes"};
+  const day=dailyWork({...view,tasks:[evolution,missing,correction]},today,asOf,asOf);
+  assert.deepEqual(day.missingSla,[correction]);
+  assert.deepEqual(day.evolutions,[evolution,missing]);
+  assert.equal(day.deadlines.expired.tasks.length,0);
+  assert.equal(dueState(evolution,today,asOf).label,"Por escopo");
+  assert.equal(dueState(missing,today,asOf).label,"Sem escopo");
+  assert.equal(dueState({...evolution,signal:{promise:today}},today,asOf).todayDue,true);
+  assert.match(teamsText([evolution]),/4º trimestre de 2026/);
+  assert.doesNotMatch(teamsText([evolution]),/SLA/);
+  assert.equal(selectionSheet([evolution]).rows[0].at(-1),scope);
+});

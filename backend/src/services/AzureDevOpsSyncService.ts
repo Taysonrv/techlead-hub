@@ -130,6 +130,7 @@ type ExistingWorkItem = {
   assignedToName: string | null;
   prioritized: boolean | null;
   blockedProcess: boolean | null;
+  iterationPath: string | null;
   registeredVersion: string | null;
   deliveredVersion: string | null;
   createdByName: string | null;
@@ -878,6 +879,7 @@ export class AzureDevOpsSyncService {
                   assignedToName: true,
                   prioritized: true,
                   blockedProcess: true,
+                  iterationPath: true,
                   registeredVersion: true,
                   deliveredVersion: true,
                   createdByName: true,
@@ -1037,6 +1039,7 @@ export class AzureDevOpsSyncService {
             assignedToName: true,
             prioritized: true,
             blockedProcess: true,
+            iterationPath: true,
             registeredVersion: true,
             deliveredVersion: true,
             createdByName: true,
@@ -1111,6 +1114,7 @@ export class AzureDevOpsSyncService {
       ["assignedToName", existing.assignedToName, mapped.assignedToName],
       ["prioritized", existing.prioritized, mapped.prioritized],
       ["blockedProcess", existing.blockedProcess, mapped.blockedProcess],
+      ["iterationPath", existing.iterationPath, mapped.iterationPath],
       ["registeredVersion", existing.registeredVersion, mapped.registeredVersion],
       ["deliveredVersion", existing.deliveredVersion, mapped.deliveredVersion],
       ["movideskTicket", existing.movideskTicket, mapped.movideskTicket],
@@ -1422,6 +1426,7 @@ export class AzureDevOpsSyncService {
       return false;
     }
 
+    if ((existing.iterationPath ?? null) !== (mapped.iterationPath ?? null)) return false;
     if (existing.createdByName !== mapped.createdByName || existing.movideskTicket !== mapped.movideskTicket) return false;
 
     const mappedRegisteredVersion =

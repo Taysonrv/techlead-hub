@@ -1,3 +1,4 @@
+import { deliveryScope } from "../domain/AzureDelivery";
 import { coordinationDayKey } from "../domain/CoordinationPeriod";
 import { Prisma } from "@prisma/client";
 import { filterKnownProblemsToScope } from "./KnownProblemScopeService";
@@ -330,7 +331,7 @@ export class NotificationService {
           take: 40,
           select: {
             id: true,
-            workItemType: true, client:true, azureCreatedAt:true,
+            workItemType: true, iterationPath:true, client:true, azureCreatedAt:true,
             title: true,
             state: true,
             azureChangedAt: true,
@@ -359,7 +360,7 @@ export class NotificationService {
 
     const followedItems = followedRows.length ? await prisma.azureWorkItem.findMany({
       where: scopedAzureWhere({ id: { in: followedRows.map(row => row.workItemId) }, azureChangedAt: { gte: since } }),
-      select: { id: true, workItemType: true, title: true, state: true, revision: true, azureChangedAt: true },
+      select: { id: true, workItemType: true, iterationPath:true, title: true, state: true, revision: true, azureChangedAt: true },
       take: 200,
     }) : [];
     const followStart = new Map(followedRows.map(row => [row.workItemId, row]));
@@ -373,7 +374,7 @@ export class NotificationService {
         key: `azure-follow:${item.id}:rev:${item.revision ?? changed.toISOString()}`,
         kind: terminal ? "AZURE_COMPLETED" as const : "AZURE_UPDATED" as const,
         title: terminal ? "Task seguida concluída" : "Task seguida atualizada",
-        message: `#${item.id} · ${item.title} · ${item.state}`,
+        message: [`#${item.id}`,item.title,item.state,deliveryScope(item)].filter(Boolean).join(" · "),
         occurredAt: changed,
         path: `${this.routeForType(item.workItemType)}?task=${item.id}`,
         workItemId: item.id,
@@ -396,7 +397,7 @@ export class NotificationService {
         title: completed
           ? `${item.workItemType} concluída`
           : `${item.workItemType} atualizada`,
-        message: `#${item.id} · ${item.title}`,
+        message: [`#${item.id}`,item.title,deliveryScope(item)].filter(Boolean).join(" · "),
         occurredAt,
         path: `${route}?task=${item.id}${implementationLinkQuery(item.client,item.azureCreatedAt)}`,
         workItemId: item.id,

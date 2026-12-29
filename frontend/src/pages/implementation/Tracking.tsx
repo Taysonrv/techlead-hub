@@ -5,19 +5,20 @@ import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, Dia
 import { EventOutlined, HandshakeOutlined, EditOutlined, LinkOutlined, NotificationsActiveOutlined, NotificationsNoneOutlined, ScheduleOutlined } from "@mui/icons-material";
 import { api, getApiErrorMessage } from "../../services/api";
 import { taskDeadline } from "./taskDates";
-import { formatDate, type Task, type Ticket } from "./portfolio";
+import { scopeOf, formatDate, type Task, type Ticket } from "./portfolio";
 
 type Dates = {requested:boolean;promise:string|null;agreed:string|null;revision:string|null};
-type TaskPreview = Omit<Dates,"revision"> & {id:number;sla:string|null};
-type Tracking = {log?:ContactLog;linkedTasks?:TaskPreview[];commitment:Dates;following:boolean;sla:string|null};
+type TaskPreview = Omit<Dates,"revision"> & {id:number;deliveryScope?:string|null;sla:string|null};
+type Tracking = {deliveryScope?:string;log?:ContactLog;linkedTasks?:TaskPreview[];commitment:Dates;following:boolean;sla:string|null};
 const endpoint="/implementation/tracking";
 const notify = () => window.dispatchEvent(new Event("hub:implementation-refresh"));
 
 export function TaskDates({dates,active,preview=false}:{dates:TaskPreview;active:boolean;preview?:boolean}) {
-  const {time,risk}=taskDeadline(dates.sla,active);
+  const {time,risk}=taskDeadline(dates.deliveryScope?null:dates.sla,active);
   const color = risk==="Vencido" ? "var(--hub-error)" : risk==="Vence hoje" || risk==="Até 2 dias" ? "var(--hub-warning)"
     : risk==="No prazo" ? "var(--hub-success)" : "text.secondary";
   const fields = [
+    dates.deliveryScope ? {label:"Previsão de entrega",value:dates.deliveryScope,color:"info.main",icon:<EventOutlined/>} :
     {label:preview?"SLA da tarefa":"SLA original",value:time,color,icon:<ScheduleOutlined/>},
     {label:"Data de promessa",value:dates.promise && formatDate(dates.promise),color:"var(--hub-purple, #9668dc)",icon:<EventOutlined/>},
     {label:"Prazo combinado",value:dates.agreed && formatDate(dates.agreed),color:"info.main",icon:<HandshakeOutlined/>},
@@ -84,7 +85,7 @@ export function TrackingPanel({record,editable,visible,badges,children}:{
           <Typography variant="subtitle2" sx={{fontWeight:800,mr:"auto"}}>Prazos e prioridade</Typography>
           {editable && !editing && <Button size="small" startIcon={<EditOutlined/>} onClick={()=>{setEditing(true);setSaved("");}}>Editar</Button>}
         </Stack>
-        <TaskDates dates={{id,...data.commitment,sla:data.sla}} active={record.active}/>
+        <TaskDates dates={{id,...data.commitment,sla:data.sla,deliveryScope:data.deliveryScope??scopeOf(record)}} active={record.active}/>
         {!editing && <Typography variant="body2" color={data.commitment.requested?"success.main":"text.secondary"}>
           {data.commitment.requested?"Prioridade solicitada ao Desenvolvimento":"Prioridade não solicitada"}
         </Typography>}

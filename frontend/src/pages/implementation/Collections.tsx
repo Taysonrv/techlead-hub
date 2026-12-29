@@ -4,7 +4,7 @@ import { Button, Checkbox, Chip, MenuItem, Stack, TextField, Typography } from "
 import { ForumOutlined } from "@mui/icons-material";
 import { ExecutiveSection } from "../../components/ExecutiveSection";
 import { GridTable, TitleCell } from "./Records";
-import { formatDate, recordKey, type Task, type Entry } from "./portfolio";
+import { scopeOf, formatDate, recordKey, type Task, type Entry } from "./portfolio";
 import { dateOf, dueState, rescheduled, teamsText } from "./operations";
 
 export function Collections({tasks,today,asOf,open}:{tasks:Task[];today:string;asOf:string;open:(item:Entry)=>void}){
@@ -25,7 +25,7 @@ export function Collections({tasks,today,asOf,open}:{tasks:Task[];today:string;a
       <Button size="small" disabled={!list.length} onClick={()=>setKeys(all?[]:list.map(({t})=>recordKey(t)))}>{all && list.length?"Limpar seleção":"Selecionar todas"}</Button>
       <CopyText label={"Copiar para Teams · "+selected.length} value={selected.length?teamsText(selected):""}/>
     </Stack>
-    <GridTable labels={["","Tarefa / cliente","Situação","SLA","Promessa","Combinado","Última cobrança","Próxima","Reprogramações"]} rows={list.map(({t,d})=>{
+    <GridTable labels={["","Tarefa / cliente","Situação","SLA / escopo","Promessa","Combinado","Última cobrança","Próxima","Reprogramações"]} rows={list.map(({t,d})=>{
       const key=recordKey(t),selected=keys.includes(key),s=t.signal;
       return {id:key,open:()=>open(t),cells:[
         <Checkbox key="c" size="small" checked={selected} slotProps={{input:{"aria-label":"Selecionar tarefa "+t.id}}}
@@ -33,7 +33,7 @@ export function Collections({tasks,today,asOf,open}:{tasks:Task[];today:string;a
         <TitleCell key="t" record={t} select={open}/>,
         <Stack key="s"><Chip size="small" label={d.label} color={d.overdue||t.blocked?"error":d.due||d.waiting?"warning":"default"}/>
           <Typography variant="caption">{t.owner||"Sem responsável"}</Typography></Stack>,
-        dateOf(s?.sla),formatDate(s?.promise),formatDate(s?.agreed),dateOf(s?.lastRequest),formatDate(s?.lastContact?.next),rescheduled(s)]};
+        scopeOf(t)??dateOf(s?.sla),formatDate(s?.promise),formatDate(s?.agreed),dateOf(s?.lastRequest),formatDate(s?.lastContact?.next),rescheduled(s)]};
     })}/>
   </ExecutiveSection>;
 }

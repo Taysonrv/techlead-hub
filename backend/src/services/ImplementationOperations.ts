@@ -1,3 +1,4 @@
+import { taskTiming } from "../domain/AzureDelivery";
 import { createHash } from "node:crypto";
 import { prisma } from "../database/prisma";
 import { reject } from "../domain/Implementation";
@@ -29,14 +30,14 @@ type Signal = Ref & {id:number;sla:Date|null;changed:Date|null;promise:string|nu
 
 // A carteira já filtrou produto, cliente e fase. Nunca use o número do Azure sozinho para ler um compromisso.
 export async function taskSignals(view:{tasks:(Ref & {id:number})[]; tickets:(Ref & {taskLinks:Link[]})[]},
-  items:{id:number;slaLimit:Date|null;azureChangedAt:Date|null}[]) {
+  items:{id:number;workItemType?:string;iterationPath?:string|null;slaLimit:Date|null;azureChangedAt:Date|null}[]) {
   const azure=new Map(items.map(t=>[t.id,t]));
   const targets=new Map<string,Signal>();
   function add({client,phase}:Ref,id:number,linked:boolean) {
     const key=identifier({kind:"task",id,client,phase});
     const item=linked ? azure.get(id) : null;
     if(targets.has(key) && !item)return;
-    targets.set(key,{id,client,phase,sla:item?.slaLimit??null,changed:item?.azureChangedAt??null,
+    targets.set(key,{id,client,phase,...taskTiming(item??{}),changed:item?.azureChangedAt??null,
       requested:false,promise:null,agreed:null,lastRequest:null,lastContact:null,history:[],edited:null});
   }
   for(const t of view.tasks)add(t,t.id,true);

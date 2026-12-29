@@ -1,3 +1,4 @@
+import {taskSla} from "./portfolio.ts";
 import type { Data, Filter, Project, Task, Ticket, selectPortfolio } from "./portfolio";
 
 export type Change = { at: string; by: number; title: string; owner: string; due: string; status: string };
@@ -41,7 +42,7 @@ export function health(p: Project, tickets: Ticket[], tasks: Task[], today: stri
   const lateStep = openSteps.some(step=>step.due && step.due < today);
   const impediment = !!p.blocker || commitments.some(e => ["Bloqueada","Reprovada"].includes(latest(e).status));
   const near = days !== null && days <= rules.warningDays;
-  const sla = tasks.filter(t=>t.signal?.sla && (asOf ? Date.parse(t.signal.sla)<Date.parse(asOf) : t.signal.sla.slice(0,10)<today)).length;
+  const sla = tasks.filter(t=>{const deadline=taskSla(t);return deadline && (asOf ? Date.parse(deadline)<Date.parse(asOf) : deadline.slice(0,10)<today);}).length;
   const promises = tasks.filter(t=>t.signal?.promise && t.signal.promise<today).length;
   const agreed = tasks.filter(t=>t.signal?.agreed && t.signal.agreed<today).length;
   const waiting = tasks.filter(t=>t.signal?.lastContact?.kind==="request").length;

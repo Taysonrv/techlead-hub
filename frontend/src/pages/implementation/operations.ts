@@ -1,4 +1,4 @@
-import {formatDate, short, type Data, type Task, type Ticket, type Entry, type Project, type Filter, type Member, type Signal} from "./portfolio.ts";
+import {lacksSla, scopeOf, taskSla, formatDate, short, type Data, type Task, type Ticket, type Entry, type Project, type Filter, type Member, type Signal} from "./portfolio.ts";
 import {dayDiff, latest, pending, type View, type Report} from "./monitoring.ts";
 
 const localDay = new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"});
@@ -13,9 +13,10 @@ export const readinessPercent=(checked:string[])=>Math.round(Object.keys(readine
 export const rescheduled=(s?:Signal)=>s?.history.filter(h=>h.before && h.after && h.before!==h.after).length??0;
 export function dueState(task:Task,today:string,asOf:string) {
   const s=task.signal;
-  const sla=dayOf(s?.sla), next=s?.lastContact?.next;
+  const limit=taskSla(task), scope=scopeOf(task);
+  const sla=dayOf(limit), next=s?.lastContact?.next;
   const dates=[sla,s?.promise,s?.agreed,next].filter((d):d is string=>!!d);
-  const expired=!!(task.active && s?.sla && Date.parse(s.sla)<Date.parse(asOf));
+  const expired=!!(task.active && limit && Date.parse(limit)<Date.parse(asOf));
   const latePromise=!!(task.active && s?.promise && s.promise<today);
   const lateAgreed=!!(task.active && s?.agreed && s.agreed<today);
   const due=!!(task.active && next && next<=today);
@@ -24,13 +25,13 @@ export function dueState(task:Task,today:string,asOf:string) {
   const todayDue=task.active && dates.includes(today);
   const soon=task.active && dates.some(d=>d>today && dayDiff(d,today)<=3);
   return {expired,latePromise,lateAgreed,due,waiting,overdue,todayDue,soon,
-    label:!task.active?"Encerrada":task.blocked?"Bloqueada":overdue?"Em atraso":due?"Cobrar":todayDue?"Hoje":waiting?"Sem retorno":soon?"Próxima":dates.length?"No prazo":"Sem prazo"};
+    label:!task.active?"Encerrada":task.blocked?"Bloqueada":overdue?"Em atraso":due?"Cobrar":todayDue?"Hoje":waiting?"Sem retorno":soon?"Próxima":scope?(scope==="Sem escopo definido"?"Sem escopo":"Por escopo"):dates.length?"No prazo":"Sem prazo"};
 }
 
 export function teamsText(tasks:Task[]) {
   const lines=tasks.map(t=>{
     const s=t.signal;
-    return ["#"+t.id+" · "+t.client+" · "+t.title,t.owner,s?.sla&&"SLA "+dateOf(s.sla),
+    return ["#"+t.id+" · "+t.client+" · "+t.title,t.owner,scopeOf(t) ? "Previsão · "+scopeOf(t) : s?.sla&&"SLA "+dateOf(s.sla),
       s?.promise&&"Promessa "+formatDate(s.promise),s?.agreed&&"Combinado "+formatDate(s.agreed),
       s?.lastContact?.impact&&"Impacto · "+s.lastContact.impact].filter(Boolean).join(" | ");
   });
@@ -41,7 +42,7 @@ export function dailyWork(view:View,today:string,asOf:string,after:string) {
   const tasks=view.tasks.filter(t=>t.active).map(task=>({task,...dueState(task,today,asOf)}));
   const changed=(r:Entry)=>("subject" in r ? [r.lastMovement] : [r.signal?.changed,r.signal?.edited,r.signal?.lastContact?.at])
     .some(at=>at && Date.parse(at)>Date.parse(after) && Date.parse(at)<=Date.parse(asOf));
-  const updates:Entry[]=[...view.matching,...view.tasks].filter(changed);
+  const updates:Entry[]=[...view.tickets,...view.tasks].filter(changed);
   const urgent=tasks.filter(t=>t.due||t.overdue||t.todayDue||t.task.blocked)
     .sort((a,b)=>Number(b.task.blocked)-Number(a.task.blocked)||Number(b.overdue)-Number(a.overdue)||a.task.id-b.task.id);
   // O prazo do atendimento e o SLA da tarefa são independentes, mesmo quando vinculados.
@@ -58,14 +59,15 @@ export function dailyWork(view:View,today:string,asOf:string,after:string) {
   const deadlines={expired:byDeadline("expired"),today:byDeadline("todayDue"),soon:byDeadline("soon")};
   const blocked=tasks.filter(t=>t.task.blocked).map(t=>t.task);
   const critical=tickets.filter(t=>t.ticket.critical).map(t=>t.ticket);
-  const missingSla=tasks.filter(t=>!t.task.signal?.sla).map(t=>t.task);
+  const missingSla=view.tasks.filter(lacksSla);
+  const evolutions=view.tasks.filter(t=>t.active && scopeOf(t));
   const commitments=[
     {title:"Promessas vencidas",items:tasks.filter(t=>t.latePromise).map(t=>t.task),registered:tasks.some(t=>t.task.signal?.promise)},
     {title:"Prazos combinados",items:tasks.filter(t=>t.task.signal?.agreed).map(t=>t.task),registered:tasks.some(t=>t.task.signal?.agreed)},
     {title:"Sem retorno",items:tasks.filter(t=>t.waiting).map(t=>t.task),registered:tasks.some(t=>t.task.signal?.lastRequest||t.waiting)},
     {title:"Cobrar até hoje",items:tasks.filter(t=>t.due).map(t=>t.task),registered:tasks.some(t=>t.task.signal?.lastContact?.next)},
   ];
-  return {tasks,updates,urgent,risks,deadlines,blocked,critical,missingSla,commitments};
+  return {tasks,updates,urgent,risks,deadlines,blocked,critical,missingSla,evolutions,commitments};
 }
 
 export function workload(person:Member,report:Report,view:View,today:string) {

@@ -1,10 +1,10 @@
-type QueueTicket = { isWithSimer?: boolean; baseStatus: string | null; urgency: string | null; dueDate: string | null; slaSolutionDueDate?: string | null; slaPaused?: boolean | null };
+type QueueTicket = { category?: string|null; isWithSimer?: boolean; baseStatus: string | null; urgency: string | null; dueDate: string | null; slaSolutionDueDate?: string | null; slaPaused?: boolean | null };
 const normalized = (v: string | null) => v?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
 export const queueNames = { abertos: "Backlog atual", criticos: "Críticos", parados: "Parados", prazo: "Vencidos ou a vencer em 24 horas" };
 export type Queue = keyof typeof queueNames;
 
-export function solutionDeadline(ticket: Pick<QueueTicket, "slaPaused" | "slaSolutionDueDate" | "dueDate">) {
-  return ticket.slaPaused ? null : (ticket.slaSolutionDueDate ?? ticket.dueDate);
+export function solutionDeadline(ticket: Pick<QueueTicket, "category" | "slaPaused" | "slaSolutionDueDate" | "dueDate">) {
+  return ticket.slaPaused || normalized(ticket.category??null)==="evolucao" ? null : (ticket.slaSolutionDueDate ?? ticket.dueDate);
 }
 
 export function inQueue(ticket: QueueTicket, queue: Queue, now: number) {
