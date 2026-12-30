@@ -123,6 +123,23 @@ const techLeadHubApi = {
   },
 
   notifications: {
+    onActivity: (listener: (active: boolean) => void) => {
+      let initializing = true;
+      const receive = (_event: Electron.IpcRendererEvent, active: boolean) => {
+        initializing = false;
+        listener(active);
+      };
+      ipcRenderer.on("notifications:activity", receive);
+      void ipcRenderer.invoke("notifications:active").then(active => {
+        if (initializing) listener(active);
+      }).catch(() => {
+        if (initializing) listener(document.visibilityState === "visible" && document.hasFocus());
+      });
+      return () => {
+        initializing = false;
+        ipcRenderer.removeListener("notifications:activity", receive);
+      };
+    },
     setChatUnread: (count: number) => ipcRenderer.send("notifications:chat-unread", count),
     onChatOpen: (listener: (key: string) => void) => {
       const receive = (_event: Electron.IpcRendererEvent, key: string) => listener(key);

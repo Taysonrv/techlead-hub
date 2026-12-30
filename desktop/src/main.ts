@@ -37,6 +37,7 @@ import type {
   UpdateInfo,
 } from "electron-updater";
 
+import { deliverNotice, hubIsActive } from "./notification-delivery.js";
 import { enableWindowFullscreen } from "./window/fullscreen.js";
 
 import {
@@ -220,7 +221,6 @@ let isQuitting =
   false;
 
 let tray: Tray | null = null;
-const desktopNotificationTimers = new Map<string, NodeJS.Timeout>();
 let startupStatus = "Preparando o TechLead Hub…";
 const startupLogTail: string[] = [];
 
@@ -830,6 +830,9 @@ function registerIpcHandlers() {
   ipcMain.removeHandler("startup:get");
   ipcMain.removeHandler("startup:set");
   ipcMain.removeHandler("notifications:show");
+  ipcMain.removeHandler("notifications:active");
+  ipcMain.handle("notifications:active", event =>
+    !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && hubIsActive(mainWindow));
 
   ipcMain.handle("startup:get", () => ({ enabled: process.platform === "win32" && app.getLoginItemSettings().openAtLogin }));
   ipcMain.handle("startup:set", (_event, enabled: unknown) => {
@@ -852,32 +855,27 @@ function registerIpcHandlers() {
     const key = typeof payload.key === "string" ? payload.key.slice(0, 500) : "";
     const title = typeof payload.title === "string" ? payload.title.trim().slice(0, 180) : "";
     const body = typeof payload.body === "string" ? payload.body.trim().slice(0, 800) : "";
-    if (!key || !title || !body || desktopNotificationTimers.has(key)) return false;
+    if (!key || !title || !body) return false;
 
-    const notification = new Notification({
-      title,
-      body,
-      silent: Boolean(payload.silent),
-      icon: path.join(app.getAppPath(), "assets", "hub-icon.png"),
+    return deliverNotice(key, () => {
+      const notification = new Notification({
+        title,
+        body,
+        silent: Boolean(payload.silent),
+        icon: path.join(app.getAppPath(), "assets", "hub-icon.png"),
+      });
+      notification.once("click", () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        // Forward only scoped keys. The renderer checks the signed-in user and resolves the target.
+        if ((/^chat-message:\d+:\d+:\d+$/.test(key) || /^impl:\d+:(ticket|task|resumo):\d+:[\w.:-]+$/.test(key)) && mainWindow.webContents === event.sender) {
+          mainWindow.webContents.send("notifications:open-chat", key);
+        }
+      });
+      return notification;
     });
-    const closeTimer = setTimeout(() => notification.close(), 8_000);
-    desktopNotificationTimers.set(key, closeTimer);
-    notification.once("close", () => {
-      clearTimeout(closeTimer);
-      desktopNotificationTimers.delete(key);
-    });
-    notification.once("click", () => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-      // Forward only scoped keys. The renderer checks the signed-in user and resolves the target.
-      if ((/^chat-message:\d+:\d+:\d+$/.test(key) || /^impl:\d+:(ticket|task|resumo):\d+:[\w.:-]+$/.test(key)) && mainWindow.webContents === event.sender) {
-        mainWindow.webContents.send("notifications:open-chat", key);
-      }
-    });
-    notification.show();
-    return true;
   });
 
   ipcMain.handle(
@@ -3079,6 +3077,20 @@ function createWindow() {
   if (process.platform === "win32") {
     enableWindowFullscreen(mainWindow);
   }
+
+  // backgroundThrottling is off, so document.visibilityState can stay visible in the tray.
+  const hub = mainWindow;
+  const sendActivity = () => {
+    if (!hub.isDestroyed() && !hub.webContents.isDestroyed()) {
+      hub.webContents.send("notifications:activity", hubIsActive(hub));
+    }
+  };
+  hub.on("focus", sendActivity);
+  hub.on("blur", sendActivity);
+  hub.on("minimize", sendActivity);
+  hub.on("restore", sendActivity);
+  hub.on("hide", sendActivity);
+  hub.on("show", sendActivity);
 
   mainWindow.on("close", (event) => {
     if (process.platform === "win32" && tray && !isQuitting) {
