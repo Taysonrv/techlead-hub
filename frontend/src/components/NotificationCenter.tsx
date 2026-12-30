@@ -1,5 +1,5 @@
 import { chatInbox, type ChatSummary, chatAlertPath, mergeChatInbox, type ChatInbox } from "../utils/chatAlerts";
-import { implementationNotificationPath, selectPopupCandidates } from "../utils/notificationPopup";
+import { implementationNotificationPath, recordPopupArrivals, selectPopupCandidates } from "../utils/notificationPopup";
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, TextField,
   Badge,
@@ -109,7 +109,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
     const path = chatAlertPath(item.key, userId);
     if (!path) return;
     setAnchor(null);
-    setToastQueue(current => current.filter(x => x.key !== item.key));
+    setToast(current => current?.key === item.key ? null : current);
     setReply({ title: item.title, channel: Number(path.split("=")[1]), parentId: Number(item.key.split(":").at(-1)),
       text: "", id: "reply_" + Date.now() + "_" + Math.random().toString(36).slice(2) });
   }
@@ -124,10 +124,12 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
     } catch { if (identityRef.current === userId) setReply({ ...reply, failed: true }); }
     finally { setReplySending(false); }
   }
-  const [toastQueue, setToastQueue] = useState<HubNotification[]>([]);
-  const toast = toastQueue[0] ?? null;
-  const [foreground, setForeground] = useState(inForeground);
+  const [toast, setToast] = useState<HubNotification | null>(null);
+  const [foreground, setForeground] = useState<boolean | null>(() =>
+    window.techLeadHub?.notifications?.onActivity ? null : inForeground());
   useEffect(() => {
+    const desktop = window.techLeadHub?.notifications;
+    if (desktop?.onActivity) return desktop.onActivity(setForeground);
     const refresh = () => setForeground(inForeground());
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("focus", refresh);
@@ -162,7 +164,10 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
   const [localPreferences, setLocalPreferences] = useState<LocalNotificationPreferences>(() => getLocalNotificationPreferences());
   const alertedKeys = useRef(new Set<string>());
   const nativePendingKeys = useRef(new Set<string>());
-  const notificationHydratedRef = useRef(false);
+  const failedKeys = useRef(new Set<string>());
+  const arrivals = useRef<Map<string, number> | null>(null);
+  const [testStatus, setTestStatus] = useState<"idle" | "testing" | "sent" | "failed">("idle");
+  const [retry, setRetry] = useState(0);
   const loadingRef = useRef(false);
   const meetingLoadingRef = useRef(false);
   const meetingRetryAtRef = useRef(0);
@@ -237,7 +242,7 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
       setEnabled(!implementation || !!response.data.enabled);
       if (implementation && !response.data.enabled) {
         setAnchor(null);
-        setToastQueue([]);
+        setToast(null);
         setItems([]);
         return;
       }
@@ -251,13 +256,14 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
       } catch { /* estado local opcional */ }
       const serverReadKeys = response.data.notifications.filter((item) => item.read).map((item) => item.key);
       setReadKeys([...new Set([...storedReadKeys, ...serverReadKeys])].slice(-500));
+      arrivals.current = recordPopupArrivals(arrivals.current, response.data.notifications, Date.now());
       setItems(current=>mergeNotificationItems(current,response.data.notifications));
     } catch (error) {
       if (identityRef.current === userId) {
         if (implementation && [401, 403].includes((error as { response?: { status: number } })?.response?.status ?? 0)) {
           setEnabled(false);
           setAnchor(null);
-          setToastQueue([]);
+          setToast(null);
           setItems([]);
           return;
         }
@@ -326,9 +332,13 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
     const interval = window.techLeadHub ? 30_000 : 60_000;
     const timer = window.setInterval(() => { if(window.techLeadHub || document.visibilityState!=="hidden") void load(); }, interval);
     const refresh=()=>void load();
+    window.addEventListener("online", refresh);
+    window.addEventListener("focus", refresh);
     if(implementation)window.addEventListener("hub:implementation-refresh",refresh);
     return () => {
       window.clearInterval(timer);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("focus", refresh);
       window.removeEventListener("hub:implementation-refresh",refresh);
     };
   }, [load,implementation]);
@@ -379,76 +389,97 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
     navigate(item.path);
   }, [readKeys, persistReadKeys, load, navigate, endpoint]);
 
-  useEffect(() => {
-    const active = new Set(unread.map(item => item.key));
-    setToastQueue(queue => queue.some(item => !active.has(item.key))
-      ? queue.filter(item => active.has(item.key)) : queue);
-  }, [unread]);
-
-  // Pop-ups são avisos transitórios, não uma caixa de entrada paralela.
-  // Histórico completo permanece no sino. Chaves já exibidas nesta sessão
-  // sobrevivem a remounts/navegação, sem incluir conteúdos confidenciais.
-  useEffect(() => {
-    if (!userId || !items.length) return;
-    const sessionKey = `techlead-hub:notifications:shown:${userId}`;
-    if (!notificationHydratedRef.current) {
-      try {
-        const stored = JSON.parse(sessionStorage.getItem(sessionKey) ?? "[]");
-        if (Array.isArray(stored)) stored.filter((key): key is string => typeof key === "string").forEach((key) => alertedKeys.current.add(key));
-      } catch { /* armazenamento de sessão opcional */ }
-    }
-
-    const now = Date.now();
-    const persistShown=()=>{try{sessionStorage.setItem(sessionKey,JSON.stringify([...alertedKeys.current].slice(-500)));}catch{/* optional */}};
-    // Expired records stay in the bell, without replaying the history as popups.
-    unread.forEach(item=>{const age=now-Date.parse(item.occurredAt);if(Number.isFinite(age)&&age>=5*60_000)alertedKeys.current.add(item.key);});
-    const queued=new Set([...alertedKeys.current,...nativePendingKeys.current,...toastQueue.map(item=>item.key)]);
-    const batch=selectPopupCandidates(unread,queued,now,foreground?2-toastQueue.length:2);
-    if(foreground){
-      batch.forEach(item=>alertedKeys.current.add(item.key));
-      if(batch.length)setToastQueue(current=>[...current,...batch.filter(item=>!current.some(existing=>existing.key===item.key))].slice(0,2));
-    }else if(preferencesLoaded && preferences.desktopAlerts){
-      batch.forEach(item=>{
-        const identity=userId;
-        const silent = !localPreferences.sound || chatSoundMuted(item);
-        const acknowledge=()=>{if(identityRef.current!==identity)return;alertedKeys.current.add(item.key);persistShown();};
-        const browserFallback=()=>{
-          if(identityRef.current!==identity)return;
-          if("Notification" in window&&Notification.permission==="granted"){
-            const native=new Notification(item.title,{body:item.message,silent});
-            native.onclick = () => {
-              window.focus();
-              const path = implementation ? item.path || implementationNotificationPath(item.key, identityRef.current) : chatAlertPath(item.key, identityRef.current);
-              if (path && identityRef.current === identity) navigate(path);
-            };
-            window.setTimeout(()=>native.close(),8_000);acknowledge();
-          }
-        };
-        if(window.techLeadHub?.notifications){
-          nativePendingKeys.current.add(item.key);
-          void window.techLeadHub.notifications.show({key:item.key,title:item.title,body:item.message,silent})
-            .then(shown=>{if(shown)acknowledge();else browserFallback();}).catch(browserFallback).finally(()=>nativePendingKeys.current.delete(item.key));
-        }else browserFallback();
-      });
-    }
-    notificationHydratedRef.current=true;
-    persistShown();
-  }, [unread,items.length,userId,preferences.desktopAlerts,localPreferences.sound,foreground,preferencesLoaded,toastQueue,navigate,implementation]);
-
-  useEffect(() => {
-    if (!toast) return;
-    if (inForeground() && !chatSoundMuted(toast)) {
-      playNotificationSound(toast.kind === "CHAT_MESSAGE" ? "chat" : "system");
-    }
-
-  }, [toast]);
-
+  const sessionKey = `techlead-hub:notifications:shown:${userId}`;
   useEffect(() => {
     alertedKeys.current.clear();
     nativePendingKeys.current.clear();
-    notificationHydratedRef.current = false;
-    setReply(null);setToastQueue([]);setItems([]);setAnchor(null);setLoadError("");
-  }, [userId]);
+    failedKeys.current.clear();
+    arrivals.current = null;
+    setReply(null); setToast(null); setItems([]); setAnchor(null); setLoadError("");
+    try {
+      const stored: unknown = JSON.parse(sessionStorage.getItem(sessionKey) ?? "[]");
+      if (Array.isArray(stored)) for (const key of stored) {
+        if (typeof key === "string") alertedKeys.current.add(key);
+      }
+    } catch { /* armazenamento de sessão opcional */ }
+  }, [sessionKey]);
+
+  const acknowledge = useCallback((key: string) => {
+    failedKeys.current.delete(key);
+    alertedKeys.current.add(key);
+    if (alertedKeys.current.size > 500) alertedKeys.current = new Set([...alertedKeys.current].slice(-500));
+    try { sessionStorage.setItem(sessionKey, JSON.stringify([...alertedKeys.current])); }
+    catch { /* armazenamento de sessão opcional */ }
+  }, [sessionKey]);
+
+  useEffect(() => {
+    if (!userId || !enabled || foreground === null) return;
+    const active = new Set(unread.map(item => item.key));
+    for (const key of failedKeys.current) if (!active.has(key)) failedKeys.current.delete(key);
+    if (toast && (!foreground || !active.has(toast.key))) setToast(null);
+    const excluded = new Set([...alertedKeys.current, ...nativePendingKeys.current]);
+    if (foreground) {
+      if (!toast) {
+        const [next] = selectPopupCandidates(unread, excluded, Date.now(), 1, arrivals.current, failedKeys.current);
+        if (next) setToast(next);
+      }
+      return;
+    }
+    if (!preferencesLoaded || !preferences.desktopAlerts) return;
+    // A failed native delivery is retried in the Hub on focus, never on each poll.
+    for (const key of failedKeys.current) excluded.add(key);
+    const batch = selectPopupCandidates(unread, excluded, Date.now(), 2 - nativePendingKeys.current.size, arrivals.current);
+    for (const item of batch) {
+      const silent = !localPreferences.sound || chatSoundMuted(item);
+      const payload = { key: item.key, title: item.title, body: item.message, silent };
+      nativePendingKeys.current.add(item.key);
+      const deliver = async () => {
+        if (window.techLeadHub?.notifications) return window.techLeadHub.notifications.show(payload);
+        if (!("Notification" in window) || Notification.permission !== "granted") return false;
+        return new Promise<boolean>(resolve => {
+          const native = new Notification(item.title, { body: item.message, silent });
+          native.onshow = () => resolve(true);
+          native.onerror = () => resolve(false);
+          native.onclick = () => {
+            resolve(true);
+            window.focus();
+            if (identityRef.current === userId && /^\/(?![\/\\])/.test(item.path)) navigate(item.path);
+          };
+          window.setTimeout(() => { resolve(false); native.close(); }, 8_000);
+        });
+      };
+      void deliver().catch(() => false).then(shown => {
+        if (identityRef.current !== userId) return;
+        nativePendingKeys.current.delete(item.key);
+        if (shown) acknowledge(item.key);
+        else {
+          failedKeys.current.add(item.key);
+          // Focus may have returned while the system was processing the request.
+          setRetry(value => value + 1);
+        }
+      });
+    }
+  }, [unread, userId, enabled, preferences.desktopAlerts, localPreferences.sound, foreground,
+    preferencesLoaded, toast, navigate, acknowledge, retry]);
+
+  // Only the mounted, visible toast counts. Waiting items can still go to Windows on minimize.
+  useEffect(() => {
+    if (!toast || !foreground || !enabled || alertedKeys.current.has(toast.key)) return;
+    const frame = requestAnimationFrame(() => {
+      acknowledge(toast.key);
+      if (!chatSoundMuted(toast)) playNotificationSound(toast.kind === "CHAT_MESSAGE" ? "chat" : "system");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [toast, foreground, enabled, acknowledge]);
+
+  async function testDesktopAlert() {
+    if (!window.techLeadHub?.notifications || !preferences.desktopAlerts || testStatus === "testing") return;
+    setTestStatus("testing");
+    const shown = await window.techLeadHub.notifications.show({
+      key: "test:" + Date.now(), title: "TechLead Hub", body: "Teste de notificação do Windows.", silent: !localPreferences.sound,
+    }).catch(() => false);
+    if (identityRef.current === userId) setTestStatus(shown ? "sent" : "failed");
+  }
 
   function openMenu(event: MouseEvent<HTMLElement>) {
     setAnchor(event.currentTarget);
@@ -642,6 +673,17 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
                 sx={{ "& .MuiFormControlLabel-label": { fontSize: "0.76rem" } }}
               />
             ))}
+            {window.techLeadHub?.notifications && <>
+              <Button size="small" disabled={!preferences.desktopAlerts || testStatus === "testing"} onClick={() => void testDesktopAlert()}>
+                {testStatus === "testing" ? "Testando…" : "Testar aviso do Windows"}
+              </Button>
+              <Typography variant="caption" role="status" color="text.secondary">
+                {!preferences.desktopAlerts ? "Ative os avisos do Windows para receber alertas com o Hub minimizado."
+                  : testStatus === "failed" ? "O Windows não confirmou o aviso. Verifique as notificações do TechLead Hub nas configurações do sistema."
+                  : testStatus === "sent" ? "Teste enviado. Se o banner não apareceu, confira os banners do TechLead Hub e o modo Não perturbe do Windows."
+                  : "Com o Hub em foco, os avisos aparecem dentro do aplicativo."}
+              </Typography>
+            </>}
           </Stack>
         )}
       </Menu>
@@ -657,10 +699,10 @@ export function NotificationCenter({ inbox, implementation = false }: { inbox: C
           <Button disabled={replySending || !reply?.text.trim()} variant="contained" onClick={() => void sendReply()}>Enviar</Button>
         </DialogActions>
       </Dialog>
-      {toast && <HubToast key={toast.key} kind={toast.kind} title={toast.title} message={toast.message}
-        onClose={() => setToastQueue(current => current.filter(item => item.key !== toast.key))}
+      {foreground && toast && <HubToast key={toast.key} kind={toast.kind} title={toast.title} message={toast.message}
+        onClose={() => setToast(null)}
         onOpen={() => {
-          setToastQueue(current => current.filter(item => item.key !== toast.key));
+          setToast(null);
           openNotification(toast);
         }}
         onReply={toast.kind === "CHAT_MESSAGE" ? () => beginReply(toast) : undefined}
