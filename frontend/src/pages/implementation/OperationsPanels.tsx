@@ -7,16 +7,15 @@ import {GridTable} from "./Records";
 import {MatrixReview} from "./Tracking";
 import type {View, Report} from "./monitoring";
 import {formatDate, pendingByConsultant, recordKey, lacksSla, scopeOf, short, type Data, type Entry, type Explore, type Filter, type Member, type Project} from "./portfolio";
-import {dailyWork, dateOf, readinessLabels, readinessPercent, timeline, workload} from "./operations";
+import {agendaReadKey, dailyWork, dateOf, readinessLabels, readinessPercent, timeline, workload} from "./operations";
 
 const row={display:"flex",alignItems:"center",gap:1,flexWrap:"wrap"} as const;
 type Props={data:Data;report:Report;view:View;filters:Filter;explore:Explore};
-const keyFor=(user:number,f:Filter)=>"hub:implantacao:leitura:"+JSON.stringify([user,f.phase,f.scope,f.client,f.person,f.creator]);
 function read(key:string) {try{return localStorage.getItem(key);}catch{return null;}}
 function write(key:string,value:string){try{localStorage.setItem(key,value);}catch{/* Armazenamento privado desabilitado. */}}
 
 export function Today({data,filters,explore,user,view,report}:Props & {user:number}){
-  const key=keyFor(user,filters);
+  const key=agendaReadKey(user,filters);
   const [after,setAfter]=useState(()=>read(key));
   const [expanded,setExpanded]=useState(false);
   const [showRisks,setShowRisks]=useState(false);

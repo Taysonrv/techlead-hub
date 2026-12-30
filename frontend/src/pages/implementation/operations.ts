@@ -38,6 +38,11 @@ export function teamsText(tasks:Task[]) {
   return ["Olá, equipe de Desenvolvimento!","Podem atualizar o andamento, os impedimentos e a previsão de entrega das demandas abaixo?",...lines,"Obrigado pelo apoio!"].join("\n");
 }
 
+// A leitura de uma seleção não deve ocultar mudanças em outra carteira ou intervalo.
+export function agendaReadKey(user:number, f:Filter) {
+  return "hub:implantacao:leitura:"+JSON.stringify([user,f.phase,f.scope,f.client,f.person,f.creator??0,f.from,f.to,!!f.includePrevious]);
+}
+
 export function dailyWork(view:View,today:string,asOf:string,after:string) {
   const tasks=view.tasks.filter(t=>t.active).map(task=>({task,...dueState(task,today,asOf)}));
   const changed=(r:Entry)=>("subject" in r ? [r.lastMovement] : [r.signal?.changed,r.signal?.edited,r.signal?.lastContact?.at])

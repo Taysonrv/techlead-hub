@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {advanceClock, attachSignals, selectPortfolio} from "../src/pages/implementation/portfolio.ts";
 import {defaultRules, health, monitor} from "../src/pages/implementation/monitoring.ts";
-import {dailyWork, dueState, teamsText, timeline, workload, readinessPercent} from "../src/pages/implementation/operations.ts";
+import {agendaReadKey, dailyWork, dueState, teamsText, timeline, workload, readinessPercent} from "../src/pages/implementation/operations.ts";
 import {meetingSheets} from "../src/pages/implementation/meeting.ts";
 
 const today="2026-12-28", asOf=today+"T15:00:00Z";
@@ -147,4 +147,13 @@ test("Evoluções têm escopo de entrega e ficam fora dos alertas e pendências 
   assert.match(teamsText([evolution]),/4º trimestre de 2026/);
   assert.doesNotMatch(teamsText([evolution]),/SLA/);
   assert.equal(selectionSheet([evolution]).rows[0].at(-1),scope);
+});
+
+test("Minha Central mantém a leitura separada por período, pendências anteriores, consultor e usuário",()=>{
+  const key=agendaReadKey(1,f);
+  assert.equal(agendaReadKey(1,{...f,includePrevious:false,creator:0}),key);
+  for(const change of [{from:today},{to:"2026-12-15"},{includePrevious:true},{creator:2},{person:2},{client:"A"},{scope:"Equipe"},{phase:"production"}]){
+    assert.notEqual(agendaReadKey(1,{...f,...change}),key);
+  }
+  assert.notEqual(agendaReadKey(2,f),key);
 });
