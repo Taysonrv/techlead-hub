@@ -1,8 +1,8 @@
-import { Box, Button, Chip, Stack, Typography } from "@mui/material";
+import { Box, Button, Stack } from "@mui/material";
 import { CallReceivedRounded, CheckCircleOutlined, PendingActionsOutlined, LayersOutlined, ChevronRightRounded } from "@mui/icons-material";
 import { KpiCard } from "../../components/KpiCard";
 import { KpiGrid } from "../../components/KpiGrid";
-import { SelectableLines } from "../../components/ExecutiveChartControls";
+import { ResultTrend } from "../../components/ResultCharts";
 import { teamAttention, withinTeamPeriod } from "../../utils/teamResultsAnalytics";
 import { Panel } from "./Panel";
 import { interval, number, palette, type Props } from "./shared";
@@ -17,43 +17,18 @@ function Movement({ results, inspect }: Props) {
   const series = [{ key: "abertos", name: "Abertos", color: palette[1] }, { key: "resolvidos", name: "Resolvidos", color: palette[0] }] as const;
   const show = (key: string, metric: string) => {
     const bucket = chart.find(b => b.date === key);
-    if (!bucket) return;
+    if (!bucket || !series.some(item => item.key === metric)) return;
     const entries = metric === "abertos";
     const rows = (entries ? opened : resolved).filter(t => withinTeamPeriod(entries ? t.createdDate : t.resolvedDate, bucket.start, bucket.end));
     inspect((entries ? "Abertos" : "Resolvidos") + " · " + interval(bucket.start, bucket.end), rows);
   };
-  const max = Math.max(1, ...chart.map(b => Math.max(b.abertos, b.resolvidos)));
   const gap = opened.length - resolved.length;
+  const summary = gap ? number(Math.abs(gap)) + (gap > 0 ? " a mais em entradas" : " a mais em resoluções") : "Volumes iguais";
   return <Panel id="team-results-trend" title="Entradas e resoluções" accent={palette[1]}
     subtitle={grain === "month" ? "Por mês" : grain === "week" ? "Por intervalo de até 7 dias" : "Por dia de ocorrência"}
     info="A resolução conta na data em que ocorreu, inclusive para chamados antigos. A diferença entre os volumes não mede a variação do backlog.">
-    {chart.length > 7 ? <SelectableLines embedded title="" description="" series={[...series]} onInspect={show}
-      data={chart.map(b => ({ month: b.date, label: b.label, abertos: b.abertos, resolvidos: b.resolvidos }))} /> :
-      <Box sx={{ pt: 1 }}>
-        <Stack direction="row" sx={{ gap: 1.5, alignItems: "center", flexWrap: "wrap" }}>
-          {series.map(s => <Stack direction="row" key={s.key} sx={{ gap: .75, alignItems: "center", typography: "body2" }}>
-            <Box sx={{ bgcolor: s.color, width: 10, height: 10, borderRadius: "50%" }} />{s.name}
-          </Stack>)}
-          <Chip size="small" variant="outlined" label={gap ? number(Math.abs(gap)) + (gap > 0 ? " a mais em entradas" : " a mais em resoluções") : "Volumes iguais"} />
-        </Stack>
-        <Box sx={{ overflowX: "auto" }}>
-          <Box sx={{ minWidth: chart.length * 53, display: "flex", pt: 2, justifyContent: "space-around",
-            background: "repeating-linear-gradient(to top, transparent 0 39px, color-mix(in srgb, currentColor 8%, transparent) 39px 40px)" }}>
-            {chart.map(b => <Box key={b.date} sx={{ textAlign: "center", minWidth: 0 }}>
-              <Stack direction="row" sx={{ height: "clamp(155px, 22vh, 260px)", alignItems: "end", justifyContent: "center" }}>
-                {series.map(s => <Box key={s.key} component="button" disabled={!b[s.key]}
-                  aria-label={s.name + " em " + b.label + " · " + b[s.key]} onClick={() => show(b.date, s.key)}
-                  sx={{ p: 0, border: 0, width: 26, bgcolor: "transparent", color: "text.primary", typography: "caption", fontWeight: 800,
-                    cursor: "pointer", "&:hover": { bgcolor: "action.hover" }, "&:disabled": { cursor: "default", color: "text.secondary" } }}>
-                  {b[s.key]}<Box sx={{ mx: "auto", width: 17, height: "max(2px, calc(clamp(122px, 18vh, 225px) * " + (b[s.key] / max) + "))",
-                    bgcolor: b[s.key] ? s.color : "divider", borderRadius: "5px 5px 0 0" }} />
-                </Box>)}
-              </Stack>
-              <Typography variant="caption" sx={{ display: "block", pt: .5 }}>{b.label}</Typography>
-            </Box>)}
-          </Box>
-        </Box>
-      </Box>}
+    <ResultTrend summary={summary} series={[...series]} columns={chart.length <= 7} onInspect={show}
+      data={chart.map(b => ({ key: b.date, label: b.label, abertos: b.abertos, resolvidos: b.resolvidos }))} />
   </Panel>;
 }
 

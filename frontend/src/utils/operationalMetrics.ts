@@ -129,6 +129,8 @@ export function summarizeSurveys<T extends SatisfactionFields>(rows: T[], period
   let measured = 0;
   let positive = 0;
   const tickets: T[] = [];
+  const positiveTickets: T[] = [];
+  const otherTickets: T[] = [];
   for (const ticket of rows) {
     const responses = ticket.surveyResponses ?? [{ value: ticket.satisfactionScore, responseDate: ticket.satisfactionDate }];
     const valid = responses.filter(({ value, responseDate }) =>
@@ -136,7 +138,10 @@ export function summarizeSurveys<T extends SatisfactionFields>(rows: T[], period
     if (!valid.length) continue;
     tickets.push(ticket);
     measured += valid.length;
-    positive += valid.filter(({ value }) => (value ?? 0) >= 4).length;
+    const count = valid.filter(({ value }) => (value ?? 0) >= 4).length;
+    positive += count;
+    if (count) positiveTickets.push(ticket);
+    if (count < valid.length) otherTickets.push(ticket);
   }
-  return { measured, positive, tickets, percentage: measured ? Math.round(positive / measured * 1000) / 10 : null };
+  return { measured, positive, tickets, positiveTickets, otherTickets, percentage: measured ? Math.round(positive / measured * 1000) / 10 : null };
 }

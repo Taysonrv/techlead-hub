@@ -1,19 +1,17 @@
-import type { ReactNode } from "react";
-import { Box, Stack } from "@mui/material";
-import { ExecutiveSection } from "../../components/ExecutiveSection";
-import { FavoriteAction } from "../../components/FavoriteAction";
-import { SectionInfo } from "../../components/SectionInfo";
-import { palette } from "./shared";
+import { ResultPanel } from "../../components/ResultCharts";
+import type { ComponentProps } from "react";
+import { AccessTimeOutlined, AssignmentTurnedInOutlined, CategoryOutlined, CompareArrowsRounded,
+  DonutLargeRounded, GroupsOutlined, BusinessOutlined, SentimentSatisfiedAltOutlined,
+  SupportAgentOutlined, TimelineRounded, ReportProblemOutlined } from "@mui/icons-material";
 
-export function Panel({ id, title, subtitle, info, children, accent = palette[0] }: {
-  id: string; title: string; subtitle: string; info: string; children: ReactNode; accent?: string;
-}) {
-  return <Box id={id} sx={{ minWidth: 0, scrollMarginTop: 92, "& > .MuiCard-root": { height: "100%" } }}>
-    <ExecutiveSection title={title} subtitle={subtitle} accent={accent} appearance="neutral" compact
-      action={<Stack direction="row" sx={{ alignItems: "center" }}>
-        <SectionInfo title={info} /><FavoriteAction title={title} targetId={id} />
-      </Stack>}>
-      {children}
-    </ExecutiveSection>
-  </Box>;
+const icons = new Map([
+  ["trend", TimelineRounded], ["actions", ReportProblemOutlined], ["response-sla", AccessTimeOutlined],
+  ["solution-sla", AssignmentTurnedInOutlined], ["csat-detail", SentimentSatisfiedAltOutlined],
+  ["owners", GroupsOutlined], ["comparison", CompareArrowsRounded], ["status", DonutLargeRounded],
+  ["by-type", CategoryOutlined], ["by-client", BusinessOutlined], ["by-service", SupportAgentOutlined],
+]);
+
+export function Panel(props: Omit<ComponentProps<typeof ResultPanel>, "icon">) {
+  const Icon = icons.get(props.id.replace("team-results-", ""));
+  return <ResultPanel {...props} icon={Icon && <Icon />} />;
 }

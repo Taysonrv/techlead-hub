@@ -1,10 +1,9 @@
-import { Autocomplete, Box, Button, LinearProgress, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { DonutAnalysisCard } from "../../components/DashboardCards";
-import { SelectableHorizontalBars } from "../../components/ExecutiveChartControls";
+import { Autocomplete, Box, Button, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { ResultDistribution } from "../../components/ResultCharts";
 import { buildOperationalCohorts, type OperationalPeriod } from "../../utils/operationalMetrics";
 import { ownerName, teamPeriodRange } from "../../utils/teamResultsAnalytics";
 import { Panel } from "./Panel";
-import { columns, interval, number, palette, pct, type Props, type Ticket } from "./shared";
+import { columns, interval, number, palette, type Props, type Ticket } from "./shared";
 
 function distribution(rows: Ticket[], nameFor: (t: Ticket) => string | null | undefined) {
   const groups = new Map<string, Ticket[]>();
@@ -31,14 +30,12 @@ export function PortfolioAnalysis({ results, inspect }: Props) {
   ];
   return <Box sx={columns}>
     {groups.map(({ id, title, subtitle, data }, i) => {
-      const open = (label: string) => inspect(title + " · " + label, data.find(d => d.label === label)?.tickets ?? []);
-      if (i < 2 && data.length) return <Box key={id} id={"team-results-" + id} sx={{ minWidth: 0 }}>
-        <DonutAnalysisCard title={title} subtitle={subtitle} data={data} colors={palette} inspectLegend onItemClick={open} />
-      </Box>;
-      return <Panel key={id} id={"team-results-" + id} title={title} subtitle={subtitle}
-        info="Selecione uma categoria para conferir os chamados. O grupo Demais reúne as categorias de menor volume.">
-        {data.length ? <SelectableHorizontalBars embedded title="" description="" onInspect={open}
-          parts={data.map(d => ({ name: d.label, value: d.total, color: d.color }))} /> :
+      return <Panel key={id} id={"team-results-" + id} title={title} subtitle={subtitle} accent={palette[i]}
+        info="A legenda recalcula as participações entre os grupos visíveis. Após os seis primeiros, os demais são agrupados quando há mais de sete grupos.">
+        {data.length ? <ResultDistribution mode={i < 2 ? "donut" : "bars"}
+          parts={data.map(d => ({ key: d.label, name: d.label, value: d.total, color: d.color }))}
+          onInspect={keys => inspect(title + " · " + (keys.length === 1 ? keys[0] : "Grupos visíveis"),
+            data.filter(d => keys.includes(d.label)).flatMap(d => d.tickets))} /> :
           <Typography color="text.secondary">{i ? "Sem aberturas neste período." : "Nenhum chamado ativo."}</Typography>}
       </Panel>;
     })}
@@ -51,7 +48,7 @@ export function Quality({ results, inspect }: Props) {
     { id: "response-sla", title: "SLA de primeira resposta", sla: responseSla, base: opened,
       subtitle: "Abertos no período, exceto cancelados", info: "Compara o primeiro retorno com o prazo de resposta." },
     { id: "solution-sla", title: "SLA de solução", sla: solutionSla, base: resolved,
-      subtitle: "Resolvidos no período", info: "Compara a resolução com o vencimento. Exclui adequações e solicitações conforme a regra do Dashboard." },
+      subtitle: "Resolvidos no período", info: "Compara a resolução com o vencimento. Exclui adequações, evoluções e solicitações conforme a regra do Dashboard." },
   ];
   return <Box sx={{ ...columns, gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(3, minmax(0,1fr))" } }}>
     {metrics.map(({ id, title, subtitle, sla, base, info }) => {
@@ -64,25 +61,32 @@ export function Quality({ results, inspect }: Props) {
       ];
       return <Panel key={id} id={"team-results-" + id} title={title} subtitle={subtitle}
         info={info + " Apenas chamados com as duas datas válidas entram no percentual."} accent={palette[1]}>
-        <Button disabled={!sla.measured} onClick={() => inspect(title, sla.measuredTickets)} sx={{ fontSize: "2rem", fontWeight: 900, px: 0, color: "text.primary" }}>{pct(sla.percentage)}</Button>
-        <Typography variant="body2" color="text.secondary">{sla.measured ? sla.within + " no prazo de " + sla.measured + " medidos" : "Sem medições válidas"}</Typography>
-        <LinearProgress aria-label={title} variant="determinate" value={sla.percentage ?? 0} sx={{ my: 2, height: 7, borderRadius: 4, bgcolor: "action.hover" }} />
-        {groups.map(({ label, rows, color }) => <Button key={label} fullWidth disabled={!rows.length}
-          onClick={() => inspect(title + " · " + label, rows)} sx={{ justifyContent: "space-between", color: "text.primary", px: .5 }}>
-          {label}<Box sx={{ color: rows.length ? color : "inherit" }}>{number(rows.length)}</Box>
+        <ResultDistribution mode="ratio" unit="no prazo"
+          parts={groups.slice(0, 2).map(g => ({ key: g.label, name: g.label, value: g.rows.length, color: g.color }))}
+          onInspect={keys => inspect(title + " · " + (keys.length === 1 ? keys[0] : "Medições"),
+            groups.filter(g => keys.includes(g.label)).flatMap(g => g.rows))} />
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>Fora do cálculo</Typography>
+        {groups.slice(2).map(({ label, rows }) => <Button key={label} fullWidth disabled={!rows.length}
+          onClick={() => inspect(title + " · " + label, rows)} sx={{ justifyContent: "space-between", color: "text.secondary", px: .75 }}>
+          {label}<strong>{number(rows.length)}</strong>
         </Button>)}
       </Panel>;
     })}
     <Panel id="team-results-csat-detail" title="Satisfação · CSAT" subtitle="Respostas recebidas no período"
-      info="Percentual de notas 4 e 5 sobre as respostas válidas de 1 a 5. Um atendimento pode ter mais de uma avaliação.">
-      <Button disabled={!csat.measured} onClick={() => inspect("Avaliações de satisfação", csat.tickets)}
-        sx={{ fontSize: "2rem", fontWeight: 900, px: 0, color: "text.primary" }}>{pct(csat.percentage)}</Button>
-      <Typography variant="body2" color="text.secondary">{csat.measured ? csat.positive + " positivas de " + csat.measured + " respostas" : "Sem avaliações válidas"}</Typography>
-      <LinearProgress aria-label="CSAT" variant="determinate" value={csat.percentage ?? 0} sx={{ my: 2, height: 7, borderRadius: 4, bgcolor: "action.hover" }} />
-      <Typography variant="body2">Notas 4 e 5 · {csat.positive}</Typography>
-      <Typography variant="body2" sx={{ mt: 1.5 }}>Notas de 1 a 3 · {csat.measured - csat.positive}</Typography>
-      <Button sx={{ mt: 2 }} disabled={!csat.measured} onClick={() => inspect("Avaliações de satisfação", csat.tickets)}>
-        Ver atendimentos ({csat.tickets.length})
+      info="Percentual de notas 4 e 5 sobre as respostas válidas de 1 a 5. O detalhe reúne os atendimentos sem duplicá-los.">
+      <ResultDistribution mode="ratio" unit="positivas" parts={[
+        { key: "positive", name: "Notas 4 e 5", value: csat.positive, color: palette[0] },
+        { key: "other", name: "Notas de 1 a 3", value: csat.measured - csat.positive, color: palette[5] },
+      ]} onInspect={keys => {
+        if (keys.length === 2) inspect("Avaliações de satisfação", csat.tickets);
+        else if (keys[0] === "positive") inspect("Notas 4 e 5", csat.positiveTickets);
+        else inspect("Notas de 1 a 3", csat.otherTickets);
+      }} />
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
+        Um atendimento pode receber várias avaliações.
+      </Typography>
+      <Button disabled={!csat.measured} onClick={() => inspect("Avaliações de satisfação", csat.tickets)}>
+        Ver todos os atendimentos ({csat.tickets.length})
       </Button>
     </Panel>
   </Box>;
@@ -119,7 +123,7 @@ export function TeamAnalysis({ results, inspect, scope, range, selected, onSelec
   const pair = selected.filter(name => names.includes(name));
   const cell = (label: string, items: Ticket[]) => <TableCell key={label} align="right" sx={{ whiteSpace: "nowrap" }}>
     <Button size="small" disabled={!items.length} aria-label={label + " · " + items.length} onClick={() => inspect(label, items)}
-      sx={{ minWidth: 34, fontVariantNumeric: "tabular-nums" }}>{number(items.length)}</Button>
+      sx={{ minWidth: 34, color: "var(--hub-action-text)", fontVariantNumeric: "tabular-nums" }}>{number(items.length)}</Button>
   </TableCell>;
   return <Stack spacing={2} sx={{ "& th": { lineHeight: 1.35, wordBreak: "normal", overflowWrap: "normal" }, "& td, & th": { px: 1.25 } }}>
     <Panel id="team-results-owners" title="Resultados por responsável" subtitle="Atribuição atual · semana e mês até a data final selecionada"

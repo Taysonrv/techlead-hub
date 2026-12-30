@@ -1,3 +1,4 @@
+import { nearestSeries } from "../utils/nearestSeries";
 import { useEffect, useId, useRef, useState } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 
@@ -8,11 +9,12 @@ type Props = {
   data: PlotRow[];
   series: PlotSeries[];
   onInspect?: (key: string, series: string) => void;
+  inspectNearest?: boolean;
   percent?: boolean;
   emptyMessage?: string;
 };
 
-export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMessage = "Sem dados neste intervalo." }: Props) {
+export function AnalyticalLinePlot({ data, series, onInspect, inspectNearest, percent, emptyMessage = "Sem dados neste intervalo." }: Props) {
   const gradient = useId();
   const container = useRef<HTMLDivElement>(null);
   const [measuredWidth, setMeasuredWidth] = useState(720);
@@ -94,7 +96,7 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
 
   return <Box ref={container} sx={{ width: "100%", minWidth: 0, lineHeight: 0 }}>
     <svg viewBox={`0 0 ${width} ${height}`} width="100%" height={height} role={onInspect ? "group" : "img"}
-      aria-label="Evolução dos indicadores no período" style={{ display: "block", overflow: "visible" }}
+      aria-label="Evolução dos indicadores no período" style={{ display: "block", overflow: "visible", cursor: inspectNearest ? "pointer" : undefined }}
       onClick={event => {
         if (!onInspect || percent) return;
         const matrix = event.currentTarget.getScreenCTM();
@@ -104,8 +106,14 @@ export function AnalyticalLinePlot({ data, series, onInspect, percent, emptyMess
         point.y = event.clientY;
         const local = point.matrixTransform(matrix.inverse());
         if (local.x < left || local.x > width - right || local.y < top || local.y > height - bottom) return;
-        const index = Math.round((local.x - left) / plotWidth * (data.length - 1));
-        onInspect(data[index]!.key, series.length === 1 ? series[0]!.key : "tickets");
+        const position = (local.x - left) / plotWidth * (data.length - 1);
+        const index = Math.round(position);
+        if (!inspectNearest) {
+          onInspect(data[index]!.key, series.length === 1 ? series[0]!.key : "tickets");
+          return;
+        }
+        const nearest = nearestSeries(values, position, local.y, y);
+        if (nearest != null) onInspect(data[index]!.key, series[nearest].key);
       }}>
       {series.length === 1 && <defs>
         <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">

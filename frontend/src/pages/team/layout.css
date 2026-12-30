@@ -25,13 +25,15 @@ body:has(.team-show) #root { isolation: isolate; }
   .team-results [data-kpi-grid] { gap: 8px !important; }
   .team-results [data-kpi-grid] > .MuiCard-root { height: auto !important; min-height: 95px !important; }
   .team-results :is(#team-results-trend, #team-results-actions, #team-results-comparison, [data-kpi-grid]) { break-inside: avoid; }
-  .team-results :is(#team-results-response-sla, #team-results-solution-sla, #team-results-csat-detail) .MuiButton-root {
-    font-size: 10pt; line-height: 1.25;
-  }
-  .team-results :is(#team-results-response-sla, #team-results-solution-sla, #team-results-csat-detail) .MuiButton-root:first-child {
-    font-size: 18pt;
-  }
   .team-results :is(#team-results-status, #team-results-by-type) .recharts-responsive-container > div {
     display: grid !important; place-content: center; width: 100% !important; height: 100% !important;
   }
 }
+
+:is(.team-results, .team-show) .MuiButton-textPrimary:not(:disabled) { color: var(--hub-action-text); }
+:is(.team-results, .team-show) .MuiTableCell-root { font-variant-numeric: tabular-nums; }
+:is(.team-results, .team-show) circle[role="button"]:is(:hover,:focus-visible) {
+  stroke-width: 4;
+  outline: none;
+}
+:is(.team-results, .team-show) .recharts-sector:hover { opacity: .78; }

@@ -1,5 +1,6 @@
 import { buildOperationalCohorts, isOperationallyOpen, isTicketCancelled, summarizeSurveys,
   type OperationalMetricTicket, type OperationalPeriod, type SatisfactionFields } from './operationalMetrics';
+import { solutionDeadline } from './workspaceTools';
 import { calculateTimestampSla } from './timestampSla';
 
 export type TeamTicket = OperationalMetricTicket & SatisfactionFields & {
@@ -97,7 +98,7 @@ export function teamAttention<T extends TeamTicket>(backlog: T[], reference: Dat
   const active = backlog.filter(t => isOperationallyOpen(t) && !isTicketCancelled(t));
   const critical = active.filter(t => /^cr[ií]tic[ao]$/i.test(t.urgency?.trim() ?? ''));
   const overdue = active.filter(t => {
-    const due = Date.parse(t.slaSolutionDueDate || t.dueDate || '');
+    const due = Date.parse(solutionDeadline({ ...t, dueDate: t.dueDate ?? null }) ?? '');
     return t.slaPaused === false && due >= Date.parse(t.createdDate) && due < +reference;
   });
   const unassigned = active.filter(t => !t.owner?.trim());
