@@ -9,9 +9,21 @@ export type ReleaseNote = {
   items: readonly ReleaseNoteItem[];
 };
 
-export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.18" : "development");
+export const FALLBACK_APP_VERSION = import.meta.env.VITE_APP_VERSION || (import.meta.env.PROD ? "2.1.0-rc.19" : "development");
 
 export const releaseNotes: Record<string, ReleaseNote> = {
+  "2.1.0-rc.19": {
+    version: "2.1.0-rc.19",
+    title: "Implantação, entregas e resultados da equipe",
+    items: [
+      { title: "Minha Central", description: "Acompanhe prioridades e bloqueios no período escolhido. Confira SLA, promessa do Desenvolvimento e prazo combinado também no calendário." },
+      { title: "Consultores e clientes", description: "Filtre por quem abriu o atendimento. Revise as solicitações da SIAGRI sem cliente identificado e ajuste os vínculos na Central." },
+      { title: "Do ticket à tarefa", description: "Consulte a tarefa e volte ao ticket no mesmo painel. Siga registros para receber avisos. Nas evoluções, a previsão vem da Iteration do Azure." },
+      { title: "Fluxos do Teams", description: "Configure até três grupos de implantação por cliente para receber cards de abertura e de conclusão com a versão entregue." },
+      { title: "Busca e problemas conhecidos", description: "Pesquise atendimentos, tarefas, evoluções e problemas conhecidos juntos. Revise os problemas sugeridos a partir das tarefas do Azure." },
+      { title: "Resultados da Equipe", description: "Compare responsáveis por barras horizontais. Filtre pela legenda e abra os registros pelo gráfico. Os cards de qualidade, carteira e alertas ficam alinhados." },
+    ],
+  },
   "2.1.0-rc.18": {
     version: "2.1.0-rc.18",
     title: "Atualização do Hub Suporte SIMER",

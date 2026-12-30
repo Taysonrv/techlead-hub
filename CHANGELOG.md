@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.1.0-rc.19 — 2026-12-30
+
+### Central de Implantação
+
+- **Minha Central** acompanha o período, os filtros e a opção de incluir pendências anteriores. Confira vencimentos de tickets e tarefas, bloqueios, riscos, cobranças e mudanças desde a última leitura de cada seleção.
+- **Prazos e entregas** distinguem SLA, prioridade solicitada ao Desenvolvimento, promessa e prazo combinado. O calendário sinaliza vencimentos e abre a tarefa. Evoluções usam a Iteration do Azure como previsão e ficam fora da lista de tarefas sem SLA.
+- **Atendimentos e consultores** mostram quem abriu cada solicitação. O filtro Aberto por e a revisão de vínculos SIAGRI ajudam a atribuir o cliente e a conferir os indicadores sem duplicar registros.
+- **Painel lateral** mostra uma prévia das tarefas vinculadas. Abra uma tarefa e use Voltar ou Esc para retornar ao ticket. Siga tickets e tarefas para acompanhar mudanças.
+- **Projetos** reúnem prioridades, histórico de contatos, pendências e verificação de prontidão para a virada.
+- **Teams** permite configurar até três destinos de implantação, um por cliente, para abertura e conclusão com versão entregue. Os fluxos dependem da configuração de cada grupo e de uma instância ativa do serviço. O fluxo do Suporte permanece separado.
+
+### Hub de Suporte
+
+- A busca traz atendimentos, tarefas, evoluções e problemas conhecidos. A base de conhecimento incorpora sugestões de tarefas novas e anteriores para revisão.
+- As notificações seguem um padrão visual, com indicação por situação e controle de repetições. A liderança e os consultores mantêm os recursos gerais do Hub e o acesso às atualizações. O calendário oferece previsão do tempo sem exigir uma chave individual.
+- **Resultados da Equipe** compara responsáveis em barras horizontais, com legendas interativas, detalhe dos registros e exportação em PDF. Os cards de qualidade, pontos de atenção, carteira e entregas ficam alinhados. O detalhe distingue tarefas únicas de atendimentos vinculados.
+
+### Atualização
+
+Na versão beta, acesse **Sobre e Atualizações → Verificar atualizações**. Baixe a nova versão e reinicie o aplicativo.
+
+Para a equipe técnica, há uma migração de banco nesta versão. Confira o backup e o destino antes de executar `npm run prisma:migrate:deploy --prefix backend` na raiz do projeto. A migração permite tarefas sem ticket na fila do Teams e cria um índice para a consulta incremental do Azure. Atualize também as instâncias que executam as sincronizações. Configure os destinos em **Configurações → Central de Implantação → Fluxos do Teams por cliente**.
+
 ## 2.1.0-rc.18 — 2026-12-23
 
 Esta beta reúne as melhorias da rc.17 com um novo número de versão. O atualizador pode oferecê-la também às instalações que já indicavam 2.1.0-rc.17. Em **Sobre e Atualizações**, selecione **Verificar atualizações**, baixe a rc.18 e reinicie o aplicativo para concluir a instalação.

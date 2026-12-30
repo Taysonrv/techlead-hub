@@ -61,3 +61,14 @@ test("a rc.17 só recebe a rc.18 publicada com o manifesto beta", () => {
   });
   assert.equal(findBestUpdateRelease([current, next], "2.1.0-rc.18"), null);
 });
+
+test("a instalação rc.18 descobre a rc.19 pelo canal beta apenas após a publicação", () => {
+  const next = { tag_name: "v2.1.0-rc.19", draft: false, prerelease: true,
+    assets: [{ name: "beta.yml" }, { name: "TechLead-Hub-Setup-2.1.0-rc.19.exe" }] };
+  const current = "2.1.0-rc.18";
+  assert.equal(findBestUpdateRelease([{ ...next, draft: true }], current), null);
+  assert.equal(findBestUpdateRelease([{ ...next, assets: next.assets.slice(1) }], current), null);
+  assert.deepEqual(findBestUpdateRelease([next], current), { release: next, manifestName: "beta.yml", channel: "beta" });
+  assert.equal(findBestUpdateRelease([next], "2.1.0-rc.19"), null);
+  assert.equal(findBestUpdateRelease([next], "2.1.0"), null);
+});

@@ -80,7 +80,13 @@ export function ReleaseHighlights() {
   }
 
   const isRc3 = version === "2.1.0-rc.3";
-  const guideSteps = ["2.1.0-rc.17", "2.1.0-rc.18"].includes(version) ? [
+  const guideSteps = version === "2.1.0-rc.19" ? [
+    { icon: <AutoAwesomeOutlined />, title: release.title, description: "" },
+    { icon: <DashboardOutlined />, title: "Confira as prioridades", description: "Na Central de Implantação, escolha o período e o projeto. Ative a inclusão de pendências anteriores quando precisar acompanhar itens antigos. Selecione um indicador de Minha Central para conferir os registros." },
+    { icon: <PersonOutlined />, title: "Identifique o consultor", description: "Use o filtro Aberto por para conferir as solicitações do consultor. Em Vínculos SIAGRI, a liderança pode revisar o cliente quando a identificação automática for inconclusiva." },
+    { icon: <NewReleasesOutlined />, title: "Acompanhe uma entrega", description: "Abra um atendimento e selecione a tarefa vinculada. Use Seguir para receber avisos e Voltar para retornar ao atendimento. Na tarefa, a liderança pode registrar a promessa e o prazo combinado." },
+    { icon: <SearchOutlined />, title: "Compare os resultados", description: "Em Resultados da Equipe, selecione até dois responsáveis. Alterne entre Período, Backlog e Acumulados. Clique em uma barra para ver os atendimentos que compõem o valor." },
+  ] : ["2.1.0-rc.17", "2.1.0-rc.18"].includes(version) ? [
     { icon: <AutoAwesomeOutlined />, title: release.title, description: "" },
     { icon: <SearchOutlined />, title: "Consulte um dia específico", description: "No Dashboard, abra Período, escolha Dia e selecione a data. Para analisar várias datas, escolha Personalizado e informe o início e o fim." },
     { icon: <DashboardOutlined />, title: "Investigue uma mudança no backlog", description: "Em Tickets pendentes, compare a curva com a linha da média. Selecione um ponto para consultar os atendimentos daquele dia. O histórico é estimado." },
