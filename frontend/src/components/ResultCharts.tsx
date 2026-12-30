@@ -9,7 +9,7 @@ import { SectionInfo } from "./SectionInfo";
 export function ResultPanel({ id, title, subtitle, info, children, icon, accent = "var(--hub-green)" }: {
   id: string; title: string; subtitle: string; info: string; children: ReactNode; icon?: ReactNode; accent?: string;
 }) {
-  return <Box id={id} sx={{ minWidth: 0, scrollMarginTop: 92, alignSelf: "start", "& > .MuiCard-root": { height: "auto" } }}>
+  return <Box id={id} sx={{ width: "100%", minWidth: 0, scrollMarginTop: 92, alignSelf: "start", "& > .MuiCard-root": { height: "auto" } }}>
     <ExecutiveSection icon={icon} title={title} subtitle={subtitle} accent={accent} appearance="neutral" compact
       action={<Stack direction="row" sx={{ alignItems: "center" }}>
         <SectionInfo title={info} /><FavoriteAction title={title} targetId={id} />
