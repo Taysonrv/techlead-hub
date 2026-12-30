@@ -1,7 +1,8 @@
-import { Autocomplete, Box, Button, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { Box, Button, ButtonBase, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import { ResultDistribution } from "../../components/ResultCharts";
 import { buildOperationalCohorts, type OperationalPeriod } from "../../utils/operationalMetrics";
-import { ownerName, teamPeriodRange } from "../../utils/teamResultsAnalytics";
+import { OwnerComparison } from "./OwnerComparison";
+import { teamPeriodRange } from "../../utils/teamResultsAnalytics";
 import { Panel } from "./Panel";
 import { columns, interval, number, palette, type Props, type Ticket } from "./shared";
 
@@ -36,9 +37,23 @@ export function PortfolioAnalysis({ results, inspect }: Props) {
           parts={data.map(d => ({ key: d.label, name: d.label, value: d.total, color: d.color }))}
           onInspect={keys => inspect(title + " · " + (keys.length === 1 ? keys[0] : "Grupos visíveis"),
             data.filter(d => keys.includes(d.label)).flatMap(d => d.tickets))} /> :
-          <Typography color="text.secondary">{i ? "Sem aberturas neste período." : "Nenhum chamado ativo."}</Typography>}
+          <Typography color="text.secondary" sx={{ my: "auto", py: 3, textAlign: "center" }}>{i ? "Sem aberturas neste período." : "Nenhum chamado ativo."}</Typography>}
       </Panel>;
     })}
+  </Box>;
+}
+
+function QualityFooter({ groups, title, inspect }: {
+  groups: { label: string; rows: Ticket[] }[]; title: string; inspect: Props["inspect"];
+}) {
+  return <Box sx={{ display: "flex", alignItems: "stretch", bgcolor: "action.hover", borderRadius: 1.5, mt: 1.25, py: .5 }}>
+    {groups.map(({ label, rows }) => <ButtonBase key={label} disabled={!rows.length}
+      onClick={() => inspect(title + " · " + label, rows)}
+      sx={{ flex: 1, gap: 1, minHeight: 35, minWidth: 0, justifyContent: "space-between", px: 1.25,
+        textAlign: "left", typography: "caption", color: "text.secondary", fontWeight: 600,
+        "& + &": { borderLeft: 1, borderColor: "divider" }, "&:hover, &:focus-visible": { bgcolor: "action.selected" } }}>
+      {label}<Box component="strong" sx={{ typography: "body2", fontWeight: 800, color: "text.primary" }}>{number(rows.length)}</Box>
+    </ButtonBase>)}
   </Box>;
 }
 
@@ -46,7 +61,7 @@ export function Quality({ results, inspect }: Props) {
   const { responseSla, solutionSla, csat, opened, resolved } = results;
   const metrics = [
     { id: "response-sla", title: "SLA de primeira resposta", sla: responseSla, base: opened,
-      subtitle: "Abertos no período, exceto cancelados", info: "Compara o primeiro retorno com o prazo de resposta." },
+      subtitle: "Abertos no período", info: "Compara o primeiro retorno com o prazo de resposta. Exclui cancelados." },
     { id: "solution-sla", title: "SLA de solução", sla: solutionSla, base: resolved,
       subtitle: "Resolvidos no período", info: "Compara a resolução com o vencimento. Exclui adequações, evoluções e solicitações conforme a regra do Dashboard." },
   ];
@@ -60,20 +75,16 @@ export function Quality({ results, inspect }: Props) {
         { label: "Fora da regra", rows: base.filter(t => !eligible.has(t)), color: palette[6] },
       ];
       return <Panel key={id} id={"team-results-" + id} title={title} subtitle={subtitle}
-        info={info + " Apenas chamados com as duas datas válidas entram no percentual."} accent={palette[1]}>
+        info={info + " Apenas chamados com as duas datas válidas entram no percentual. Os totais do rodapé ficam fora do cálculo."} accent={palette[1]}>
         <ResultDistribution mode="ratio" unit="no prazo"
           parts={groups.slice(0, 2).map(g => ({ key: g.label, name: g.label, value: g.rows.length, color: g.color }))}
           onInspect={keys => inspect(title + " · " + (keys.length === 1 ? keys[0] : "Medições"),
             groups.filter(g => keys.includes(g.label)).flatMap(g => g.rows))} />
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>Fora do cálculo</Typography>
-        {groups.slice(2).map(({ label, rows }) => <Button key={label} fullWidth disabled={!rows.length}
-          onClick={() => inspect(title + " · " + label, rows)} sx={{ justifyContent: "space-between", color: "text.secondary", px: .75 }}>
-          {label}<strong>{number(rows.length)}</strong>
-        </Button>)}
+        <QualityFooter groups={groups.slice(2)} title={title} inspect={inspect} />
       </Panel>;
     })}
-    <Panel id="team-results-csat-detail" title="Satisfação · CSAT" subtitle="Respostas recebidas no período"
-      info="Percentual de notas 4 e 5 sobre as respostas válidas de 1 a 5. O detalhe reúne os atendimentos sem duplicá-los.">
+    <Panel id="team-results-csat-detail" title="Satisfação · CSAT" subtitle="Respostas no período"
+      info="Percentual de notas 4 e 5 sobre as respostas válidas de 1 a 5. Cada atendimento pode receber várias avaliações. O rodapé conta os atendimentos sem duplicá-los.">
       <ResultDistribution mode="ratio" unit="positivas" parts={[
         { key: "positive", name: "Notas 4 e 5", value: csat.positive, color: palette[0] },
         { key: "other", name: "Notas de 1 a 3", value: csat.measured - csat.positive, color: palette[5] },
@@ -82,12 +93,7 @@ export function Quality({ results, inspect }: Props) {
         else if (keys[0] === "positive") inspect("Notas 4 e 5", csat.positiveTickets);
         else inspect("Notas de 1 a 3", csat.otherTickets);
       }} />
-      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
-        Um atendimento pode receber várias avaliações.
-      </Typography>
-      <Button disabled={!csat.measured} onClick={() => inspect("Avaliações de satisfação", csat.tickets)}>
-        Ver todos os atendimentos ({csat.tickets.length})
-      </Button>
+      <QualityFooter groups={[{ label: "Atendimentos avaliados", rows: csat.tickets }]} title="Satisfação" inspect={inspect} />
     </Panel>
   </Box>;
 }
@@ -95,7 +101,7 @@ export function Quality({ results, inspect }: Props) {
 export function TeamAnalysis({ results, inspect, scope, range, selected, onSelect }: Props & {
   scope: Ticket[]; range: OperationalPeriod; selected: string[]; onSelect: (names: string[]) => void;
 }) {
-  const { comparison, previous, team, opened, resolved, closed, backlog, stopped } = results;
+  const { comparison, previous, opened, resolved, closed } = results;
   const windows = (["week","month","semester"] as const).map((period, i) => {
     const bounds = teamPeriodRange(period, "", "", range.end)!;
     return { name: ["Semana", "Mês", "Semestre"][i], bounds, ...buildOperationalCohorts(scope, bounds, "allImported") };
@@ -105,43 +111,13 @@ export function TeamAnalysis({ results, inspect, scope, range, selected, onSelec
     { name: "Comparação", bounds: { start: comparison.previousStart, end: comparison.previousEnd }, ...previous },
     ...windows.filter((w, index) => +w.bounds.start !== +range.start && windows.findIndex(entry => +entry.bounds.start === +w.bounds.start) === index),
   ];
-  const metrics = [
-    { name: "Abertos", items: opened }, { name: "Resolvidos", items: resolved }, { name: "Já fechados", items: closed },
-    { name: "Backlog", items: backlog }, { name: "Parados", items: stopped },
-    { name: "Resolvidos na semana", items: windows[0].resolved }, { name: "Resolvidos no mês", items: windows[1].resolved },
-  ].map(({ name, items }) => {
-    const byOwner = new Map<string, Ticket[]>();
-    for (const t of items) {
-      const key = ownerName(t);
-      const list = byOwner.get(key) ?? [];
-      list.push(t);
-      byOwner.set(key, list);
-    }
-    return { name, byOwner };
-  });
-  const names = [...new Set([...team.map(t => t.name), ...metrics.flatMap(m => [...m.byOwner.keys()])])];
-  const pair = selected.filter(name => names.includes(name));
   const cell = (label: string, items: Ticket[]) => <TableCell key={label} align="right" sx={{ whiteSpace: "nowrap" }}>
     <Button size="small" disabled={!items.length} aria-label={label + " · " + items.length} onClick={() => inspect(label, items)}
       sx={{ minWidth: 34, color: "var(--hub-action-text)", fontVariantNumeric: "tabular-nums" }}>{number(items.length)}</Button>
   </TableCell>;
   return <Stack spacing={2} sx={{ "& th": { lineHeight: 1.35, wordBreak: "normal", overflowWrap: "normal" }, "& td, & th": { px: 1.25 } }}>
-    <Panel id="team-results-owners" title="Resultados por responsável" subtitle="Atribuição atual · semana e mês até a data final selecionada"
-      info="O responsável atual pode ser diferente de quem resolveu o chamado. Os parados fazem parte do backlog e os já fechados fazem parte das resoluções.">
-      <Autocomplete id="team-pair" multiple size="small" options={names} value={pair} filterSelectedOptions
-        getOptionDisabled={() => pair.length >= 2} onChange={(_, v) => onSelect(v)}
-        sx={{ maxWidth: 650, my: 1.5 }} renderInput={params => <TextField {...params} label="Comparar até dois responsáveis" />} />
-      <TableContainer id="team-results-backlog"><Table size="small" aria-label="Resultados por responsável" sx={{ minWidth: 875 }}>
-        <TableHead><TableRow><TableCell sx={{ minWidth: 205 }}>Responsável</TableCell>
-          {metrics.map(m => <TableCell key={m.name} align="right">{m.name}</TableCell>)}
-        </TableRow></TableHead>
-        <TableBody>{(pair.length ? pair : names).map(name => <TableRow hover key={name}>
-          <TableCell sx={{ fontWeight: 750 }}>{name}</TableCell>
-          {metrics.map(m => cell(name + " · " + m.name, m.byOwner.get(name) ?? []))}
-        </TableRow>)}</TableBody>
-      </Table></TableContainer>
-      {!names.length && <Typography color="text.secondary">Sem movimentação ou pendências para exibir.</Typography>}
-    </Panel>
+    <OwnerComparison results={results} inspect={inspect} selected={selected} onSelect={onSelect}
+      week={windows[0].resolved} month={windows[1].resolved} range={range} />
     <Panel id="team-results-comparison" title="Comparativo de volume" subtitle="Já fechados são parte dos resolvidos. Os acumulados terminam no último dia da seleção."
       info="As aberturas seguem a criação e as resoluções seguem a data de solução. Já fechados considera o status atual de fechamento e exclui cancelados.">
       <TableContainer><Table size="small" aria-label="Comparativo de volume" sx={{ minWidth: 565 }}>

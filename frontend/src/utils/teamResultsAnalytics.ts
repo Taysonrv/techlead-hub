@@ -136,3 +136,30 @@ export function buildTeamResults<T extends TeamTicket>(scope: T[], start: Date, 
       opened: previous.entries.length, resolved: previous.resolved.length, closed: previous.closed.length },
   };
 }
+
+// O responsável é o atual em todos os indicadores, inclusive nos acumulados.
+export function ownerBreakdown<T extends TeamTicket>(metrics: { name: string; color: string; tickets: T[] }[],
+  selected: string[], hidden: string[], orderBy: string) {
+  const names = new Set<string>();
+  const columns = metrics.map(({ name, color, tickets }) => {
+    const byOwner = new Map<string, T[]>();
+    let total = 0;
+    for (const ticket of tickets) {
+      const owner = ownerName(ticket);
+      if (selected.length && !selected.includes(owner)) continue;
+      names.add(owner);
+      const entries = byOwner.get(owner) ?? [];
+      entries.push(ticket);
+      byOwner.set(owner, entries);
+      total++;
+    }
+    return { name, color, total, byOwner };
+  });
+  const visible = columns.filter(c => !hidden.includes(c.name));
+  const sort = visible.find(c => c.name === orderBy) ?? visible[0];
+  const count = (name: string) => sort?.byOwner.get(name)?.length ?? 0;
+  const owners = (selected.length ? [...selected] : [...names]).sort((a, b) =>
+    count(b) - count(a) || a.localeCompare(b, "pt-BR"));
+  const peak = visible.reduce((max, c) => Math.max(max, ...owners.map(name => c.byOwner.get(name)?.length ?? 0)), 1);
+  return { columns, visible, owners, peak, sortedBy: sort?.name };
+}

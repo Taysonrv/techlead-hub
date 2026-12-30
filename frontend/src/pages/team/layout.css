@@ -37,3 +37,58 @@ body:has(.team-show) #root { isolation: isolate; }
   outline: none;
 }
 :is(.team-results, .team-show) .recharts-sector:hover { opacity: .78; }
+
+.owner-chart { display: grid; column-gap: clamp(14px, 2vw, 36px); }
+.owner-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--hub-border);
+  font-size: .88rem;
+  break-inside: avoid;
+}
+.owner-heading { color: var(--hub-text-secondary); font-weight: 700; font-size: .8rem; }
+.owner-name { display: flex; align-items: center; gap: 10px; font-weight: 700; overflow-wrap: anywhere; }
+.owner-name > span {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--hub-green);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: .78rem;
+}
+.owner-row .owner-measure {
+  gap: 12px;
+  min-width: 0;
+  min-height: 38px;
+  padding-inline: 6px;
+  border-radius: 8px;
+  font: inherit;
+}
+.owner-measure strong { min-width: 3ch; text-align: right; }
+.owner-measure:disabled { color: var(--hub-text-muted); }
+.owner-measure:is(:hover, :focus-visible) { background-color: var(--hub-surface-raised); }
+.owner-measure:focus-visible { outline: 2px solid var(--hub-green); }
+.owner-label { display: none; }
+@media screen {
+  @container (max-width: 780px) {
+    .owner-chart .owner-row { grid-template-columns: minmax(0, 1fr); }
+    .owner-heading { display: none; }
+    .owner-label { display: block; flex: 0 0 34%; text-align: left; color: var(--hub-text-secondary); font-size: .8rem; }
+    .owner-name { margin-bottom: 5px; }
+  }
+}
+@media print {
+  .team-results #team-results-owners .MuiCard-root { break-inside: auto; }
+  #team-results-owners .hub-card-copy > h2 + div { display: none; }
+  #team-results-backlog > section { break-inside: avoid; }
+  .owner-chart { column-gap: 12px; }
+  .owner-row { padding-block: 2px; font-size: 9pt; }
+  .owner-name > span { display: none; }
+  .owner-row .owner-measure { min-height: 22px; gap: 6px; }
+}

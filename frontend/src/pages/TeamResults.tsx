@@ -82,7 +82,7 @@ export default function TeamResults() {
   const content = results && range && [
     <Overview key={"overview" + chartScope} presenting={!!frozen} results={results} inspect={inspect} asOf={time} />,
     <Quality key={"quality" + chartScope} results={results} inspect={inspect} />,
-    <TeamAnalysis key="team" results={results} inspect={inspect} scope={scope} range={range} selected={pair} onSelect={compareOwners} />,
+    <TeamAnalysis key={"team" + chartScope} results={results} inspect={inspect} scope={scope} range={range} selected={pair} onSelect={compareOwners} />,
     <PortfolioAnalysis key={"portfolio" + chartScope} results={results} inspect={inspect} />,
     <Box key={"delivery" + chartScope} id="team-results-deliveries">
       <ClientDeliveryInsights tickets={scope} start={range.start} end={range.end}

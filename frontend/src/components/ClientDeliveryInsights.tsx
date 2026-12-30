@@ -103,7 +103,7 @@ export function ClientDeliveryInsights({ tickets, start, end, periods, teamRange
           info={metric.info} appearance={teamRange ? "neutral" : undefined} footer={periods?.control(metric.key, metric.title)}
           onClick={() => inspect(metric.key, metric.title, metric.items)} />)}
       </KpiGrid>
-      <Box sx={{ display: "grid", alignItems: "start", gridTemplateColumns: { xs: "minmax(0,1fr)", [teamRange ? "lg" : "xl"]: "repeat(2, minmax(0,1fr))" }, gap: 2, mb: 2 }}>
+      <Box sx={{ display: "grid", alignItems: teamRange ? "stretch" : "start", gridTemplateColumns: { xs: "minmax(0,1fr)", [teamRange ? "lg" : "xl"]: "repeat(2, minmax(0,1fr))" }, gap: 2, mb: 2 }}>
         {teamRange ? <>
           <ResultPanel id="team-results-delivery-trend" title="Evolução das entregas"
             info="A data de conclusão no Azure determina o intervalo. Selecione um ponto para consultar os atendimentos vinculados." subtitle="Tarefas concluídas no Azure com versão registrada"

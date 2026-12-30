@@ -19,6 +19,6 @@ export const date = (d: Date) => d.toLocaleDateString("pt-BR", { timeZone: "Amer
 export const interval = (start: Date, end: Date) => date(start) === date(end) ? date(start) : date(start) + " a " + date(end);
 export const pct = (n: number | null) => n == null ? "—" : n.toLocaleString("pt-BR", {maximumFractionDigits: 1}) + "%";
 export const number = (n: number) => n.toLocaleString("pt-BR");
-export const columns = { display: "grid", alignItems: "start", gap: 2, gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(2,minmax(0,1fr))" } };
+export const columns = { display: "grid", alignItems: "stretch", gap: 2, gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(2,minmax(0,1fr))" } };
 export const palette = ["var(--hub-green)", "var(--hub-cyan)", "var(--hub-warning)", "var(--hub-violet)",
   "var(--hub-accent-blue)", "var(--hub-error)", "var(--hub-text-muted)"];

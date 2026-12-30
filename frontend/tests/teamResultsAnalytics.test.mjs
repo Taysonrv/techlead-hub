@@ -6,7 +6,7 @@ process.env.TZ='America/Sao_Paulo';
 const code=name=>ts.transpileModule(readFileSync(new URL('../src/utils/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const url=js=>'data:text/javascript,'+encodeURIComponent(js);
 const source=code('teamResultsAnalytics').replace("'./workspaceTools'",JSON.stringify(url(code('workspaceTools')))).replace("'./operationalMetrics'",JSON.stringify(url(code('operationalMetrics')))).replace('"./operationalMetrics"',JSON.stringify(url(code('operationalMetrics')))).replace("'./timestampSla'",JSON.stringify(url(code('timestampSla')))).replace('"./timestampSla"',JSON.stringify(url(code('timestampSla'))));
-const {buildTeamResults,buildTeamTimeline,localDateKey,teamPeriodRange,teamAttention}=await import(url(source));
+const {buildTeamResults,buildTeamTimeline,localDateKey,teamPeriodRange,teamAttention,ownerBreakdown}=await import(url(source));
 const start=new Date('2026-11-01T00:00:00-03:00'),end=new Date('2026-11-13T23:59:59.999-03:00');
 const row=(id,extra={})=>({id,movideskId:id,createdDate:'2026-11-03T12:00:00-03:00',ticketType:2,isWithSimer:true,baseStatus:'InAttendance',owner:'Analista '+id,...extra});
 test('timeline reconcilia entradas e resoluções antigas e preserva limites locais',()=>{
@@ -107,4 +107,20 @@ test('o detalhe do CSAT separa faixas e mantém um ticket por grupo, inclusive c
  assert.deepEqual(csat.positiveTickets.map(t=>t.id),[1]);
  assert.deepEqual(csat.otherTickets.map(t=>t.id),[1,2]);
  assert.deepEqual(csat.tickets.map(t=>t.id),[1,2]);
+});
+
+test('barras por responsável usam a mesma escala e detalham os tickets da seleção',()=>{
+ const tickets=[row(1,{owner:'Ana'}),row(2,{owner:'Ana'}),row(3,{owner:'Ana'}),row(4,{owner:'Bia'}),row(5,{owner:null})];
+ const metrics=[{name:'Abertos',tickets},{name:'Resolvidos',tickets:[tickets[3]]}];
+ const all=ownerBreakdown(metrics,[],[],'Resolvidos');
+ assert.equal(all.peak,3);
+ assert.deepEqual(all.owners,['Bia','Ana','Sem responsável']);
+ assert.deepEqual(all.visible[0].byOwner.get('Ana').map(t=>t.id),[1,2,3]);
+ const pair=ownerBreakdown(metrics,['Bia','Ana'],['Abertos'],'Resolvidos');
+ assert.deepEqual(pair.columns.map(c=>c.total),[4,1]);
+ assert.equal(pair.peak,1);
+ assert.equal(pair.visible.length,1);
+ assert.deepEqual(pair.owners,['Bia','Ana']);
+ assert.deepEqual(pair.visible[0].byOwner.get('Bia'),[tickets[3]]);
+ assert.equal(ownerBreakdown(metrics,[],['Abertos','Resolvidos'],'Resolvidos').visible.length,0);
 });

@@ -9,7 +9,14 @@ import { SectionInfo } from "./SectionInfo";
 export function ResultPanel({ id, title, subtitle, info, children, icon, accent = "var(--hub-green)" }: {
   id: string; title: string; subtitle: string; info: string; children: ReactNode; icon?: ReactNode; accent?: string;
 }) {
-  return <Box id={id} sx={{ width: "100%", minWidth: 0, scrollMarginTop: 92, alignSelf: "start", "& > .MuiCard-root": { height: "auto" } }}>
+  return <Box id={id} sx={{
+    width: "100%", minWidth: 0, scrollMarginTop: 92, display: "flex",
+    "& > .MuiCard-root": { height: "auto", display: "flex" },
+    "& > .MuiCard-root > .MuiCardContent-root": { width: "100%", minWidth: 0, display: "flex", flexDirection: "column" },
+    "& .hub-card-header": { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto" },
+    "& .hub-card-actions": { alignSelf: "start" },
+    "@media print": { display: "block", "& > .MuiCard-root, & > .MuiCard-root > .MuiCardContent-root": { display: "block" } },
+  }}>
     <ExecutiveSection icon={icon} title={title} subtitle={subtitle} accent={accent} appearance="neutral" compact
       action={<Stack direction="row" sx={{ alignItems: "center" }}>
         <SectionInfo title={info} /><FavoriteAction title={title} targetId={id} />
@@ -19,6 +26,7 @@ export function ResultPanel({ id, title, subtitle, info, children, icon, accent 
   </Box>;
 }
 
+const empty = <Typography color="text.secondary" sx={{ my: "auto", py: 3, textAlign: "center" }}>Sem registros neste período.</Typography>;
 const number = new Intl.NumberFormat("pt-BR");
 const share = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
 const row = { display: "flex", alignItems: "center", gap: 1, minWidth: 0 };
@@ -55,8 +63,8 @@ export function ResultTrend({ data, series, onInspect, summary, columns = false 
 }) {
   const { visible, filtered, legend, reset } = useLegend(series);
   const max = Math.max(1, ...visible.flatMap(s => data.map(d => Number(d[s.key]))));
-  if (!data.length) return <Typography color="text.secondary">Sem registros neste período.</Typography>;
-  return <Stack spacing={1.5}>
+  if (!data.length) return empty;
+  return <Stack spacing={1.5} sx={{ flex: 1, justifyContent: "space-between" }}>
     <Box sx={{ ...row, flexWrap: "wrap" }}>
       {series.map(s => legend(s, data.reduce((sum, d) => sum + Number(d[s.key]), 0)))}
       {summary && !filtered && <Typography variant="caption" color="text.secondary">{summary}</Typography>}
@@ -103,14 +111,14 @@ export function ResultDistribution({ parts, onInspect, mode, unit = "atendimento
   const donut = mode === "donut";
   const quantity = number.format(total);
   const fullTotal = parts.reduce((sum, item) => sum + item.value, 0);
-  if (!parts.length) return <Typography color="text.secondary">Sem registros neste período.</Typography>;
+  if (!parts.length) return empty;
   const positive = visible.includes(parts[0]) ? parts[0].value : 0;
   const label = fullTotal === 1 ? unit.replace(/s$/, "") : unit;
-  return <Box sx={{ fontVariantNumeric: "tabular-nums" }}>
-    <Box sx={{ ...row, justifyContent: "space-between", flexWrap: "wrap", mb: 1, minHeight: 32 }}>
-      {ratio ? <Box>
+  return <Box sx={{ fontVariantNumeric: "tabular-nums", display: "flex", flexDirection: "column", flex: 1 }}>
+    <Box sx={{ ...row, justifyContent: "space-between", flexWrap: "wrap", mb: ratio ? .25 : .75, minHeight: 32 }}>
+      {ratio ? <Box sx={{ ...row, flexWrap: "wrap", columnGap: 1.5, rowGap: .5 }}>
         <ButtonBase disabled={!total} onClick={inspectVisible}
-          sx={{ ...interactive, fontSize: "2rem", fontWeight: 850, letterSpacing: "-.04em" }}>
+          sx={{ ...interactive, fontSize: "1.9rem", fontWeight: 850, lineHeight: 1.15, letterSpacing: "-.04em" }}>
           {total ? share.format(positive / total) : "—"}
         </ButtonBase>
         <Typography variant="body2" color="text.secondary" aria-live="polite">
@@ -124,15 +132,15 @@ export function ResultDistribution({ parts, onInspect, mode, unit = "atendimento
       </Typography>}
       {(!ratio || filtered) && reset}
     </Box>
-    {ratio && <Box sx={{ ...row, gap: 0, mb: 1 }}>
+    {ratio && <Box sx={{ ...row, gap: 0, minHeight: 26, mb: .25 }}>
       {visible.map(item => item.value > 0 && <ButtonBase key={item.key} aria-label={"Consultar " + item.name}
         onClick={() => onInspect([item.key])} sx={{ ...interactive, height: 26, width: 100 * item.value / total + "%" }}>
         <Box sx={{ ...track, width: "100%", bgcolor: item.color }} />
       </ButtonBase>)}
     </Box>}
-    <Box sx={donut ? { display: "grid", gridTemplateColumns: "minmax(150px, 38%) minmax(0, 1fr)", gap: 1.5,
-      alignItems: "center", "@container (max-width: 480px)": { gridTemplateColumns: "1fr" } } : {}}>
-      {donut && <Box sx={{ position: "relative", height: 210, minWidth: 0 }}>
+    <Box sx={{ flex: 1, display: "grid", gridTemplateColumns: donut ? "minmax(150px, 38%) minmax(0, 1fr)" : "minmax(0, 1fr)",
+      gap: 1.5, "@container (max-width: 480px)": { gridTemplateColumns: "minmax(0,1fr)" } }}>
+      {donut && <Box sx={{ position: "relative", height: 210, alignSelf: "center", minWidth: 0 }}>
         {!!total && <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie data={visible} nameKey="name" dataKey="value" innerRadius="70%" outerRadius="96%"
@@ -148,10 +156,13 @@ export function ResultDistribution({ parts, onInspect, mode, unit = "atendimento
           {quantity}<Typography variant="caption" color="text.secondary">{filtered ? "Visíveis" : "Total"}</Typography>
         </ButtonBase>
       </Box>}
-      <Box sx={{ minWidth: 0 }}>
+      <Box sx={{ minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center",
+        ...(expanded && { maxHeight: 340, overflowY: "auto", justifyContent: "start" }),
+        "@media print": { maxHeight: "none", overflow: "visible", display: "block" } }}>
         {parts.map((item, index) => {
           const active = visible.includes(item);
-          return <Box key={item.key} sx={{ display: !expanded && index >= 7 ? "none" : "grid", displayPrint: "grid", alignItems: "center", gap: .75, minHeight: 43,
+          return <Box key={item.key} sx={{ display: !expanded && index >= 7 ? "none" : "grid", displayPrint: "grid", alignItems: "center", gap: .75,
+            minHeight: ratio ? 38 : 41, flex: "1 0 auto", maxHeight: parts.length < 3 ? 94 : undefined,
             gridTemplateColumns: mode === "bars" ? "minmax(0, 40%) minmax(0, 1fr)" : "minmax(0, 1fr) auto",
             "& + &": { borderTop: 1, borderColor: "divider" },
             "@container (max-width: 380px)": mode === "bars" ? { gridTemplateColumns: "1fr", gap: 0 } : {} }}>
@@ -170,13 +181,13 @@ export function ResultDistribution({ parts, onInspect, mode, unit = "atendimento
           </Box>;
         })}
         {parts.length > 7 && <Button size="small" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-          sx={{ displayPrint: "none", color: "var(--hub-action-text)" }}>
+          sx={{ displayPrint: "none", color: "var(--hub-action-text)", flexShrink: 0 }}>
           {expanded ? "Mostrar menos" : "Mostrar mais (" + (parts.length - 7) + ")"}
         </Button>}
       </Box>
     </Box>
-    {!ratio && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1, displayPrint: "none" }}>
-      Os nomes filtram os dados. O gráfico e os valores abrem os registros.
+    {!ratio && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.25, displayPrint: "none" }}>
+      Filtre pelo nome ou clique no gráfico para ver os registros.
     </Typography>}
   </Box>;
 }

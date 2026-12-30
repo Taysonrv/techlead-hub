@@ -1,5 +1,5 @@
-import { Box, Button, Stack } from "@mui/material";
-import { CallReceivedRounded, CheckCircleOutlined, PendingActionsOutlined, LayersOutlined, ChevronRightRounded } from "@mui/icons-material";
+import { Box, ButtonBase, Stack, Typography } from "@mui/material";
+import { CallReceivedRounded, CheckCircleOutlined, PendingActionsOutlined, LayersOutlined, ChevronRightRounded, ErrorOutlineRounded, AlarmOffRounded, PersonOffOutlined, PauseCircleOutlineRounded } from "@mui/icons-material";
 import { KpiCard } from "../../components/KpiCard";
 import { KpiGrid } from "../../components/KpiGrid";
 import { ResultTrend } from "../../components/ResultCharts";
@@ -46,10 +46,10 @@ export function Overview({ results, inspect, asOf, presenting }: Props & { asOf:
       subtitle: number(stopped.length) + " parados · todas as datas", info: "Todos os chamados públicos ativos, inclusive de períodos anteriores." },
   ];
   const reasons = [
-    { title: "Urgência crítica", rows: attention.critical, color: palette[5] },
-    { title: "Prazo vencido · SLA ativo", rows: attention.overdue, color: palette[2] },
-    { title: "Sem responsável", rows: attention.unassigned, color: palette[3] },
-    { title: "Parados", rows: attention.stopped, color: palette[1] },
+    { title: "Urgência crítica", rows: attention.critical, Icon: ErrorOutlineRounded, color: palette[5] },
+    { title: "Prazo vencido · SLA ativo", rows: attention.overdue, Icon: AlarmOffRounded, color: palette[2] },
+    { title: "Sem responsável", rows: attention.unassigned, Icon: PersonOffOutlined, color: palette[3] },
+    { title: "Parados", rows: attention.stopped, Icon: PauseCircleOutlineRounded, color: palette[1] },
   ];
   return <Stack spacing={2}>
     <KpiGrid sx={{ gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", lg: "repeat(4, minmax(0,1fr))" } }}>
@@ -60,16 +60,36 @@ export function Overview({ results, inspect, asOf, presenting }: Props & { asOf:
     <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "minmax(0,1.55fr) minmax(350px,1fr)" } }}>
       <Movement results={results} inspect={inspect} />
       <Panel id="team-results-actions" title="Pontos de atenção" accent={palette[2]}
-        subtitle="Backlog atual · um chamado pode ter vários motivos"
+        subtitle="Chamados ativos na última consulta"
         info="Considera os ativos sem cancelamento. Prazo vencido exige data válida e SLA explicitamente em curso. A lista completa elimina repetições.">
-        {reasons.map(({ title, rows, color }) => <Button key={title} fullWidth disabled={!rows.length} onClick={() => inspect(title, rows)}
-          sx={{ color: "text.primary", justifyContent: "start", py: 1.1, px: 1, gap: 1, borderBottom: 1, borderColor: "divider", borderRadius: 0 }}>
-          <Box sx={{ width: 8, height: 8, bgcolor: rows.length ? color : "divider", borderRadius: "50%" }} />
-          {title}<Box sx={{ ml: "auto", fontWeight: 850 }}>{number(rows.length)}</Box><ChevronRightRounded fontSize="small" />
-        </Button>)}
-        <Button sx={{ mt: 1 }} disabled={!attention.unique.length} onClick={() => inspect("Pontos de atenção", attention.unique)}>
-          {attention.unique.length ? "Ver chamados únicos (" + number(attention.unique.length) + ")" : "Sem alertas nestes critérios"}
-        </Button>
+        <ButtonBase disabled={!attention.unique.length} onClick={() => inspect("Pontos de atenção", attention.unique)}
+          sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 1.5, py: 1.25, borderRadius: 1.5,
+            bgcolor: "action.hover", textAlign: "left", "&:hover, &:focus-visible": { bgcolor: "action.selected" } }}>
+          <Box component="strong" sx={{ typography: "h5", fontWeight: 850, color: "var(--hub-warning)" }}>
+            {number(attention.unique.length)}
+          </Box>
+          <Typography variant="body2" sx={{ fontWeight: 650 }}>
+            {attention.unique.length === 1 ? "chamado com alerta" : "chamados com alerta"}
+          </Typography>
+          <Typography variant="caption" sx={{ ml: "auto", color: "var(--hub-action-text)", fontWeight: 750 }}>
+            {attention.unique.length ? "Ver todos" : "Sem alertas"}
+          </Typography>
+        </ButtonBase>
+        <Box sx={{ display: "flex", flexDirection: "column", flex: 1, mt: 1 }}>
+          {reasons.map(({ title, rows, color, Icon }) => <ButtonBase key={title} disabled={!rows.length} onClick={() => inspect(title, rows)}
+            sx={{ flex: "1 0 auto", justifyContent: "start", minHeight: 48, py: 1, px: .75, gap: 1.25, textAlign: "left",
+              color: rows.length ? "text.primary" : "text.secondary", typography: "body2", fontWeight: 650,
+              "& + &": { borderTop: 1, borderColor: "divider" }, "&:hover, &:focus-visible": { bgcolor: "action.hover" } }}>
+            <Box component="span" sx={{ display: "grid", placeItems: "center", width: 32, height: 32, flexShrink: 0, borderRadius: 1.25,
+              color: rows.length ? color : "text.secondary", bgcolor: "color-mix(in srgb, currentColor 10%, transparent)" }}>
+              <Icon fontSize="small" />
+            </Box>
+            {title}
+            <Box component="strong" sx={{ ml: "auto", fontSize: "1.05rem", color: rows.length ? color : "text.secondary" }}>{number(rows.length)}</Box>
+            <ChevronRightRounded fontSize="small" sx={{ visibility: rows.length ? "visible" : "hidden" }} />
+          </ButtonBase>)}
+        </Box>
+        <Typography variant="caption" color="text.secondary" sx={{ mt: 1 }}>Cada chamado conta uma vez no total, mesmo com vários alertas.</Typography>
       </Panel>
     </Box>
   </Stack>;
