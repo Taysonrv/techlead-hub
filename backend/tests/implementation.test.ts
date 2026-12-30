@@ -21,7 +21,11 @@ function setup() {
 }
 function mock(t: TestContext, model: object, method: string, result: unknown) {
   const original = Reflect.get(model, method);
-  const methodMock = t.mock.fn(async (_input: unknown) => result);
+  const methodMock = t.mock.fn(async (_input: unknown) => {
+    const query = _input as {select?:{actions?:{take?:number}}};
+    if(model===prisma.ticket && method==="findMany" && query?.select?.actions?.take===1) return [];
+    return result;
+  });
   Reflect.set(model, method, methodMock);
   t.after(() => { Reflect.set(model, method, original); });
   return methodMock;
@@ -43,10 +47,11 @@ test("barreira preserva chat comum e bloqueia pesquisa global, incidentes e rela
     implementationBoundary({ path, auth: user } as unknown as AuthenticatedRequest, res, () => { code = 200; });
     return code;
   }
-  for (const path of ["/tickets", "/users", "/global/search", "/chat/context", "/CHAT/channels/19/context", "/reports", "/dashboard/summary", "/knowledge/search"])
+  for (const path of ["/tickets", "/users", "/global/search", "/chat/context", "/CHAT/channels/19/context", "/reports", "/dashboard/summary", "/global/calendar/admin"])
     assert.equal(check(path), 403);
   assert.equal(check("/knowledge/search", { ...consultant, permissions: [...consultant.permissions, "knowledge"] }), 200);
-  assert.equal(check("/chat/channels/123/messages"), 200);
+  for(const path of ["/knowledge/search","/global/calendar","/global/calendar/weather","/notifications/meetings","/chat/channels/123/messages"])
+    assert.equal(check(path),200);
   assert.equal(check("/tickets", { ...consultant, permissions: ["tickets"] }), 200);
 });
 test("liderança ajusta progresso, nunca concede acessos nem altera datas de corte", () => {
@@ -94,7 +99,7 @@ test("virada efetiva em Brasília separa tickets e Azure sem mover o histórico"
     }
   } finally { applyProjectScope(initialPortfolio().projects); }
 });
-const ticket = { movideskId: 912345, client: "CAMP", createdDate: now, ownerTeam: "SUPORTE SIMER | N2", service: "SIMER",
+const ticket = { id:1, movideskId: 912345, client: "CAMP", createdDate: now, ownerTeam: "SUPORTE SIMER | N2", service: "SIMER",
   status: "Em andamento", baseStatus: "InAttendance", urgency: "Crítica", owner: "Outro", createdBy: "ANA LIMA", taskNumber: 100,
   ownerHistories: [{ ownerTeam: "SIMER | Implantação", ownerName: "Ana Lima" }], actions: [{ createdByName: "Ana Lima" }],
   slaSolutionDueDate: new Date("2026-12-17T03:01:00Z") };
@@ -189,6 +194,7 @@ test("o administrador e a coordenação do Suporte veem a Central mesmo com perm
 });
 
 test("busca global encontra Implantação apenas para administração e coordenação do Suporte", async t => {
+  mock(t, prisma, "$queryRaw", []);
   const { GlobalController } = await import("../src/controllers/GlobalController");
   const controller = new GlobalController();
   mock(t, prisma.systemSetting, "findUnique", {value:JSON.stringify(setup())});
@@ -261,6 +267,7 @@ test("cadastro manual da Coopermutum conserva a configuração já definida", ()
 });
 
 test("título da matriz vincula ao projeto autorizado sem incluir outros clientes ou produtos", async t => {
+  mock(t,prisma.systemSetting,"findMany",[]);
   const source = "SIAGRI SISTEMAS - RIO VERDE-GO (MATRIZ)";
   const base = { ...ticket, client: source, ticketType: 2, ownerTeam: "Projetos", service: null, subject: "Dados | CooperMutum" };
   mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
@@ -278,7 +285,7 @@ test("título da matriz vincula ao projeto autorizado sem incluir outros cliente
   assert.equal(result.tickets[0]!.sourceClient, source);
   assert.match(JSON.stringify(query.mock.calls[0]!.arguments[0]), /SIAGRI SISTEMAS/);
   assert.deepEqual((await implementationView(consultant)).tickets, []);
-  assert.doesNotMatch(JSON.stringify(query.mock.calls[1]!.arguments[0]), /SIAGRI SISTEMAS/);
+  assert.match(JSON.stringify(query.mock.calls[2]!.arguments[0]), /createdBy/);
 });
 
 const demand = { ...ticket, subject: "Consulta", category: "Melhoria", taskType: "2 - Adequação", taskStatus: "1 - Triagem" };
@@ -299,7 +306,7 @@ test("atendimentos mantêm status próprio e o Azure prevalece sem contar três 
   assert.deepEqual(first!.tasks, [100]);
   assert.deepEqual(result.tasks[0]!.linked, [demand.movideskId]);
   assert.equal(first!.taskLinks.length, 1);
-  assert.deepEqual(first!.taskLinks[0], { id: 100, source: "Azure DevOps", state: "Concluído", type: "Evolução", owner: "Equipe",
+  assert.deepEqual(first!.taskLinks[0], { id: 100, source: "Azure DevOps", state: "Concluído", type: "Evolução", owner: "Equipe", deliveryScope:"Sem escopo definido",
     version: "1.2.3", changed: "2026-12-17", created: "2026-12-17", completed: null, active: false, blocked: false, done: true, nature: "evolution" });
   assert.equal(second!.adjustment, "Adequação");
   assert.deepEqual(second!.taskLinks, []);
@@ -309,6 +316,7 @@ test("atendimentos mantêm status próprio e o Azure prevalece sem contar três 
 });
 
 test("evoluções da matriz e participantes exibem apenas o andamento autorizado e preservam a separação entre projetos", async t => {
+  mock(t,prisma.systemSetting,"findMany",[]);
   const matrix = "SIAGRI SISTEMAS";
   const coop = { ...ticket, ticketType: 2, subject: "Teste (CooperMutum)", client: matrix, category: "Serviço", taskNumber: null };
   mock(t, prisma.systemSetting, "findUnique", { value: JSON.stringify(setup()) });
@@ -397,6 +405,7 @@ test("carteira de produção exige autorização de liderança e nunca entra nos
 
 test("a lista identifica a equipe sem criar contas, divulgar e-mail ou alterar os vínculos de acesso", async t => {
   const config = setup();
+  mock(t,prisma,"$queryRaw",[]);
   const entry = { name: "Analista de teste", owner: "", email: "a@example.test", client: "", goLive: false };
   const roster = [entry, {...entry, name:"Especialista", email:"", client: COOPERMUTUM},
     {...entry, name:"Temporário", email:"", goLive:true}];
@@ -444,6 +453,7 @@ test("somente a administração escolhe uma liderança elegível e a troca reini
 });
 
 test("alertas isolam a liderança, ignoram histórico anterior e agrupam mudanças e versões por cliente", async t => {
+  mock(t,prisma.systemSetting,"findMany",[]);
   mock(t, prisma.user, "findMany", users);
   const { implementationAlerts } = await import("../src/services/ImplementationAlertService");
   const since = new Date(Date.now()-3600000);
@@ -576,6 +586,8 @@ test("liderança cria projeto, associa conta elegível e registra nome do Movide
 });
 
 test("busca e painel lateral respeitam projetos, grafias, origem pública e corte de produção",async t=>{
+  mock(t,prisma.systemSetting,"findMany",[]);
+  mock(t,prisma.user,"findMany",users);
   const {implementationDetail,implementationSearch}=await import("../src/services/ImplementationLookup");
   const config=setup();
   mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(config)});
@@ -583,6 +595,7 @@ test("busca e painel lateral respeitam projetos, grafias, origem pública e cort
   mock(t,prisma.ticket,"findMany",[sample]);
   mock(t,prisma.azureWorkItem,"findMany",[]);
   mock(t,prisma.ticket,"findFirst",sample);
+  mock(t,prisma,"$queryRaw",[]);
   const hits=await implementationSearch(lead,"copermutum");
   assert.ok(hits.some(h=>h.path.includes("cliente=COOPERMUTUM")));
   assert.ok(hits.some(h=>h.path.includes("ticket=912345")));
@@ -776,6 +789,8 @@ test("Clientes e Relatórios respeitam o perfil de implantação e a permissão 
 });
 
 test("análises reconciliam a virada, o título da Coopermutum, o SLA e o Azure sem expor outro cliente",async t=>{
+  mock(t,prisma.systemSetting,"findMany",[]);
+  mock(t,prisma.user,"findMany",users);
   const {loadAnalytics,analyticsOptions,analyticsReport,sectorData,clientSnapshot}=await import("../src/services/ImplementationAnalytics");
   const config=setup();
   const camp=resolveSimerClient("CAMP")!;
@@ -827,4 +842,109 @@ test("Clientes mantém múltiplas avaliações, aceita a ausência da tabela de 
   assert.equal(fallback.tickets.length,1);
   survey.mock.mockImplementation(async()=>{throw new Error("falha na consulta");});
   await assert.rejects(clientSnapshot(source),/falha na consulta/);
+});
+
+test("autoria reconhece o e-mail do Movidesk, os nomes de origem e a liderança sem confundir ações ou responsáveis",async t=>{
+  const config=setup();
+  config.projects[0]!.lead=9;
+  config.roster=[{name:"Ana Lima",owner:"Ana do Cadastro",email:"ana@example.test",client:"",goLive:false}];
+  mock(t,prisma.systemSetting,"findUnique",{value:JSON.stringify(config)});
+  mock(t,prisma.systemSetting,"findMany",[]);
+  mock(t,prisma.user,"findMany",[
+    {id:7,name:"Ana do Hub",movideskOwnerName:"Ana do Movidesk",email:"ana@example.test"},
+    {id:9,name:"Líder Teste",movideskOwnerName:null}]);
+  const base={...ticket,client:config.projects[0]!.client,ticketType:2,ownerHistories:[],actions:[]};
+  const cases=["ANA DE SOUZA LIMA","Ana Lima","Ana do Cadastro","Ana do Movidesk","Lider Teste","Outro"];
+  mock(t,prisma.ticket,"findMany",[
+    ...cases.map((createdBy,i)=>({...base,id:i+1,movideskId:i+1,createdBy,owner:"Ana do Hub"})),
+    {...base,id:7,movideskId:7,client:"SIAGRI SISTEMAS",subject:"Erro em CAMP",createdBy:"Ana de Souza Lima"},
+    {...base,id:8,movideskId:8,client:"SIAGRI SISTEMAS",subject:"Projeto indefinido",createdBy:"Ana de Souza Lima"},
+  ]);
+  mock(t,prisma,"$queryRaw",[1,7,8].map(id=>({id,email:" ANA@EXAMPLE.TEST "})));
+  mock(t,prisma.azureWorkItem,"findMany",[]);
+  const view=await implementationView(lead);
+  assert.deepEqual(view.tickets.map(row=>row.creators),[[7],[7],[7],[7],[9],[],[7]]);
+  assert.deepEqual(view.tickets[0]?.participants,[7]);
+  assert.deepEqual(view.tickets[4]?.assigned,[7]);
+  assert.equal(view.tickets.at(-1)?.client,resolveSimerClient("CAMP"));
+  assert.deepEqual(view.pendingSIAGRI,[{id:8,author:7,date:"2026-12-17"}]);
+  assert.doesNotMatch(JSON.stringify(view),/example\.test|Projeto indefinido/);
+  assert.equal((await implementationView(consultant)).pendingSIAGRI,undefined);
+});
+
+test("e-mail diferencia homônimos, sem crédito por e-mail duplicado ou conflito com outro nome inequívoco",async()=>{
+  const {authorIndex}=await import("../src/domain/ImplementationAuthors");
+  const people=[
+    {id:1,name:"Ana Lima",movideskOwnerName:null,email:"ana1@example.test"},
+    {id:2,name:"Ana Lima",movideskOwnerName:null,email:"ana2@example.test"},
+    {id:3,name:"Outra Pessoa",movideskOwnerName:null,email:null},
+  ];
+  const index=authorIndex(people);
+  assert.equal(index.resolve("Ana Lima",null),null);
+  assert.equal(index.resolve("Ana Lima","ana2@example.test"),2);
+  assert.equal(index.resolve("Outra Pessoa","ana2@example.test"),null);
+  assert.equal(index.resolve("Ana",null),null);
+  assert.equal(authorIndex([...people,{...people[1]!,id:4}]).resolve("Ana Lima","ana2@example.test"),null);
+});
+
+test("prontidão exige projeto ativo, liderança, itens conhecidos e revisão atual",async()=>{
+  const {changePlan,defaults}=await import("../src/services/ImplementationPlan");
+  const config=setup();
+  const p=config.projects[0]!;
+  p.live="";p.pending=false;
+  const view={config} as Awaited<ReturnType<typeof implementationView>>;
+  const start={revision:"0",rules:defaults,entries:[]};
+  const input={kind:"readiness",client:p.client,checked:["approval","approval"],revision:"0",portfolioRevision:config.revision,by:121};
+  assert.throws(()=>changePlan(start,consultant,input,view),/liderança/);
+  assert.throws(()=>changePlan(start,lead,{...input,checked:["hack"]},view),/Checklist/);
+  const next=changePlan(start,lead,input,view,now);
+  assert.deepEqual(next.readiness,[{client:p.client,checked:["approval"],by:lead.userId,at:now.toISOString()}]);
+  assert.throws(()=>changePlan(next,lead,input,view),/mudou/);
+  p.live="2026-12-14";
+  assert.throws(()=>changePlan(start,lead,input,view),/indisponível/);
+});
+
+test("cobrança valida a data civil, tipo e limites, mantendo o autor autenticado",async()=>{
+  const {contactEntry}=await import("../src/services/ImplementationOperations");
+  const input={kind:"request",note:" Retorno ",impact:" Atraso ",next:"2026-12-28",by:444};
+  assert.deepEqual(contactEntry(input,lead.userId,now),{...input,note:"Retorno",impact:"Atraso",at:now.toISOString(),by:lead.userId});
+  for(const patch of [{next:"2026-02-29"},{kind:"auto"},{note:" "},{impact:"x".repeat(401)}]){
+    assert.throws(()=>contactEntry({...input,...patch},lead.userId,now));
+  }
+  assert.equal(contactEntry({...input,kind:"reply",next:null},lead.userId,now).next,null);
+});
+
+test("prazos e cobranças são lidos em lote e separados por tarefa, cliente e fase",async t=>{
+  const {taskSignals,contactKey,deadlineKey}=await import("../src/services/ImplementationOperations");
+  const base={kind:"task" as const,client:"A",phase:"implementation",id:70};
+  const due=deadlineKey(base);
+  const stored=mock(t,prisma.systemSetting,"findMany",[
+    {key:due,value:JSON.stringify({promise:"2026-12-22"})},
+    {key:contactKey(base),value:JSON.stringify({entries:[{kind:"request",at:"2026-12-21"},{kind:"reply",at:"2026-12-22"}]})}
+  ]);
+  mock(t,prisma.auditLog,"findMany",[
+    {entityId:due,createdAt:now,userId:7,metadata:{before:{promise:"2026-12-20"},after:{promise:"2026-12-22"}}}
+  ]);
+  const view={tasks:[base,{...base,phase:"production"}],tickets:[
+    {...base,taskLinks:[{id:70,source:"Azure DevOps"}]},
+    {...base,client:"B",taskLinks:[{id:70,source:"Movidesk"}]},
+  ]};
+  const rows=await taskSignals(view,[{id:70,slaLimit:now,azureChangedAt:now}]);
+  assert.equal(stored.mock.callCount(),1);
+  assert.equal(rows.length,3);
+  assert.equal(rows[0]?.history[0]?.before,"2026-12-20");
+  assert.equal(rows[0]?.lastRequest,"2026-12-21");
+  assert.equal(rows[0]?.lastContact?.kind,"reply");
+  assert.equal(rows[2]?.sla,null);
+  for(const r of rows.slice(1))assert.deepEqual([r.lastContact,r.promise,r.history],[null,null,[]]);
+});
+
+test("a categoria Evolução não gera atraso de solução e preserva o SLA de outros atendimentos",()=>{
+  const source={...ticket,createdDate:new Date("2026-12-16T16:20Z")};
+  const rows = [{...source,category:"Evolução"}, {...source,category:"Problema",movideskId:900002}];
+  const result = projectTickets(rows as Parameters<typeof projectTickets>[0],setup(),users,false,now);
+  assert.equal(result[0]?.sla,"excluded");
+  assert.equal(result[0]?.due,null);
+  assert.equal(result[0]?.overdue,false);
+  assert.equal(result[1]?.overdue,true);
 });

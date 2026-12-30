@@ -1,3 +1,4 @@
+import { HubToast } from "../components/HubToast";
 import { separateProtocol } from "../utils/drilldownRows";
 import { useAnalysisPortfolio } from "../components/AnalysisPortfolio";
 import { api, getApiErrorMessage } from "../services/api";
@@ -31,7 +32,6 @@ import {
   Collapse,
   TextField,
   MenuItem,
-  Snackbar,
   Stack,
   Table,
   TableBody,
@@ -2089,14 +2089,7 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
         </Box>
       </DetailDrawer>
 
-      <Snackbar
-        open={Boolean(copyMessage)}
-        autoHideDuration={2200}
-        onClose={() =>
-          setCopyMessage("")
-        }
-        message={copyMessage}
-      />
+      <HubToast message={copyMessage} onClose={() => setCopyMessage("")} />
     </Box>
   );
 }

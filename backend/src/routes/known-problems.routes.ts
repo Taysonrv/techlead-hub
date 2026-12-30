@@ -1,3 +1,6 @@
+import { deliveryScope } from "../domain/AzureDelivery";
+import { findProblems } from "../services/KnownProblemSearch";
+import { prepareKnownProblems } from "../services/KnownProblemSync";
 import { filterKnownProblemsToScope } from "../services/KnownProblemScopeService";
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import { Router } from "express";
@@ -22,40 +25,43 @@ async function knownProblemInScope(id: number) {
   return (await filterKnownProblemsToScope(rows)).length > 0;
 }
 
-async function list(req: AuthenticatedRequest) {
-  const q = clean(req.query.q, 200).toLocaleLowerCase("pt-BR");
-  const status = clean(req.query.status, 40);
-  const rows = await prisma.$queryRawUnsafe<any[]>(`
-    SELECT kp.*, u."name" AS "updatedByName",
-      (SELECT COUNT(*)::int FROM "KnownProblemRead" r WHERE r."problemId"=kp."id") AS "readCount"
-    FROM "KnownProblem" kp
-    LEFT JOIN "User" u ON u."id"=kp."updatedById"
-    WHERE kp."archived"=FALSE
-    ORDER BY kp."pinned" DESC,
-      CASE kp."severity" WHEN 'CRITICA' THEN 4 WHEN 'ALTA' THEN 3 WHEN 'MEDIA' THEN 2 ELSE 1 END DESC,
-      kp."updatedAt" DESC
-  `);
-  return (await filterKnownProblemsToScope(rows)).filter((row) => {
-    if (status && row.status !== status) return false;
-    if (!q) return true;
-    return [row.title,row.symptom,row.solution,row.service,row.client,row.movideskTicket,row.azureWorkItem,row.tags]
-      .filter(Boolean).join(" ").toLocaleLowerCase("pt-BR").includes(q);
-  });
-}
-
 knownProblemRoutes.get("/", async (req: AuthenticatedRequest,res) => {
   try {
-    const items=await list(req);
+    await prepareKnownProblems();
     const userId=req.auth!.userId;
-    const unread=await prisma.$queryRawUnsafe<any[]>(`
-      SELECT COUNT(*)::int AS total FROM "KnownProblem" kp
-      WHERE kp."archived"=FALSE AND kp."id" = ANY($2::int[]) AND NOT EXISTS
-      (SELECT 1 FROM "KnownProblemRead" r WHERE r."problemId"=kp."id" AND r."userId"=$1 AND r."readAt">=kp."updatedAt")
-    `,userId,items.map(item => item.id));
-    res.json({items,unread:Number(unread[0]?.total??0),serverTime:new Date().toISOString()});
+    const target=Number(req.query.problem);
+    const matches=await findProblems({
+      query:clean(req.query.q,200).replace(/^#(?=\d)/,""),status:clean(req.query.status,40),
+      severity:clean(req.query.severity,20),view:clean(req.query.view,20),
+      target:Number.isSafeInteger(target)&&target>0&&target<2147483648?target:0,
+    });
+    const size=Math.min(100,Math.max(1,Math.floor(Number(req.query.limit)||20)));
+    const pages=Math.max(1,Math.ceil(matches.length/size));
+    const page=Math.min(pages,Math.max(1,Math.floor(Number(req.query.page)||1)));
+    const ids=matches.slice((page-1)*size,page*size).map(item=>item.id);
+    const reviewed=matches.filter(item=>!item.pending).map(item=>item.id);
+    const taskIds=matches.slice((page-1)*size,page*size).flatMap(row=>row.azureWorkItem?[Number(row.azureWorkItem)]:[]);
+    const [items,unread,tasks]=await Promise.all([
+      prisma.$queryRaw<{azureWorkItem:string|null}[]>`
+        SELECT kp.*,u.name AS "updatedByName",
+          (SELECT COUNT(*)::int FROM "KnownProblemRead" r WHERE r."problemId"=kp.id) AS "readCount",
+          EXISTS(SELECT 1 FROM "KnownProblemRead" r WHERE r."problemId"=kp.id AND r."userId"=${userId}
+            AND r."readAt">=kp."updatedAt") AS "isRead"
+        FROM "KnownProblem" kp LEFT JOIN "User" u ON u.id=kp."updatedById"
+        WHERE kp.archived=FALSE AND kp.id=ANY(${ids}::int[]) ORDER BY array_position(${ids}::int[],kp.id)`,
+      prisma.$queryRaw<{total:number}[]>`
+        SELECT COUNT(*)::int AS total FROM "KnownProblem" kp
+        WHERE kp.archived=FALSE AND kp.id=ANY(${reviewed}::int[]) AND NOT EXISTS
+        (SELECT 1 FROM "KnownProblemRead" r WHERE r."problemId"=kp.id AND r."userId"=${userId} AND r."readAt">=kp."updatedAt")`,
+      taskIds.length ? prisma.azureWorkItem.findMany({where:scopedAzureWhere({id:{in:taskIds}}),
+        select:{id:true,workItemType:true,iterationPath:true}}) : [],
+    ]);
+    const scopes=new Map(tasks.map(t=>[t.id,deliveryScope(t)]));
+    const active=matches.filter(row=>row.status!=="RESOLVIDO");
+    res.json({items:items.map(row=>({...row,deliveryScope:scopes.get(Number(row.azureWorkItem))})),page,pages,total:matches.length,active:active.length,critical:active.filter(row=>row.severity==="CRITICA").length,
+      pending:matches.length-reviewed.length,unread:unread[0]?.total??0,serverTime:new Date().toISOString()});
   } catch(error){console.error("[known-problems] list",error);res.status(500).json({error:"Não foi possível carregar os problemas conhecidos."});}
 });
-
 
 knownProblemRoutes.get("/candidates", async (_req: AuthenticatedRequest,res) => {
   try {
@@ -81,10 +87,10 @@ knownProblemRoutes.get("/candidates", async (_req: AuthenticatedRequest,res) => 
       g.cases++; if(t.client)g.clients.add(t.client); g.tickets.push(t.movideskId); if(t.subject)g.subjects.push(t.subject); if(t.taskNumber)g.tasks.add(t.taskNumber); g.dates.push(t.createdDate);
       subjectTokens.forEach(token=>g.tokens.set(token,(g.tokens.get(token)??0)+1)); groups.set(key,g);
     });
-    const existing=await filterKnownProblemsToScope(await prisma.$queryRawUnsafe<any[]>(`SELECT "client","service","version","movideskTicket","azureWorkItem" FROM "KnownProblem" WHERE "archived"=FALSE`));
+    const existing=await filterKnownProblemsToScope(await prisma.$queryRawUnsafe<any[]>(`SELECT "sourceTaskId","client","service","version","movideskTicket","azureWorkItem" FROM "KnownProblem" WHERE "archived"=FALSE`));
     const now=Date.now();
     const candidates=[...groups.values()].filter(g=>g.cases>=3).map(g=>{
-      const covered=existing.some(k=>(k.service&&norm(k.service)===norm(g.service)&&(!k.version||k.version===g.version))||g.tickets.includes(Number(k.movideskTicket))||[...g.tasks].includes(Number(k.azureWorkItem)));
+      const covered=existing.some(k=>(!k.sourceTaskId&&k.service&&norm(k.service)===norm(g.service)&&(!k.version||k.version===g.version))||g.tickets.includes(Number(k.movideskTicket))||[...g.tasks].includes(Number(k.azureWorkItem)));
       const recent30=g.dates.filter(d=>now-d.getTime()<=30*86400000).length;
       const previous30=g.dates.filter(d=>{const age=now-d.getTime();return age>30*86400000&&age<=60*86400000}).length;
       const trendPct=previous30>0?Math.round(((recent30-previous30)/previous30)*100):recent30>0?100:0;
@@ -225,18 +231,22 @@ knownProblemRoutes.put("/:id", async (req: AuthenticatedRequest,res) => {
       azureWorkItem: optional(req.body?.azureWorkItem,120),
     }]);
     if (!allowedPublication.length) return res.status(400).json({error:"Cliente ou vínculo fora da carteira SIMER e dos analistas do suporte."});
+    const [original]=await prisma.$queryRaw<{sourceTaskId:number|null}[]>`
+      SELECT "sourceTaskId" FROM "KnownProblem" WHERE id=${id} AND NOT archived`;
+    if(original?.sourceTaskId && String(original.sourceTaskId)!==optional(req.body?.azureWorkItem,120))
+      return res.status(400).json({error:"Mantenha a tarefa de origem do registro automático."});
     const duplicate=await filterKnownProblemsToScope(await prisma.$queryRawUnsafe<any[]>(`
       SELECT "client","movideskTicket","azureWorkItem","id","title" FROM "KnownProblem" WHERE "archived"=FALSE AND "id"<>$1 AND (
-        ($2::text IS NOT NULL AND "movideskTicket"=$2) OR
+        ($2::text IS NOT NULL AND "movideskTicket"=$2 AND ($6::int IS NULL OR "azureWorkItem" IS NULL)) OR
         ($3::text IS NOT NULL AND "azureWorkItem"=$3) OR
-        (LOWER(TRIM("title"))=LOWER(TRIM($4)) AND COALESCE(LOWER(TRIM("service")),'')=COALESCE(LOWER(TRIM($5)),''))
+        ($6::int IS NULL AND LOWER(TRIM("title"))=LOWER(TRIM($4)) AND COALESCE(LOWER(TRIM("service")),'')=COALESCE(LOWER(TRIM($5)),''))
       ) LIMIT 1
-    `,id,optional(req.body?.movideskTicket,80),optional(req.body?.azureWorkItem,120),title,optional(req.body?.service,500)));
+    `,id,optional(req.body?.movideskTicket,80),optional(req.body?.azureWorkItem,120),title,optional(req.body?.service,500),original?.sourceTaskId??null));
     if(duplicate.length) return res.status(409).json({error:`Já existe outra publicação semelhante (#${duplicate[0].id} · ${duplicate[0].title}).`});
     const status=allowedStatus.has(req.body?.status)?req.body.status:"ATIVO";
     const severity=allowedSeverity.has(req.body?.severity)?req.body.severity:"MEDIA";
     const rows=await prisma.$queryRawUnsafe<any[]>(`
-      UPDATE "KnownProblem" SET "title"=$1,"symptom"=$2,"solution"=$3,"service"=$4,"client"=$5,
+      UPDATE "KnownProblem" SET "reviewedAt"=CURRENT_TIMESTAMP,"title"=$1,"symptom"=$2,"solution"=$3,"service"=$4,"client"=$5,
       "movideskTicket"=$6,"azureWorkItem"=$7,"version"=$8,"status"=$9,"severity"=$10,"tags"=$11,
       "pinned"=$12,"cause"=$13,"workaround"=$14,"technicalSolution"=$15,"comment"=$16,"azureWorkItemType"=$17,"azureUrl"=$18,"updatedById"=$19,"updatedAt"=CURRENT_TIMESTAMP WHERE "id"=$20 AND "archived"=FALSE RETURNING *
     `,title,symptom,solution,optional(req.body?.service,500),optional(req.body?.client,300),optional(req.body?.movideskTicket,80),optional(req.body?.azureWorkItem,120),optional(req.body?.version,120),status,severity,optional(req.body?.tags,800),Boolean(req.body?.pinned),optional(req.body?.cause,8000),optional(req.body?.workaround,8000),optional(req.body?.technicalSolution,8000),optional(req.body?.comment,4000),optional(req.body?.azureWorkItemType,80),optional(req.body?.azureUrl,4000),req.auth!.userId,id);
@@ -253,6 +263,6 @@ knownProblemRoutes.post("/:id/read", async (req: AuthenticatedRequest,res) => {
 });
 
 knownProblemRoutes.delete("/:id", async (req: AuthenticatedRequest,res) => {
-  try { const id=Number(req.params.id); if (!Number.isSafeInteger(id) || !await knownProblemInScope(id)) return res.status(404).json({error:"Registro não encontrado na carteira."}); await prisma.$executeRawUnsafe(`UPDATE "KnownProblem" SET "archived"=TRUE,"updatedById"=$1,"updatedAt"=CURRENT_TIMESTAMP WHERE "id"=$2`,req.auth!.userId,id); res.status(204).send(); }
+  try { const id=Number(req.params.id); if (!Number.isSafeInteger(id) || !await knownProblemInScope(id)) return res.status(404).json({error:"Registro não encontrado na carteira."}); await prisma.$executeRawUnsafe(`UPDATE "KnownProblem" SET "archived"=TRUE,"reviewedAt"=CURRENT_TIMESTAMP,"updatedById"=$1,"updatedAt"=CURRENT_TIMESTAMP WHERE "id"=$2`,req.auth!.userId,id); res.status(204).send(); }
   catch(error){console.error("[known-problems] archive",error);res.status(500).json({error:"Não foi possível arquivar o registro."});}
 });

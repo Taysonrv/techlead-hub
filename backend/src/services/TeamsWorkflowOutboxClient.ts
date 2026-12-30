@@ -4,7 +4,7 @@ export type TeamsWorkflowOutboxRow = {
   id: string;
   eventKey: string;
   eventType: string;
-  movideskId: number;
+  movideskId: number | null;
   azureWorkItemId: number | null;
   payload: Prisma.JsonValue;
   status: "PENDING" | "PROCESSING" | "SENT" | "DEAD";

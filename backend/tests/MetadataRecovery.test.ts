@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { prisma, isDatabaseConnectivityError } from "../src/database/prisma";
 import { MovideskService } from "../src/services/MovideskService";
 import { requestMovideskApiPriority, clearMovideskApiPriority } from "../src/jobs/MovideskSyncCoordinator";
+import { movideskRateLimiter } from "../src/services/MovideskRateLimiter";
+import axios from "axios";
 
 test("pool e indisponibilidade pausam jobs, erros de consulta não",()=>{
   assert.equal(isDatabaseConnectivityError({code:"P2024"}),true);
@@ -47,4 +49,40 @@ test("marcar notificações lidas usa uma gravação parametrizada, sem concorr�
   assert.equal(await service.markRead(7,[" key-1 ","key-1","key-2",""]),2);
   assert.equal(calls,1);assert.deepEqual(values,[7,"key-1",7,"key-2"]);
   assert.equal(await service.markRead(7,[]),0);assert.equal(calls,1);
+});
+
+test("prioridade recebida durante a espera da API preserva o ticket para o próximo lote", async t => {
+  const service = new MovideskService();
+  t.mock.method(service as any, "token", () => "test-token");
+  t.after(clearMovideskApiPriority);
+  const saved: string[] = [];
+  const mock = (target: any, key: string, fn: any) => {
+    const original = target[key];
+    target[key] = fn;
+    t.after(() => { target[key] = original; });
+  };
+  mock(prisma.systemSetting, "findUnique", async () => null);
+  mock(prisma.systemSetting, "upsert", async (args: any) => saved.push(args.update.value));
+  mock(prisma.ticket, "findMany", async () => [{ movideskId: 123, category: "Problema" }]);
+  let waits = 0;
+  t.mock.method(movideskRateLimiter, "acquire", async () => {
+    if (++waits === 1) requestMovideskApiPriority();
+  });
+  const calls: number[] = [];
+  t.mock.method(axios, "get", async (_url: string, config: any) => {
+    calls.push(config.params.id);
+    return { data: { id: 123 } };
+  });
+
+  const paused = await service.syncAnalyticalMetadataBatch();
+  assert.equal(paused.remaining, 1);
+  assert.equal(paused.scanned, 0);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(saved, []);
+
+  clearMovideskApiPriority();
+  const resumed = await service.syncAnalyticalMetadataBatch();
+  assert.equal(resumed.remaining, 0);
+  assert.deepEqual(calls, [123]);
+  assert.deepEqual(JSON.parse(saved.at(-1)!).checked, [123]);
 });

@@ -1,5 +1,6 @@
+import { HubToast } from "./HubToast";
 import { useMemo, useState, type ReactNode } from "react";
-import { Alert, Box, Button, Card, CardContent, Chip, InputAdornment, Snackbar, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, CardContent, Chip, InputAdornment, Stack, TextField, Typography } from "@mui/material";
 import SearchOutlined from "@mui/icons-material/SearchOutlined";
 import ContentCopyOutlined from "@mui/icons-material/ContentCopyOutlined";
 import OpenInNewOutlined from "@mui/icons-material/OpenInNewOutlined";
@@ -131,8 +132,6 @@ export function TicketDrilldownExplorer<T extends TicketRow>({
     {visible.length > visibleLimit && <Button size="small" variant="outlined" onClick={() => setVisibleLimit(count => count + Math.max(1, initialVisible))}>
       Mostrar mais {taskMode ? "tarefas" : "atendimentos"} ({visible.length - visibleLimit} restantes)
     </Button>}
-    {copyNotice && <Snackbar open autoHideDuration={3000} onClose={() => setCopyNotice(null)}>
-      <Alert severity={copyNotice.error ? "error" : "success"} onClose={() => setCopyNotice(null)}>{copyNotice.message}</Alert>
-    </Snackbar>}
+    {copyNotice && <HubToast message={copyNotice.message} kind={copyNotice.error ? "ERROR" : "SUCCESS"} onClose={() => setCopyNotice(null)} />}
   </Stack>;
 }

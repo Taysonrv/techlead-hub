@@ -20,7 +20,7 @@ export function normalizeSlaLabel(v:string|null|undefined) {
  return String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/gi," ").trim().toLowerCase();
 }
 export function isSlaEligibleCategory(v:string|null|undefined) {
- return !["adequacao","solicitacao de servico"].includes(normalizeSlaLabel(v));
+ return !["adequacao","solicitacao de servico","evolucao"].includes(normalizeSlaLabel(v));
 }
 export function isAliarePause(v:string|null|undefined) {
  const value=normalizeSlaLabel(v);

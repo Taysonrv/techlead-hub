@@ -13,7 +13,9 @@ const compile=file=>ts.transpileModule(readFileSync(new URL('../src/components/'
  .replaceAll('"@mui/icons-material/ListAltOutlined"',JSON.stringify(import.meta.resolve('@mui/icons-material/ListAltOutlined')));
 const headingUri=uri(compile('HubCardHeader.tsx').replace('"@mui/icons-material/InsightsOutlined"',JSON.stringify(import.meta.resolve('@mui/icons-material/InsightsOutlined'))));
 const layoutUri=uri(compile('../theme/layoutTokens.ts'));
-const plotUri=uri(compile('AnalyticalLinePlot.tsx'));
+const nearestUri=uri(compile('../utils/nearestSeries.ts'));
+const {nearestSeries}=await import(nearestUri);
+const plotUri=uri(compile('AnalyticalLinePlot.tsx').replace('"../utils/nearestSeries"',JSON.stringify(nearestUri)));
 const {AnalyticalLinePlot}=await import(plotUri);
 const {SelectableDonut,SelectableHorizontalBars,SelectableLines}=await import(uri(compile('ExecutiveChartControls.tsx')
  .replace('"./HubCardHeader"',JSON.stringify(headingUri))
@@ -80,4 +82,14 @@ test('O preenchimento respeita as lacunas de medição e cada gráfico tem seu p
   React.createElement(AnalyticalLinePlot,props),React.createElement(AnalyticalLinePlot,props)));
  assert.equal((html.match(/<polygon/g)||[]).length,4);
  assert.equal(new Set([...html.matchAll(/<linearGradient id="([^"]+)"/g)].map(m=>m[1])).size,2);
+});
+
+test('clique entre pontos acompanha a linha visível e ignora lacunas',()=>{
+ const y=value=>100-value*10;
+ const values=[[8,4],[1,0],[null,7]];
+ assert.equal(nearestSeries(values,0.4,37,y),0);
+ assert.equal(nearestSeries(values,0.4,93,y),1);
+ assert.equal(nearestSeries([values[1]],0.8,99,y),0);
+ assert.equal(nearestSeries([values[2]],0.4,30,y),undefined);
+ assert.equal(nearestSeries([[1,9],[5,5]],0.4,58,y),0);
 });

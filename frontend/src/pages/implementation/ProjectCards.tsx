@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { cardSurface } from "../../theme/layoutTokens";
 import { HubCardHeader } from "../../components/HubCardHeader";
 import { Box, Button, Chip, LinearProgress, Paper, Tooltip, Typography } from "@mui/material";
@@ -7,15 +8,16 @@ import { projectJourney, journeyStats } from "./journey";
 import type { Report } from "./monitoring";
 
 type Props = {
+  extra?: (p:Project)=>ReactNode;
   projects: Report["projects"]; today: string; canEdit: boolean; canView: boolean;
   plan?: (client:string)=>void; stabilize?: (client:string)=>void;
   edit: (project: Project) => void; explore: Explore; inspect: (client: string) => void; name: (id: number) => string;
 };
 const row = {display:"flex", alignItems:"center", gap:1, flexWrap:"wrap"} as const;
 
-export function ProjectCards({ projects, today, canEdit, canView, plan, stabilize, edit, explore, inspect, name }: Props) {
+export function ProjectCards({ extra, projects, today, canEdit, canView, plan, stabilize, edit, explore, inspect, name }: Props) {
   if (!projects.length) return <Typography color="text.secondary">Nenhum projeto corresponde aos filtros.</Typography>;
-  return <Box sx={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,375px),1fr))", gap:1.75 }}>
+  return <Box sx={{ display:"grid", "&:has(details[open])":{alignItems:"start"}, gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,375px),1fr))", gap:1.75 }}>
     {projects.map(({p, level, rows, pending, team, reasons}) => {
       const { steps } = projectJourney(p);
       const { next, completed, late, blocked } = journeyStats(steps, today, !!p.live);
@@ -56,6 +58,7 @@ export function ProjectCards({ projects, today, canEdit, canView, plan, stabiliz
           {!p.journey && <Typography variant="caption" color="text.secondary">{p.notes || (p.start ? "Início · "+formatDate(p.start) : "Início a definir")}</Typography>}
         </Box>
         <Typography variant="caption" color="text.secondary">{team.length ? team.join(" · ") : "Sem consultores vinculados"}</Typography>
+        {extra?.(p)}
         <Box sx={{...row,borderTop:1,borderColor:"divider",pt:1.25, gap:.5}}>
           <Button size="small" disabled={!rows.length} onClick={()=>inspect(p.client)}>{rows.length} em aberto</Button>
           <Button size="small" disabled={!pending.length} onClick={()=>explore("Tarefas ativas · "+title,pending)}>{pending.length} tarefas ativas</Button>

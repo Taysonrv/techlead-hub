@@ -1,3 +1,4 @@
+import { MatrixReview } from "./Tracking";
 import { Link } from "react-router-dom";
 import { useId, useState } from "react";
 import { Box, Button, Chip, Collapse, FormControlLabel, Switch, IconButton, MenuItem, Paper, Stack, TextField, Tooltip } from "@mui/material";
@@ -42,6 +43,7 @@ export function ImplementationHeader({ localAuthor, filters, options, people, da
       description={canEdit ? "Acompanhamento da carteira SIMER" : "Somente leitura"}
       action={<Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1,
         "&& .MuiButton-root": { width: "auto", flex: { xs: "1 1 auto", sm: "none" } } }}>
+        {canEdit && filters.phase==="implementation" && <MatrixReview refresh={refresh}/>}
         {canEdit && <Button variant="contained" startIcon={<AddRounded />} disabled={busy} onClick={()=>edit("new")}>Novo projeto</Button>}
         <Button variant="outlined" startIcon={<DownloadOutlined />} disabled={!valid || busy} onClick={download}>Exportar CSV</Button>
         <Tooltip title="Atualizar dados"><span><IconButton aria-label="Atualizar dados" onClick={refresh} disabled={busy}><RefreshOutlined /></IconButton></span></Tooltip>
@@ -75,7 +77,7 @@ export function ImplementationHeader({ localAuthor, filters, options, people, da
           <TextField select label="Visão" size="small" value={filters.scope} onChange={e => update({ scope: e.target.value, creator: 0, person: 0 })}>
             {scopes.map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}
           </TextField>
-          {!localAuthor && <TextField select label="Criado por" size="small" value={filters.creator || 0} onChange={e=>update({creator:Number(e.target.value),person:0})}>
+          {!localAuthor && <TextField select label="Aberto por (Opened By)" size="small" value={filters.creator || 0} onChange={e=>update({creator:Number(e.target.value),person:0})}>
             <MenuItem value={0}>Todos os autores</MenuItem>
             {people.map(m=><MenuItem key={m.id} value={m.id}>{m.name}</MenuItem>)}
           </TextField>}
@@ -87,7 +89,7 @@ export function ImplementationHeader({ localAuthor, filters, options, people, da
       {!expanded && (filters.includePrevious || activeScope || !!filters.person || (!localAuthor && !!filters.creator)) && <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", mt: 1.5 }}>
         {filters.includePrevious && <Chip label="Inclui anteriores" size="small" onDelete={()=>update({includePrevious:false})}/>}
         {activeScope && <Chip size="small" label={filters.scope} onDelete={() => update({ scope: scopes[0] })} />}
-        {!localAuthor && !!filters.creator && <Chip size="small" label={"Criado por · "+(author?.name||"Consultor")} onDelete={()=>update({creator:0})} />}
+        {!localAuthor && !!filters.creator && <Chip size="small" label={"Aberto por · "+(author?.name||"Consultor")} onDelete={()=>update({creator:0})} />}
         {!!filters.person && <Chip size="small" label={person?.name || "Participante indisponível"} onDelete={() => update({ creator: 0, person: 0 })} />}
       </Stack>}
     </Paper>

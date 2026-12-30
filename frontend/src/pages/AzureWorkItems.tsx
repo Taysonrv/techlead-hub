@@ -137,6 +137,7 @@ type NullableBoolean =
   | null;
 
 type AzureWorkItem = {
+  deliveryScope?: string | null;
   id: number;
   revision: number;
   workItemType: string;
@@ -471,6 +472,7 @@ function workItemFieldLabel(field: string): string {
     assignedToName: "Responsável",
     prioritized: "Priorização",
     blockedProcess: "Processo bloqueado",
+    iterationPath: "Escopo de entrega",
     registeredVersion: "Versão cadastrada",
     deliveredVersion: "Versão entregue",
     movideskTicket: "Ticket Movidesk",
@@ -1311,15 +1313,15 @@ export function AzureWorkItems({
       null,
     );
 
-  type FollowEntry = { workItemId: number; workItem: { id: number; title: string; state: string; workItemType: string } | null };
+  type FollowEntry = Pick<AzureWorkItem,"id"|"title"|"state"|"workItemType"|"deliveryScope">;
   const [followedTasks, setFollowedTasks] = useState<Set<number>>(() => new Set());
   const [followedDetails, setFollowedDetails] = useState<FollowEntry[]>([]);
   const [showFollowed, setShowFollowed] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
   useEffect(() => {
     let active = true;
-    void api.get<{ items: FollowEntry[] }>("/azure-work-items/following")
-      .then(({ data }) => { if (active) { setFollowedTasks(new Set(data.items.map(item => item.workItemId))); setFollowedDetails(data.items); } })
+    void api.get<{ items: FollowEntry[] }>("/azure-work-items/following/mine")
+      .then(({ data }) => { if (active) { setFollowedTasks(new Set(data.items.map(item => item.id))); setFollowedDetails(data.items); } })
       .catch(() => undefined);
     return () => { active = false; };
   }, []);
@@ -1336,7 +1338,7 @@ export function AzureWorkItems({
         else next.add(id);
         return next;
       });
-      const updated = await api.get<{ items: FollowEntry[] }>("/azure-work-items/following");
+      const updated = await api.get<{ items: FollowEntry[] }>("/azure-work-items/following/mine");
       setFollowedDetails(updated.data.items);
     } catch {
       setDetailError("Não foi possível atualizar o acompanhamento da Task.");
@@ -3956,6 +3958,9 @@ export function AzureWorkItems({
                                     flexWrap="wrap"
                                     useFlexGap
                                   >
+                                    {isEvolution && <Typography variant="caption" color="info.main" sx={{fontWeight:700,overflowWrap:"anywhere"}}>
+                                      Previsão · {item.deliveryScope || "Sem escopo definido"}
+                                    </Typography>}
                                     {item.prioritized && (
                                       <Chip
                                         size="small"
@@ -4169,12 +4174,12 @@ export function AzureWorkItems({
           {followedDetails.length === 0
             ? <Typography variant="body2">Você ainda não segue nenhuma Task pelo Hub.</Typography>
             : <Stack spacing={1}>{followedDetails.map(item => (
-              <Box key={item.workItemId} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, borderBottom: "1px solid", borderColor: "divider", pb: 1 }}>
+              <Box key={item.id} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, borderBottom: "1px solid", borderColor: "divider", pb: 1 }}>
                 <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 750 }}>#{item.workItemId} · {item.workItem?.title ?? "Task indisponível"}</Typography>
-                  <Typography variant="caption" color="text.secondary">{item.workItem?.state ?? "Sem status"} · {item.workItem?.workItemType ?? "Task"}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 750 }}>#{item.id} · {item.title}</Typography>
+                  <Typography variant="caption" color="text.secondary">{[item.state,item.workItemType,item.deliveryScope].filter(Boolean).join(" · ")}</Typography>
                 </Box>
-                <Button size="small" onClick={() => { setShowFollowed(false); setSearchParams({ task: String(item.workItemId) }); }}>Abrir</Button>
+                <Button size="small" onClick={() => { setShowFollowed(false); setSearchParams({ task: String(item.id) }); }}>Abrir</Button>
               </Box>
             ))}</Stack>}
         </Card>}
@@ -4522,14 +4527,11 @@ export function AzureWorkItems({
                       }
                     />
 
-                    <DetailField
-                      label="Limite SLA"
-                      value={
-                        formatDateTime(
-                          selectedWorkItem.slaLimit,
-                        )
-                      }
-                    />
+                    {selectedWorkItem.deliveryScope || selectedWorkItem.workItemType==="Evolução" ? (
+                      <DetailField label="Previsão de entrega · Iteration" value={selectedWorkItem.deliveryScope || "Sem escopo definido"} />
+                    ) : (
+                      <DetailField label="Limite SLA" value={formatDateTime(selectedWorkItem.slaLimit)} />
+                    )}
                   </Box>
                 </Box>
 

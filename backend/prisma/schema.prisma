@@ -992,6 +992,7 @@ model AzureWorkItem {
   // Sincronização
   @@index([syncRunId])
   @@index([syncedAt])
+  @@index([updatedAt])
 }
 
 
@@ -1089,7 +1090,7 @@ model TeamsWorkflowOutbox {
   id             String           @id @default(cuid())
   eventKey       String           @unique @db.VarChar(180)
   eventType      String           @db.VarChar(40)
-  movideskId     Int
+  movideskId     Int?
   azureWorkItemId Int?
   payload        Json
   status         TeamsAlertStatus @default(PENDING)

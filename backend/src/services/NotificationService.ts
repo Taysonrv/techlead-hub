@@ -1,3 +1,5 @@
+import { deliveryScope } from "../domain/AzureDelivery";
+import { coordinationDayKey } from "../domain/CoordinationPeriod";
 import { Prisma } from "@prisma/client";
 import { filterKnownProblemsToScope } from "./KnownProblemScopeService";
 import { scopedAzureNotificationWhere, scopedAzureWhere, movideskDashboardScope, implementationLinkQuery, supportCreatorNames } from "../domain/OperationalScope";
@@ -46,6 +48,51 @@ const TERMINAL_STATES = [
 ];
 
 export class NotificationService {
+  private async mentions(userId:number,username:string,since:Date) {
+    const chatMentions = await prisma.chatMessage.findMany({
+          where: {
+            deletedAt: null,
+            authorId: { not: userId },
+            createdAt: { gte: since },
+            content: {
+              contains: `@${username}`,
+              mode: "insensitive",
+            },
+            channel: {
+              members: {
+                some: { userId },
+              },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 30,
+          select: {
+            id: true,
+            content: true,
+            createdAt: true,
+            channelId: true,
+            channel: { select: { name: true } },
+            author: { select: { name: true } },
+          },
+        });
+    const mentionNotifications = chatMentions.map((item) => ({
+      key: `chat-mention:${item.id}`,
+      kind: "CHAT_MENTION" as const,
+      title: `Menção em ${item.channel.name}`,
+      message: `${item.author.name}: ${item.content.slice(0, 180)}`,
+      occurredAt: item.createdAt,
+      path: `/chat?channel=${item.channelId}`,
+    }));
+
+    return mentionNotifications;
+  }
+  public async personalEvents(userId:number) {
+    const user = await prisma.user.findUniqueOrThrow({where:{id:userId},select:{username:true}});
+    const [meetings,mentions] = await Promise.all([this.meetingNotificationsForUser(userId),
+      this.mentions(userId,user.username,new Date(Date.now()-30*86400000))]);
+    return [...meetings,...mentions];
+  }
+
   public async meetingNotificationsForUser(userId: number): Promise<AppNotification[]> {
     const now = new Date();
     const recent = new Date(now.getTime() - 10 * 60_000);
@@ -284,7 +331,7 @@ export class NotificationService {
           take: 40,
           select: {
             id: true,
-            workItemType: true, client:true, azureCreatedAt:true,
+            workItemType: true, iterationPath:true, client:true, azureCreatedAt:true,
             title: true,
             state: true,
             azureChangedAt: true,
@@ -300,36 +347,11 @@ export class NotificationService {
             updatedAt: true,
           },
         }),
-        prisma.chatMessage.findMany({
-          where: {
-            deletedAt: null,
-            authorId: { not: userId },
-            createdAt: { gte: since },
-            content: {
-              contains: `@${user.username}`,
-              mode: "insensitive",
-            },
-            channel: {
-              members: {
-                some: { userId },
-              },
-            },
-          },
-          orderBy: { createdAt: "desc" },
-          take: 30,
-          select: {
-            id: true,
-            content: true,
-            createdAt: true,
-            channelId: true,
-            channel: { select: { name: true } },
-            author: { select: { name: true } },
-          },
-        }),
+        this.mentions(userId,user.username,since),
         prisma.$queryRaw<Array<{ id: number; title: string; updatedAt: Date; client: string | null; movideskTicket: string | null; azureWorkItem: string | null }>>`
           SELECT "id", "title", "updatedAt", "client", "movideskTicket", "azureWorkItem"
           FROM "KnownProblem"
-          WHERE "archived" = FALSE AND "updatedAt" >= ${since}
+          WHERE "archived" = FALSE AND ("sourceTaskId" IS NULL OR "reviewedAt" IS NOT NULL) AND "updatedAt" >= ${since}
           ORDER BY "updatedAt" DESC
           LIMIT 30
         `,
@@ -338,7 +360,7 @@ export class NotificationService {
 
     const followedItems = followedRows.length ? await prisma.azureWorkItem.findMany({
       where: scopedAzureWhere({ id: { in: followedRows.map(row => row.workItemId) }, azureChangedAt: { gte: since } }),
-      select: { id: true, workItemType: true, title: true, state: true, revision: true, azureChangedAt: true },
+      select: { id: true, workItemType: true, iterationPath:true, title: true, state: true, revision: true, azureChangedAt: true },
       take: 200,
     }) : [];
     const followStart = new Map(followedRows.map(row => [row.workItemId, row]));
@@ -352,14 +374,14 @@ export class NotificationService {
         key: `azure-follow:${item.id}:rev:${item.revision ?? changed.toISOString()}`,
         kind: terminal ? "AZURE_COMPLETED" as const : "AZURE_UPDATED" as const,
         title: terminal ? "Task seguida concluída" : "Task seguida atualizada",
-        message: `#${item.id} · ${item.title} · ${item.state}`,
+        message: [`#${item.id}`,item.title,item.state,deliveryScope(item)].filter(Boolean).join(" · "),
         occurredAt: changed,
         path: `${this.routeForType(item.workItemType)}?task=${item.id}`,
         workItemId: item.id,
       }];
     });
 
-    const knownProblems = await filterKnownProblemsToScope(rawKnownProblems);
+    const knownProblems = canAccessRoutine(user,"known-problems") ? await filterKnownProblemsToScope(rawKnownProblems) : [];
 
     const itemNotifications = workItems.filter(item => !followStart.has(item.id)).map((item) => {
       const completed = TERMINAL_STATES.some(
@@ -375,7 +397,7 @@ export class NotificationService {
         title: completed
           ? `${item.workItemType} concluída`
           : `${item.workItemType} atualizada`,
-        message: `#${item.id} · ${item.title}`,
+        message: [`#${item.id}`,item.title,deliveryScope(item)].filter(Boolean).join(" · "),
         occurredAt,
         path: `${route}?task=${item.id}${implementationLinkQuery(item.client,item.azureCreatedAt)}`,
         workItemId: item.id,
@@ -416,15 +438,7 @@ export class NotificationService {
         path: `/versoes?versao=${encodeURIComponent(version)}`,
       } satisfies AppNotification));
 
-    const mentionNotifications = chatMentions.map((item) => ({
-      key: `chat-mention:${item.id}`,
-      kind: "CHAT_MENTION" as const,
-      title: `Menção em ${item.channel.name}`,
-      message: `${item.author.name}: ${item.content.slice(0, 180)}`,
-      occurredAt: item.createdAt,
-      path: `/chat?channel=${item.channelId}`,
-    }));
-
+    const mentionNotifications = chatMentions;
     const knownProblemNotifications: AppNotification[] = knownProblems.map((item) => ({
       key: `known-problem:${item.id}:${item.updatedAt.toISOString()}`,
       kind: "KNOWN_PROBLEM",
@@ -474,8 +488,8 @@ export class NotificationService {
         AND u."active" = TRUE AND u."approvalStatus" = 'APPROVED'
       ORDER BY e."occurredAt" DESC LIMIT 30
     `;
-    const onlineNotifications: AppNotification[] = onlineEvents.map((event) => ({
-      key: `user-online:${event.id.toString()}`,
+    const onlineNotifications: AppNotification[] = onlineEvents.filter((event,i,list)=>list.findIndex(e=>e.userId===event.userId && coordinationDayKey(e.occurredAt)===coordinationDayKey(event.occurredAt))===i).map((event) => ({
+      key: `user-online:${event.userId}:${coordinationDayKey(event.occurredAt)}`,
       kind: "USER_ONLINE",
       title: "Usuário entrou online",
       message: `${event.name} está online no TechLead Hub.`,

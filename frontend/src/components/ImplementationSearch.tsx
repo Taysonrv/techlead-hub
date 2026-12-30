@@ -39,7 +39,7 @@ export function ImplementationSearch(){
   return <Autocomplete<Hit> options={items} filterOptions={hits=>hits} loading={busy} loadingText="Buscando…"
     noOptionsText={error?"Falha ao buscar. Tente novamente.":query.trim().length<2?"Digite pelo menos dois caracteres":"Nenhum resultado na sua carteira"}
     autoHighlight value={null} inputValue={query} getOptionLabel={item=>item.title} getOptionKey={item=>item.id}
-    sx={{flex:"1 1 270px",minWidth:0,maxWidth:{md:530},mx:{md:1}}}
+    sx={{flex:"1 1 220px",minWidth:0,maxWidth:{md:530},mx:{md:1}}}
     onInputChange={(_,v,reason)=>setQuery(reason==="input"?v:"")}
     onChange={(_,item)=>{ if(item){setQuery("");navigate(item.path);} }}
     renderOption={({key,...props},item)=><li key={key} {...props}><Box sx={{minWidth:0}}>

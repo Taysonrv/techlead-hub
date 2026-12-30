@@ -1,3 +1,4 @@
+import { HubToast } from "../components/HubToast";
 import { HubCardHeader } from "../components/HubCardHeader";
 import { separateProtocol } from "../utils/drilldownRows";
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -19,7 +20,6 @@ import {
   InputLabel,
   MenuItem,
   Select,
-  Snackbar,
   Stack,
   Table,
   TableBody,
@@ -66,6 +66,7 @@ import {
 type AzureTaskSummary = {
   id: number;
   workItemType: string;
+  deliveryScope?:string|null;
   title: string;
   state: string;
   assignedToName: string | null;
@@ -2059,6 +2060,7 @@ export function Attention() {
                           }
                         />
 
+                        {selectedTicket.azureWorkItem.deliveryScope && <TicketField label="Previsão de entrega" value={selectedTicket.azureWorkItem.deliveryScope} />}
                         <TicketField
                           label="Estado Azure"
                           value={
@@ -2198,14 +2200,7 @@ export function Attention() {
         </Box>
       </DetailDrawer>
 
-      <Snackbar
-        open={Boolean(copyMessage)}
-        autoHideDuration={2200}
-        onClose={() =>
-          setCopyMessage("")
-        }
-        message={copyMessage}
-      />
+      <HubToast message={copyMessage} onClose={() => setCopyMessage("")} />
     </>
   );
 }
@@ -2288,6 +2283,7 @@ function AzureAttentionSummary({
           {azure.state}
         </Typography>
 
+        {azure.deliveryScope && <Typography variant="caption" color="info.main" sx={{display:"block"}}>Previsão · {azure.deliveryScope}</Typography>}
         {(azure.assignedToName ||
           azure.criticality) && (
           <Typography

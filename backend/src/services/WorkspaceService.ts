@@ -1,3 +1,4 @@
+import { withDeliveryScope } from "../domain/AzureDelivery";
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import {
   prisma,
@@ -111,7 +112,7 @@ export class WorkspaceService {
         orderBy: [{ azureChangedAt: "desc" }, { id: "desc" }],
         take: 5000,
         select: {
-          id: true, workItemType: true, title: true, state: true,
+          id: true, workItemType: true, iterationPath:true, title: true, state: true,
           createdByName: true, createdByEmail: true,
           client: true, assignedToName: true, prioritized: true,
           assignedToEmail: true,
@@ -173,7 +174,7 @@ export class WorkspaceService {
         blocked,
       },
       tickets,
-      workItems,
+      workItems:workItems.map(withDeliveryScope),
       latestVersions,
       filters: {
         clients: [...new Set([...tickets.map((item) => item.client).filter((value): value is string => Boolean(value)), ...workItems.map((item) => item.client).filter((value): value is string => Boolean(value))])].sort(),
@@ -213,14 +214,14 @@ export class WorkspaceService {
       orderBy: [{ azureChangedAt: "desc" }, { id: "desc" }],
       select: {
         id: true, workItemType: true, title: true, state: true,
-        client: true, assignedToName: true, registeredVersion: true, deliveredVersion: true,
+        client: true, assignedToName: true, iterationPath:true, registeredVersion: true, deliveredVersion: true,
         participantClients: true,
         movideskTicket: true, azureChangedAt: true,
         participantMovideskTickets: true,
       },
     });
 
-    return { ticket, relatedWorkItems };
+    return { ticket, relatedWorkItems:relatedWorkItems.map(withDeliveryScope) };
   }
 
   public async updateTicketStatus(

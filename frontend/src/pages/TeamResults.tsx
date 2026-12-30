@@ -1,5 +1,6 @@
+import { HubToast } from "../components/HubToast";
 import { useMemo, useState } from "react";
-import { Alert, Autocomplete, Box, Button, Dialog, MenuItem, Snackbar, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Autocomplete, Box, Button, Dialog, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { ChevronLeftRounded, ChevronRightRounded, ContentCopyOutlined, FileDownloadOutlined, PresentToAllOutlined, RefreshRounded } from "@mui/icons-material";
 import { useFilters } from "../context/FiltersContext";
 import { useTicketSnapshot } from "../hooks/useTicketSnapshot";
@@ -77,18 +78,19 @@ export default function TeamResults() {
     }
   }
   const inspect = (title: string, rows: Ticket[]) => setDetail({ title, tickets: rows });
+  const chartScope = JSON.stringify([portfolio, period, from, to, owner, client, range && interval(range.start, range.end)]);
   const content = results && range && [
-    <Overview key="overview" presenting={!!frozen} results={results} inspect={inspect} asOf={time} />,
-    <Quality key="quality" results={results} inspect={inspect} />,
-    <TeamAnalysis key="team" results={results} inspect={inspect} scope={scope} range={range} selected={pair} onSelect={compareOwners} />,
-    <PortfolioAnalysis key="portfolio" results={results} inspect={inspect} />,
-    <Box key="delivery" id="team-results-deliveries">
+    <Overview key={"overview" + chartScope} presenting={!!frozen} results={results} inspect={inspect} asOf={time} />,
+    <Quality key={"quality" + chartScope} results={results} inspect={inspect} />,
+    <TeamAnalysis key={"team" + chartScope} results={results} inspect={inspect} scope={scope} range={range} selected={pair} onSelect={compareOwners} />,
+    <PortfolioAnalysis key={"portfolio" + chartScope} results={results} inspect={inspect} />,
+    <Box key={"delivery" + chartScope} id="team-results-deliveries">
       <ClientDeliveryInsights tickets={scope} start={range.start} end={range.end}
         teamRange={{ startDate: localDateKey(range.start), endDate: localDateKey(range.end) }}
         compareWith={{ start: results.comparison.previousStart, end: results.comparison.previousEnd }}
-        onShowTickets={(title, ids) => {
+        onShowTickets={(title, ids, _key, taskCount) => {
           const keys = new Set(ids);
-          inspect(title, scope.filter(t => keys.has(t.id)));
+          setDetail({ title, tickets: scope.filter(t => keys.has(t.id)), taskCount });
         }} />
     </Box>,
   ];
@@ -186,6 +188,6 @@ export default function TeamResults() {
         {node}
       </Box>)}
     {detailDrawer}
-    <Snackbar open={!!notice} autoHideDuration={3200} message={notice} onClose={() => notify("")} />
+    <HubToast message={notice} onClose={() => notify("")} />
   </Stack>;
 }

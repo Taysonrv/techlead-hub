@@ -456,7 +456,8 @@ function HubRoutes() {
   }, [restricted,location.pathname]);
   if (restricted) return <ProtectedRoute><FiltersProvider>
     <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100dvh", height: location.pathname === "/chat" ? "100dvh" : "auto" }}>
-      <Box component="nav" aria-label="Implantação" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, px: 2, py: 1,
+      <Box component="nav" aria-label="Implantação" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: .5, px: 1.5, py: 1,
+        "& > a.MuiButton-root":{fontSize:13,minWidth:0,px:1,textTransform:"none"},
         borderBottom: 1, borderColor: "divider", bgcolor: "background.paper", displayPrint: "none" }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 900, mr: 2 }}>HUB SIMER</Typography>
         <ImplementationSearch key={user.id} />
@@ -467,13 +468,18 @@ function HubRoutes() {
         </>}
         {canConfigureImplementation(user) && <Button component={Link} to="/configuracoes#implantacao">Configurações</Button>}
         <Button component={Link} to="/chat">Chat</Button>
-        {user.permissions?.includes("knowledge") && <Button component={Link} to="/conhecimento">Conhecimento</Button>}
+        <Button component={Link} to="/conhecimento">Conhecimento</Button>
+        <Button component={Link} to="/sobre">Sobre e atualizações</Button>
         <Box sx={{ ml: "auto" }} />
-        {user.permissions?.includes("implementation-lead") && <NotificationCenter key={user.id} inbox={null} implementation />}
-        <Button component={Link} to="/perfil">{user.name}</Button>
-        <Button color="inherit" onClick={() => void logout()}>Sair</Button>
+        <GlobalTopBar compact/>
+        <NotificationCenter key={user.id} inbox={null} implementation />
+        <Stack direction="row" sx={{alignItems:"center",minWidth:0}}>
+          <Button component={Link} to="/perfil" size="small" sx={{maxWidth:150}}><Typography noWrap variant="inherit">{user.name}</Typography></Button>
+          <Button size="small" color="inherit" onClick={() => void logout()}>Sair</Button>
+        </Stack>
       </Box>
       <Box component="main" sx={{ p: { xs: 1, sm: 2, lg: 3 }, mx: "auto", width: "100%", maxWidth: 1760, minHeight: 0, flex: 1 }}>
+        <ReleaseHighlights />
         <Suspense fallback={<CircularProgress />}><Routes>
           {canConfigureImplementation(user) && <Route path="/configuracoes" element={<Stack spacing={2}>
             <Typography variant="h5" sx={{fontWeight:800}}>Configurações da Central de Implantação</Typography>
@@ -484,7 +490,8 @@ function HubRoutes() {
           <Route path="/implantacao" element={<Implementation key={JSON.stringify([user.id, user.permissions])} />} />
           <Route path="/chat" element={<Chat />} />
           <Route path="/perfil" element={<Profile />} />
-          {user.permissions?.includes("knowledge") && <Route path="/conhecimento" element={<Knowledge />} />}
+          <Route path="/conhecimento" element={<Knowledge />} />
+          <Route path="/sobre" element={<About />} />
           <Route path="*" element={<Navigate to="/implantacao" replace />} />
         </Routes></Suspense>
       </Box>
@@ -518,7 +525,7 @@ function HubRoutes() {
           <Route path="/inicio" element={<Navigate to="/visao-operacional" replace />} />
           <Route path="/analise-atendimento" element={<RoutineAccess permission="tickets"><AuthenticatedLayout><AnalysisAssistant /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/visao-operacional" element={<RoutineAccess permission="dashboard"><AuthenticatedLayout><OperationalOverview /></AuthenticatedLayout></RoutineAccess>} />
-          <Route path="/visao-operacional/resultados-equipe" element={<RoutineAccess permission="dashboard"><AuthenticatedLayout><TeamResults /></AuthenticatedLayout></RoutineAccess>} />
+          <Route path="/visao-operacional/resultados-equipe" element={<RoutineAccess permission="management"><AuthenticatedLayout><TeamResults /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/visao-operacional/desempenho" element={<RoutineAccess permission="performance"><AuthenticatedLayout><OperationalOverview /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/operacao/tickets" element={<RoutineAccess permission="tickets"><AuthenticatedLayout><OperationsHub /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/operacao/minha-operacao" element={<RoutineAccess permission="my-operation"><AuthenticatedLayout><OperationsHub /></AuthenticatedLayout></RoutineAccess>} />
@@ -533,8 +540,8 @@ function HubRoutes() {
           <Route path="/investigacao" element={<AuthenticatedLayout><Investigation /></AuthenticatedLayout>} />
           <Route path="/problemas-conhecidos" element={<RoutineAccess permission="known-problems"><AuthenticatedLayout><KnownProblems /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/inteligencia" element={<Navigate to="/gestao-inteligencia/inteligencia" replace />} />
-          <Route path="/gestao-inteligencia" element={<RoutineAccess permission="dashboard"><AuthenticatedLayout><ManagementIntelligence /></AuthenticatedLayout></RoutineAccess>} />
-          <Route path="/gestao-inteligencia/inteligencia" element={<RoutineAccess permission="dashboard"><AuthenticatedLayout><ManagementIntelligence /></AuthenticatedLayout></RoutineAccess>} />
+          <Route path="/gestao-inteligencia" element={<RoutineAccess permission="management"><AuthenticatedLayout><ManagementIntelligence /></AuthenticatedLayout></RoutineAccess>} />
+          <Route path="/gestao-inteligencia/inteligencia" element={<RoutineAccess permission="management"><AuthenticatedLayout><ManagementIntelligence /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/gestao-inteligencia/coordenacao" element={<RoutineAccess permission="coordination"><AuthenticatedLayout><ManagementIntelligence /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/gestao-inteligencia/lideranca" element={<RoutineAccess permission="technical-leadership"><AuthenticatedLayout><ManagementIntelligence /></AuthenticatedLayout></RoutineAccess>} />
 

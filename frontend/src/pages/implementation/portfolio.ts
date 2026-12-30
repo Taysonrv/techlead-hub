@@ -12,14 +12,22 @@ export type RosterEntry = { name: string; email: string; owner: string; client: 
 export type Config = { recipientId?: number | null; roster?: RosterEntry[]; revision: string; teams: string[]; projects: Project[]; schedule?: Allocation[] };
 export type Member = { assignable?: boolean; rosterProjects?: string[]; id: number; name: string; movideskOwnerName: string | null };
 type RecordBase = { id: number; client: string; owner: string | null; created: string; phase: string };
+export type Contact = {at:string; by:number; kind:"request"|"reply"; note:string; impact:string; next:string|null};
+export type Signal = {
+  id:number; client:string; phase:string; changed:string|null; sla:string|null; promise:string|null; agreed:string|null;
+  requested:boolean; lastRequest:string|null; lastContact:Contact|null; edited:string|null;
+  history:{at:string;by:number|null;before:string|null;after:string|null}[];
+};
 export type TaskLink = {
+  deliveryScope?:string|null;
+  signal?:Signal;
   created?: string; completed?: string | null;
   id: number; source: "Movidesk" | "Azure DevOps"; type: string | null; state: string | null;
   version: string | null; owner: string | null; changed: string | null; blocked: boolean; active: boolean; done: boolean;
 };
 export type Ticket = RecordBase & {
   baseStatus?:string|null;
-  creators?: number[]; createdBy?: string|null;
+  matchSource?:string; creators?: number[]; createdBy?: string|null;
   lastMovement?: string; department?: string | null; reopened?: string | null;
   adjustment: "Adequação" | "Melhoria" | "A classificar" | null; taskLinks: TaskLink[]; taskType: string | null;
   sourceClient?: string | null; subject: string; squad: string | null; status: string; category: string | null; urgency: string | null;
@@ -29,17 +37,30 @@ export type Ticket = RecordBase & {
   assigned: number[]; tasks: number[]; taskNumber: number | null;
 };
 export type Task = RecordBase & {
+  deliveryScope?:string|null;
+  signal?:Signal;
   completed: string | null;
   viaTicket?: number; linkSource?: TaskLink["source"]; title: string; type: string; state: string; version: string | null; blocked: boolean; active: boolean; linked: number[];
 };
 export type Entry = Task | Ticket;
+export function scopeOf(task:Pick<TaskLink,"type"|"deliveryScope">) {
+  return task.deliveryScope || (norm(task.type??"").replace(/^\d+\s*[-–.:]\s*/,"")==="evolucao" ? "Sem escopo definido" : null);
+}
+export const taskSla=(task:Task)=>scopeOf(task) ? null : task.signal?.sla??null;
+export const lacksSla=(task:Task)=>task.active && !scopeOf(task) && !task.signal?.sla;
 export type Explore = (title: string, items: Entry[]) => void;
 export const recordKey = (item: Entry) => JSON.stringify(["subject" in item, item.id, item.client, item.phase]);
+// Ao reencontrar o ticket de origem, retorna ao quadro existente em vez de criar um ciclo.
+export function followLink(path: string[], target: Entry) {
+  const key = recordKey(target);
+  const position = path.indexOf(key);
+  return position < 0 ? [...path, key] : path.slice(0, position + 1);
+}
 export const measuredSla = (t: Ticket) => t.sla === "within" || t.sla === "outside";
 export const slaLabel = (t: Ticket) => t.sla === "within" ? "No prazo" : t.sla === "outside" ? "Fora do prazo"
   : t.sla === "excluded" ? "Fora da regra" : t.solved ? "Sem medição" : "—";
 export type Recipient = {id:number; name:string; email:string|null; lead:boolean; version:string};
-export type Data = { receivesAlerts?: boolean; monitoring?: Monitoring; recipients: Recipient[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
+export type Data = { signals?:Signal[]; pendingSIAGRI?: {id:number;author:number;date:string}[]; receivesAlerts?: boolean; monitoring?: Monitoring; recipients: Recipient[]; productionProjects?: Project[]; config: Config; users: Member[]; tickets: Ticket[]; tasks: Task[]; today: string; asOf: string; production: boolean };
 export const formatDate = (day?: string | null) => day ? day.split("-").reverse().join("/") : "—";
 export const short = (client: string) => client.includes("COOPERATIVA AGROPECUARIA COMAG") ? "COMAG" : client.split(" - ")[0];
 export const norm = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
@@ -62,7 +83,7 @@ export function projectOptions(data: Data, phase: string) {
   return phase === "production" ? data.config.projects.filter(p => !!p.live).concat(data.productionProjects ?? []) : data.config.projects;
 }
 function sharedTask(t: Ticket, link: TaskLink): Task {
-  return { id: link.id, client: t.client, phase: t.phase, viaTicket: t.id, linkSource: link.source, linked: [t.id],
+  return { id: link.id, client: t.client, phase: t.phase, signal:link.signal, deliveryScope:link.deliveryScope, viaTicket: t.id, linkSource: link.source, linked: [t.id],
       title: "Andamento pelo ticket #" + t.id, owner: link.owner, state: link.state || "Sem status",
       active: link.active, blocked: link.blocked, version: link.version, type: link.type || "Sem tipo",
       created: link.created || "", completed: link.completed ?? null };
@@ -83,6 +104,19 @@ export function detailTasks(data: Data) {
     else if (current.viaTicket && !current.linked.includes(ticket.id)) current.linked.push(ticket.id);
   }
   return [...indexed.values()];
+}
+
+// Sem projeto definido, as pendências não podem ser atribuídas ao filtro de cliente.
+export function pendingByConsultant(data: Data, f: Filter) {
+  const result = new Map<number,number[]>();
+  if(f.phase!=="implementation" || f.client || f.person || !["Carteira","Equipe"].includes(f.scope))return result;
+  for(const row of data.pendingSIAGRI??[]){
+    if(row.date<f.from || row.date>f.to || (f.creator && f.creator!==row.author))continue;
+    const ids=result.get(row.author)??[];
+    if(!ids.includes(row.id))ids.push(row.id);
+    result.set(row.author,ids);
+  }
+  return result;
 }
 
 export function selectPortfolio(data: Data, f: Filter, user: number) {
@@ -179,17 +213,17 @@ export function matchesRecord(record: Ticket | Task, query: string) {
   if (!query) return true;
   const fields = "subject" in record
     ? [record.subject, record.createdBy, record.squad, record.urgency, record.sourceClient, record.status, record.category, record.adjustment,
-      ...record.taskLinks.flatMap(l => [l.id, l.owner, l.state, l.version, l.type])]
-    : [record.title, record.state, record.type, record.version, ...record.linked];
+      ...record.taskLinks.flatMap(l => [l.id, l.owner, l.state, l.version, l.type, scopeOf(l)])]
+    : [record.title, record.state, record.type, record.version, scopeOf(record), ...record.linked];
   return searchKey([record.id, record.client, record.owner, ...fields].join(" ")).includes(searchKey(query).replace(/^#/, ""));
 }
 export function taskLinkRows(tickets: Ticket[]) {
   return [
-    ["Ticket", "Projeto", "Natureza", "Status do atendimento", "Tarefa", "Fonte", "Tipo", "Status da tarefa", "Responsável pela tarefa", "Bloqueada", "Versão entregue", "Última alteração no Azure"],
+    ["Ticket", "Projeto", "Natureza", "Status do atendimento", "Tarefa", "Fonte", "Tipo", "Status da tarefa", "Responsável pela tarefa", "Bloqueada", "Versão entregue", "Última alteração no Azure", "Escopo de entrega"],
     ...tickets.flatMap(t => {
       const base = [t.id, t.client, t.adjustment, t.status];
       return t.taskLinks.length ? t.taskLinks.map(l => [...base, l.id, l.source, l.type, l.state, l.owner,
-        l.source === "Azure DevOps" ? (l.blocked ? "Sim" : "Não") : "", l.version, l.changed]) : [[...base, "Sem tarefa", "", "", "", "", "", "", ""]];
+        l.source === "Azure DevOps" ? (l.blocked ? "Sim" : "Não") : "", l.version, l.changed, scopeOf(l)]) : [[...base, "Sem tarefa", "", "", "", "", "", "", "", ""]];
     }),
   ];
 }
@@ -299,4 +333,23 @@ export function implementationSeries(from: string, to: string, view: ReturnType<
   const points = [...buckets.values()];
   for (const p of points) if (p.measured) p.sla = Math.round(p.within * 1000 / p.measured) / 10;
   return { daily, points, undated, records, sets };
+}
+
+export function attachSignals(data:Data):Data {
+  if(!data.signals)return data;
+  const key=(t:{client:string;phase:string},id:number)=>JSON.stringify([t.client,t.phase,id]);
+  const signals=new Map(data.signals.map(s=>[key(s,s.id),s]));
+  return {...data,tasks:data.tasks.map(t=>({...t,signal:signals.get(key(t,t.id))})),
+    tickets:data.tickets.map(t=>({...t,taskLinks:t.taskLinks.map(l=>({...l,signal:signals.get(key(t,l.id))}))}))};
+}
+
+// A sincronização pode não trazer alterações quando o prazo expira durante a consulta.
+export function advanceClock(data:Data,asOf:string):Data {
+  const now=Date.parse(asOf);
+  if (!Number.isFinite(now) || now<=Date.parse(data.asOf)) return data;
+  const tickets=data.tickets.map(t=>{
+    if (!t.open || t.paused || t.overdue || !t.due) return t;
+    return Date.parse(t.due)<now ? {...t,overdue:true} : t;
+  });
+  return {...data,asOf,tickets};
 }

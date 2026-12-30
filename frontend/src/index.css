@@ -664,3 +664,15 @@ svg {
     transition: none;
   }
 }
+
+/* A fila da Central e os retornos das telas compartilham a mesma área. */
+#hub-notices {
+  position: fixed;
+  inset: auto 20px 20px auto;
+  width: min(392px, calc(100vw - 40px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 1450;
+  pointer-events: none;
+}

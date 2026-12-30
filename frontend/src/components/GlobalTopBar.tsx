@@ -17,29 +17,45 @@ type SearchItem = {
   path: string;
   details?: { openedAt?: string; owner?: string | null; taskNumber?: number | null; taskState?: string | null; deliveredVersion?: string | null };
 };
+function resultGroup(item: SearchItem) {
+  if (item.id.startsWith("ticket-")) return "Atendimentos";
+  if (item.id.startsWith("problem-")) return "Problemas conhecidos";
+  if (item.id.startsWith("task-")) return item.path.startsWith("/evolucoes") || /evolu/i.test(item.type) ? "Evoluções" : "Outras tarefas";
+  if (item.type === "Cliente") return "Clientes";
+  if (item.type === "Versão") return "Versões";
+  return "Navegação";
+}
 type CalendarPerson = { id: number; name: string; username: string; email: string | null; role: string };
 type CalendarMeeting = {
   id:number; title:string; description:string|null; startAt:string; endAt:string; timezone:string; reminderMinutes:number;
   location:string|null; meetingUrl:string|null; externalAttendees:string[]; status:string;
   createdBy:CalendarPerson; participants:CalendarPerson[]; canManage:boolean;
 };
-type CalendarEvent = { id: string; date: string; kind: string; title: string; subtitle: string; path: string; meeting?: CalendarMeeting };
+type CalendarEvent = { day?:string; risk?:string; id: string; date: string; kind: string; title: string; subtitle: string; path: string; meeting?: CalendarMeeting };
 type MeetingForm = { title:string; startAt:string; endAt:string; reminderMinutes:number; participantIds:number[]; externalAttendees:string; location:string; meetingUrl:string; description:string };
 type Holiday = { date: string; name: string };
 type CalendarWeather = {
   configured: boolean;
+  provider?:string;
   city: string | null;
   location: string | null;
-  days: Array<{ date: string; condition: string; iconUrl: string; minC: number; maxC: number; chanceOfRain: number }>;
+  days: Array<{ date: string; condition: string; iconUrl: string; minC: number; maxC: number; chanceOfRain: number|null }>;
 };
 type DesktopUpdateState = { status: "idle" | "disabled" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "error"; availableVersion: string | null; percent?: number; message?: string | null };
 
-export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement> }) {
+const deliveryColors:Record<string,string> = {safe:"#19ad7d",soon:"#e0b414",today:"#ed832b",overdue:"#e34252",agreed:"#388ff5",promise:"#a274e9"};
+const legend:Record<string,string> = {safe:"No prazo",soon:"Até 2 dias",today:"Hoje",overdue:"Vencido",agreed:"Combinado",promise:"Promessa"};
+const eventColor = (item:CalendarEvent) => deliveryColors[item.kind] || deliveryColors[item.risk||""] || "text.secondary";
+const eventDay = (item:CalendarEvent) => item.day || dateKey(new Date(item.date));
+export function GlobalTopBar({ controlsRef,compact=false }: { controlsRef?: Ref<HTMLDivElement>; compact?:boolean }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { mode, toggleMode } = useColorMode();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchItem[]>([]);
+  const [filter, setFilter] = useState("Todos");
+  const groups = useMemo(() => [...new Set(results.map(resultGroup))], [results]);
+  const visibleResults = filter === "Todos" ? results : results.filter(r => resultGroup(r) === filter);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [calendarAnchor, setCalendarAnchor] = useState<HTMLElement | null>(null);
@@ -81,6 +97,7 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
   }
 
   useEffect(() => {
+    if(compact)return;
     const onCommandPalette = (event: globalThis.KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -90,7 +107,7 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
     };
     window.addEventListener("keydown", onCommandPalette);
     return () => window.removeEventListener("keydown", onCommandPalette);
-  }, []);
+  }, [compact]);
 
   useEffect(() => {
     const closeSearchOnOutsideClick = (event: globalThis.PointerEvent) => {
@@ -105,6 +122,7 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
   }, []);
 
   useEffect(() => {
+    setFilter("Todos");
     if (query.trim().length < 2) { setResults([]); setSearching(false); setSearchError(""); return; }
     const controller = new AbortController();
     setResults([]);
@@ -127,11 +145,18 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
   }, [query]);
 
   useEffect(() => {
+    const refresh=()=>setCalendarVersion(n=>n+1);
+    window.addEventListener("hub:implementation-refresh",refresh);
+    return ()=>window.removeEventListener("hub:implementation-refresh",refresh);
+  },[]);
+  useEffect(()=>{
+    const controller=new AbortController();
     const start = new Date(month.getFullYear(), month.getMonth(), 1);
     const end = new Date(month.getFullYear(), month.getMonth() + 1, 1);
-    void api.get<{ events: CalendarEvent[]; holidays: Holiday[] }>("/global/calendar", { params: { start: start.toISOString(), end: end.toISOString() } })
+    void api.get<{ events: CalendarEvent[]; holidays: Holiday[] }>("/global/calendar", { signal:controller.signal, params: { start: start.toISOString(), end: end.toISOString() } })
       .then((response) => { setEvents(response.data.events); setHolidays(response.data.holidays); })
-      .catch(() => { setEvents([]); setHolidays([]); });
+      .catch(() => { if(!controller.signal.aborted){setEvents([]); setHolidays([]);} });
+    return ()=>controller.abort();
   }, [month, calendarVersion]);
 
   const loadCalendarWeather = useCallback(async () => {
@@ -168,7 +193,7 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
 
   const days = useMemo(() => calendarDays(month), [month]);
   const weatherByDate = useMemo(() => new Map((calendarWeather?.days ?? []).map((day) => [day.date, day])), [calendarWeather]);
-  const selectedEvents = events.filter((item) => dateKey(new Date(item.date)) === selectedDate);
+  const selectedEvents = events.filter((item) => eventDay(item) === selectedDate);
   const selectedHoliday = holidays.find((item) => holidayDateKey(item.date) === selectedDate);
   const selectedWeather = weatherByDate.get(selectedDate);
 
@@ -336,16 +361,16 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
   function go(path: string) { setQuery(""); setResults([]); setCalendarAnchor(null); navigate(path); }
 
   function handleSearchKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Enter" && results[0]) go(results[0].path);
+    if (event.key === "Enter" && visibleResults[0]) go(visibleResults[0].path);
     if (event.key === "Escape") { setQuery(""); setResults([]); searchInputRef.current?.blur(); }
   }
 
   return (
     <Box component="header" sx={{ position: "relative", zIndex: (theme) => theme.zIndex.appBar, minWidth: 0 }}>
-      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) auto" }, alignItems: "center", gap: { xs: 1, md: 2 } }}>
-        <Box ref={searchContainerRef} sx={{ position: "relative", width: "100%", maxWidth: 740, minWidth: 0 }}>
+      <Box sx={{ display: "grid", gridTemplateColumns: compact ? "auto" : { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) auto" }, alignItems: "center", gap: { xs: 1, md: 2 } }}>
+        {!compact && <Box ref={searchContainerRef} sx={{ position: "relative", width: "100%", maxWidth: 740, minWidth: 0 }}>
           <TextField id="global-search" inputRef={searchInputRef} fullWidth size="small" value={query}
-            onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Buscar no Hub por cliente, ticket, tarefa ou rotina"
+            onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} placeholder="Buscar cliente, ticket, tarefa, problema conhecido ou rotina"
             slotProps={{
               htmlInput: { "aria-label": "Busca global do Hub" },
               input: {
@@ -359,31 +384,47 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
             }} data-accessibility-patched="global-search" />
           {query.trim().length >= 2 && (
             <Paper elevation={8} sx={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, maxHeight: "min(430px, 60dvh)", overflowY: "auto", border: "1px solid", borderColor: "divider", zIndex: 20 }}>
-              {results.length ? <List dense disablePadding>{results.map((item) => {
+              {groups.length > 1 && <Stack direction="row" role="group" aria-label="Filtrar resultados da busca"
+                sx={{ gap: .7, p: 1.25, flexWrap: "wrap", position: "sticky", top: 0, zIndex: 1, bgcolor: "background.paper", borderBottom: "1px solid", borderColor: "divider" }}>
+                {["Todos", ...groups].map(group => <Chip key={group} size="small" label={group}
+                  aria-pressed={filter === group} onClick={e => {
+                    setFilter(group);
+                    e.currentTarget.closest(".MuiPaper-root")?.scrollTo(0, 0);
+                  }} color={filter === group ? "primary" : "default"} variant={filter === group ? "filled" : "outlined"} />)}
+              </Stack>}
+              {results.length ? <List dense disablePadding>{visibleResults.map((item) => {
+                const group = resultGroup(item);
+                const accent = group === "Atendimentos" ? "info.main" : group === "Evoluções" ? "success.main"
+                  : group === "Problemas conhecidos" ? "warning.main" : "text.secondary";
                 const details = item.details ? [
                   item.details.openedAt && `Aberto ${new Date(item.details.openedAt).toLocaleDateString("pt-BR")}`,
                   item.details.owner && `Resp. ${item.details.owner}`,
                   item.details.taskNumber && `Task #${item.details.taskNumber}${item.details.taskState ? ` · ${item.details.taskState}` : ""}`,
                   item.details.deliveredVersion && `Versão entregue ${item.details.deliveredVersion}`,
                 ].filter(Boolean).join(" · ") : "";
-                return <ListItemButton key={item.id} onClick={() => go(item.path)} sx={{ py: .7, gap: 1, alignItems: "flex-start", flexDirection: { xs: "column", sm: "row" } }}>
-                  <Box sx={{ minWidth: { sm: 78 }, pt: .15 }}><Typography variant="caption" color="text.secondary" sx={{ fontWeight: 750 }}>{item.type}</Typography></Box>
+                return <ListItemButton key={item.id} onClick={() => go(item.path)} sx={{ py: .85, gap: 1, alignItems: "flex-start", borderBottom: "1px solid", borderColor: "divider", "&:last-child": { borderBottom: 0 }, flexDirection: { xs: "column", sm: "row" } }}>
+                  <Box sx={{ width: { sm: 110 }, flexShrink: 0, pt: .15, display: "flex", gap: .8, alignItems: "flex-start" }}>
+                    <Box aria-hidden sx={{ width: 7, height: 7, mt: .6, borderRadius: "50%", flexShrink: 0, bgcolor: accent }} />
+                    <Typography variant="caption" sx={{ fontWeight: 750, lineHeight: 1.4 }}>
+                      {item.type === "Ticket" ? "Atendimento" : item.type}
+                    </Typography>
+                  </Box>
                   <ListItemText
                     primary={item.title}
-                    secondary={<Box sx={{ minWidth: 0 }}>
+                    secondary={<Box component="span" sx={{ minWidth: 0, display: "block" }}>
                       <Typography component="span" variant="caption" noWrap sx={{ display: "block", fontSize: ".7rem", color: "text.secondary" }}>{item.subtitle}</Typography>
                       {details && <Typography component="span" variant="caption" noWrap title={details} sx={{ display: "block", fontSize: ".66rem", lineHeight: 1.3, color: "text.secondary", opacity: .82 }}>{details}</Typography>}
                     </Box>}
                     sx={{ m: 0, minWidth: 0, width: "100%" }}
-                    slotProps={{ primary: { sx: { fontSize: ".82rem", fontWeight: 700, overflowWrap: "anywhere" } } }}
+                    slotProps={{ primary: { title: item.title, sx: { fontSize: ".82rem", fontWeight: 700, overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" } } }}
                   />
                 </ListItemButton>;
               })}</List> : !searching && <Typography variant="body2" color={searchError ? "error" : "text.secondary"} sx={{ p: 2 }}>{searchError || "Nenhum resultado encontrado."}</Typography>}
             </Paper>
           )}
-        </Box>
+        </Box>}
         <Box role="group" aria-label="Ações do Hub" sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: { xs: .5, sm: .75 }, minWidth: 0 }}>
-          <WorkspaceShortcuts />
+          {!compact && <WorkspaceShortcuts />}
           <DesktopFullscreenButton />
           <TopBarActionButton
             title={mode === "dark" ? "Usar modo claro" : "Usar modo escuro"}
@@ -443,7 +484,7 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
             </Stack>
             {weatherError && <Alert severity="warning" sx={{ mt: .8, py: 0, "& .MuiAlert-message": { py: .6, fontSize: ".72rem" } }}>{weatherError}</Alert>}
             {weatherLoading && <Stack direction="row" spacing={.8} sx={{ alignItems: "center", mt: .9 }}><CircularProgress size={16} /><Typography variant="caption" color="text.secondary">Carregando previsão...</Typography></Stack>}
-            {!weatherLoading && calendarWeather && !calendarWeather.configured && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .7 }}>Previsão desativada. Um administrador pode configurar a chave do clima em Configurações → Dados.</Typography>}
+            {!weatherLoading && calendarWeather && !calendarWeather.configured && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .7 }}>Previsão indisponível neste servidor.</Typography>}
             {!weatherLoading && calendarWeather?.configured && !calendarWeather.city && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .7 }}>Informe uma cidade para consultar os próximos 3 dias.</Typography>}
             {!weatherLoading && calendarWeather?.days.length ? <>
               <Typography variant="caption" sx={{ display: "block", mt: .8, fontWeight: 800 }}>Previsão para os próximos 3 dias</Typography>
@@ -455,18 +496,23 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
                   </Stack>
                   <Typography variant="caption" sx={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={day.condition}>{day.condition}</Typography>
                   <Typography variant="body2" sx={{ fontWeight: 850, mt: .25 }}>{Math.round(day.minC)}° / {Math.round(day.maxC)}°</Typography>
-                  <Typography variant="caption" color="text.secondary">Chuva {Math.round(day.chanceOfRain)}%</Typography>
+                  {day.chanceOfRain!=null && <Typography variant="caption" color="text.secondary">Chuva {Math.round(day.chanceOfRain)}%</Typography>}
                 </Box>)}
               </Stack>
               <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .55 }}>
-                <a href="https://www.weatherapi.com/" target="_blank" rel="noreferrer" style={{ color: "inherit" }}>WeatherAPI.com</a> · Previsão probabilística e informativa; pode divergir do local e horário.
+                {calendarWeather.provider==="INMET"?<a href="https://previsao.inmet.gov.br/" target="_blank" rel="noreferrer" style={{color:"inherit"}}>INMET</a>:<a href="https://www.weatherapi.com/" target="_blank" rel="noreferrer" style={{ color: "inherit" }}>WeatherAPI.com</a>} · A previsão pode variar conforme o local e o horário.
               </Typography>
               <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: .45, lineHeight: 1.35 }}>
                 Não use como única base para decisões de segurança, aviação, navegação ou emergências; consulte fontes oficiais.
               </Typography>
             </> : null}
           </Paper>
-          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: .25 }}>{["D","S","T","Q","Q","S","S"].map((label, index) => <Typography key={`${label}-${index}`} variant="caption" sx={{ textAlign: "center", fontWeight: 800, color: "text.secondary" }}>{label}</Typography>)}{days.map((day) => { const key = dateKey(day); const count = events.filter((item) => dateKey(new Date(item.date)) === key).length; const holiday = holidays.some((item) => holidayDateKey(item.date) === key); const weather = weatherByDate.get(key); const inMonth = day.getMonth() === month.getMonth(); return <Box component="button" key={key} onClick={() => setSelectedDate(key)} aria-label={`${day.toLocaleDateString("pt-BR", { dateStyle: "full" })}${weather ? `, ${weather.condition}, ${Math.round(weather.minC)} a ${Math.round(weather.maxC)} graus, chuva ${Math.round(weather.chanceOfRain)} por cento` : ""}`} title={weather ? `${weather.condition} · ${Math.round(weather.minC)}°/${Math.round(weather.maxC)}° · chuva ${Math.round(weather.chanceOfRain)}%` : undefined} sx={{ appearance: "none", border: "1px solid", borderColor: key === selectedDate ? aliareColors.green : "transparent", borderRadius: 1, minHeight: 42, bgcolor: key === selectedDate ? "rgba(24,199,122,.10)" : "transparent", color: inMonth ? "text.primary" : "text.disabled", cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", p: .1 }}><Typography variant="caption" sx={{ fontWeight: 700, lineHeight: 1 }}>{day.getDate()}</Typography>{weather?.iconUrl && <Box component="img" src={weather.iconUrl} alt="" aria-hidden="true" sx={{ width: 19, height: 19, display: "block", my: -.15 }} />}{!weather?.iconUrl && <Box sx={{ height: 16 }} />}{count > 0 && <Box sx={{ position: "absolute", bottom: 2, left: "50%", transform: "translateX(-50%)", width: 5, height: 5, borderRadius: "50%", bgcolor: aliareColors.green }} />}{holiday && <Box sx={{ position: "absolute", top: 2, right: 2, width: 4, height: 4, borderRadius: "50%", bgcolor: "warning.main" }} />}</Box>; })}</Box>
+          {events.some(e=>e.risk) && <Box sx={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:.5,my:1.25}}>
+            {Object.entries(legend).map(([key,label])=><Stack key={key} direction="row" sx={{gap:.6,alignItems:"center"}}>
+              <Box sx={{width:8,height:8,borderRadius:"50%",bgcolor:deliveryColors[key]}}/><Typography variant="caption">{label}</Typography>
+            </Stack>)}
+          </Box>}
+          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: .25 }}>{["D","S","T","Q","Q","S","S"].map((label, index) => <Typography key={`${label}-${index}`} variant="caption" sx={{ textAlign: "center", fontWeight: 800, color: "text.secondary" }}>{label}</Typography>)}{days.map((day) => { const key = dateKey(day); const entries = events.filter((item) => eventDay(item) === key); const dots=[...new Set(entries.flatMap(item=>item.risk?[eventColor(item),deliveryColors[item.risk]]:["text.disabled"]))]; const holiday = holidays.some((item) => holidayDateKey(item.date) === key); const weather = weatherByDate.get(key); const inMonth = day.getMonth() === month.getMonth(); return <Box component="button" key={key} onClick={() => setSelectedDate(key)} aria-label={`${day.toLocaleDateString("pt-BR", { dateStyle: "full" })}${weather ? `, ${weather.condition}, ${Math.round(weather.minC)} a ${Math.round(weather.maxC)} graus` : ""}`} title={weather ? `${weather.condition} · ${Math.round(weather.minC)}°/${Math.round(weather.maxC)}°` : undefined} sx={{ appearance: "none", border: "1px solid", borderColor: key === selectedDate ? aliareColors.green : "transparent", borderRadius: 1, minHeight: 42, bgcolor: key === selectedDate ? "rgba(24,199,122,.10)" : "transparent", color: inMonth ? "text.primary" : "text.disabled", cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", p: .1 }}><Typography variant="caption" sx={{ fontWeight: 700, lineHeight: 1 }}>{day.getDate()}</Typography>{weather?.iconUrl && <Box component="img" src={weather.iconUrl} alt="" aria-hidden="true" sx={{ width: 19, height: 19, display: "block", my: -.15 }} />}{!weather?.iconUrl && <Box sx={{ height: 16 }} />}<Stack direction="row" sx={{position:"absolute",bottom:2,gap:"2px"}}>{dots.map(color=><Box key={color} sx={{width:4,height:4,borderRadius:"50%",bgcolor:color}}/>)}</Stack>{holiday && <Box sx={{ position: "absolute", top: 2, right: 2, width: 4, height: 4, borderRadius: "50%", bgcolor: "warning.main" }} />}</Box>; })}</Box>
           <Box sx={{ mt: 1, pt: 1, borderTop: "1px solid", borderColor: "divider" }}>
             <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", gap: 1 }}>
               <Box sx={{ minWidth: 0 }}>
@@ -474,7 +520,7 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
                 {selectedHoliday && <Typography variant="caption" sx={{ color: "warning.dark", fontWeight: 750 }}>Feriado: {selectedHoliday.name}</Typography>}
                 {selectedWeather && <Stack direction="row" spacing={.35} sx={{ alignItems: "center", mt: .2 }}>
                   {selectedWeather.iconUrl && <Box component="img" src={selectedWeather.iconUrl} alt={selectedWeather.condition} sx={{ width: 28, height: 28 }} />}
-                  <Typography variant="caption" color="text.secondary">{selectedWeather.condition} · {Math.round(selectedWeather.minC)}° / {Math.round(selectedWeather.maxC)}° · chuva {Math.round(selectedWeather.chanceOfRain)}%</Typography>
+                  <Typography variant="caption" color="text.secondary">{selectedWeather.condition} · {Math.round(selectedWeather.minC)}° / {Math.round(selectedWeather.maxC)}°{selectedWeather.chanceOfRain!=null && " · chuva "+Math.round(selectedWeather.chanceOfRain)+"%"}</Typography>
                 </Stack>}
               </Box>
               <Button size="small" variant="contained" startIcon={<AddOutlined />} onClick={() => openCreateMeeting(selectedDate)} sx={{ whiteSpace: "nowrap", textTransform: "none" }}>Reunião</Button>
@@ -483,11 +529,11 @@ export function GlobalTopBar({ controlsRef }: { controlsRef: Ref<HTMLDivElement>
               {selectedEvents.map((item) => item.kind === "meeting" && item.meeting
                 ? <ListItemButton key={item.id} onClick={() => openMeeting(item.meeting!)} sx={{ px: .7, py: .65, borderRadius: 1.4, mb: .3, border: "1px solid", borderColor: "rgba(24,199,122,.18)", bgcolor: (theme) => theme.palette.mode === "dark" ? "rgba(24,199,122,.035)" : "rgba(24,199,122,.025)" }}>
                     <Box sx={{ width: 30, height: 30, mr: .8, borderRadius: 1.3, display: "grid", placeItems: "center", bgcolor: "rgba(24,199,122,.10)", color: "primary.main", flexShrink: 0 }}><VideoCallOutlined sx={{ fontSize: 18 }} /></Box>
-                    <ListItemText primary={item.title} secondary={item.subtitle} slotProps={{ primary: { sx: { fontSize: ".76rem", fontWeight: 800 } }, secondary: { noWrap: true, sx: { fontSize: ".66rem" } } }} />
+                    <ListItemText primary={item.title} secondary={item.subtitle} slotProps={{ primary: { sx: { fontSize: ".76rem", fontWeight: 800 } }, secondary: { noWrap: !item.risk, sx: { fontSize: ".74rem" } } }} />
                     <Chip size="small" label="Reunião" color="success" variant="outlined" sx={{ height: 20, fontSize: ".62rem" }} />
                   </ListItemButton>
-                : <ListItemButton key={item.id} onClick={() => go(item.path)} sx={{ px: .5, borderRadius: 1 }}>
-                    <ListItemText primary={item.title} secondary={item.subtitle} slotProps={{ primary: { sx: { fontSize: ".76rem", fontWeight: 700 } }, secondary: { noWrap: true, sx: { fontSize: ".66rem" } } }} />
+                : <ListItemButton key={item.id} onClick={() => go(item.path)} sx={{ px: 1, mb:.5, borderRadius: 1, borderLeft:item.risk?4:0,borderColor:eventColor(item),bgcolor:item.risk?"action.hover":undefined }}>
+                    <ListItemText primary={item.title} secondary={item.subtitle} slotProps={{ primary: { sx: { fontSize: ".76rem", fontWeight: 700 } }, secondary: { noWrap: !item.risk, sx: { fontSize: ".74rem" } } }} />
                   </ListItemButton>
               )}
               {!selectedEvents.length && <Typography variant="body2" color="text.secondary" sx={{ py: 1.5 }}>Nenhum evento nesta data. Você pode agendar uma reunião.</Typography>}

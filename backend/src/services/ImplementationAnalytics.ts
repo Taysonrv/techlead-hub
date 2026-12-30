@@ -1,3 +1,4 @@
+import { deliveryScope } from "../domain/AzureDelivery";
 import { prisma } from "../database/prisma";
 import { AZURE_PRODUCTIVITY_TYPES } from "../domain/AzureProductivityRules";
 import { deliveryVersions } from "../domain/AzureDeliveryVersion";
@@ -55,7 +56,7 @@ export function analyticsData(data:Awaited<ReturnType<typeof loadProjectRecords>
     const item = items.get(id)!;
     return {
       id, client, linked, title:own?item.title:"Andamento pelo atendimento vinculado", state:item.state,
-      workItemType:item.workItemType, deliveredVersion:item.deliveredVersion, createdAt:item.azureCreatedAt!,
+      workItemType:item.workItemType, deliveryScope:deliveryScope(item), deliveredVersion:item.deliveredVersion, createdAt:item.azureCreatedAt!,
       assignedToName:item.assignedToName, createdByName:own?item.createdByName:null, azureChangedAt:item.azureChangedAt,
       azureClosedAt:item.azureClosedAt, stateChangedAt:item.stateChangedAt, module:own?item.module:null, process:own?item.process:null,
       tags:own?item.tags:null, criticality:own?item.criticality:null, prioritized:own?item.prioritized:null, blockedProcess:false,
@@ -158,7 +159,7 @@ export async function clientSnapshot(data:Analytics) {
     const task=links.get(JSON.stringify([t.client,t.taskNumber]));
     return {...t,surveyResponses,satisfactionScore:survey?.value??null,satisfactionDate:survey?.responseDate??null,
       azureWorkItem:task ? {
-        id:task.id,title:task.title,state:task.state,workItemType:task.workItemType,assignedToName:task.assignedToName,
+        id:task.id,title:task.title,state:task.state,workItemType:task.workItemType,deliveryScope:task.deliveryScope,assignedToName:task.assignedToName,
         criticality:task.criticality,deliveredVersion:task.deliveredVersion,prioritized:task.prioritized,
         blockedProcess:task.blockedProcess,azureChangedAt:task.azureChangedAt,azureClosedAt:task.azureClosedAt,stateChangedAt:task.stateChangedAt,
       }:null};

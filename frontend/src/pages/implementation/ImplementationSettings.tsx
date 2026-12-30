@@ -1,3 +1,4 @@
+import { ImplementationTeams } from "./ImplementationTeams";
 import { useEffect, useState } from "react";
 import { Alert, Autocomplete, Box, Button, Checkbox, Chip, FormControlLabel, LinearProgress, Paper, Stack, Switch, TextField, Typography } from "@mui/material";
 import { NotificationsOutlined, GroupsOutlined, TuneOutlined, SaveOutlined } from "@mui/icons-material";
@@ -10,7 +11,8 @@ import type { Rules } from "./monitoring";
 
 const limits: Record<keyof Rules,string> = {
   idleHours: "Sem movimento (h)", slaHours: "Antecedência do SLA (h)", criticalDays: "Virada crítica (dias)",
-  warningDays: "Atenção à virada (dias)", staleMinutes: "Defasagem da fonte (min)",
+  impactWeight:"Peso por crítico ou bloqueio", deadlineWeight:"Peso por atraso", dependencyWeight:"Peso por dependência",
+  criticalScore:"Pontos para risco crítico", warningDays: "Atenção à virada (dias)", staleMinutes: "Defasagem da fonte (min)",
 };
 
 const topicsLabels = {
@@ -131,8 +133,9 @@ function SettingsForm({data,success,reload}: {data:SettingsData; success:boolean
         </> : <Typography variant="body2" color="text.secondary">Ao reativar, a Central retoma os avisos a partir daquele momento e mantém o destinatário salvo.</Typography>}
       </Stack>
     </ExecutiveSection>
+    <ImplementationTeams />
     <ExecutiveSection compact title="Critérios de acompanhamento" icon={<TuneOutlined/>}
-      subtitle="Os limites valem para toda a carteira. A virada também gera lembretes a 15, 7, 3 e 1 dia da previsão e no próprio dia.">
+      subtitle="A pontuação soma os pesos de cada ocorrência. Fase bloqueada, virada atrasada ou na janela crítica com pendências continuam críticas independentemente dos pesos.">
       <Box sx={{display:"flex",flexWrap:"wrap",gap:1.5,pt:1}}>
         {ruleKeys.map(k=><TextField key={k} sx={{flex:"1 1 182px",minWidth:0}} label={limits[k]} size="small" type="number" value={rules[k] || ""}
           slotProps={{htmlInput:{min:1,max:max(k)}}} error={invalidRule(k)}
@@ -158,7 +161,7 @@ function SettingsForm({data,success,reload}: {data:SettingsData; success:boolean
               } catch (ex) { setError(ex instanceof Error ? ex.message : "Confira o arquivo da equipe."); }
             }} />
           </Button></Box>
-          <Typography variant="caption" color="text.secondary">Use o nome exato do Movidesk para identificar a participação nos indicadores. Os vínculos de acesso ficam em Projetos.</Typography>
+          <Typography variant="caption" color="text.secondary">A autoria usa o e-mail cadastrado e os nomes do consultor no Hub e no Movidesk. Se não houver e-mail, informe o nome exato usado no Movidesk. As permissões ficam em Projetos.</Typography>
           {!!roster?.length && <>
             <Box sx={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,310px),1fr))",gap:2,rowGap:2.25}}>
             {roster.map((r,i)=>[r.email,r.owner,r.name,r.client].join(" ").toLowerCase().includes(search.trim().toLowerCase()) &&

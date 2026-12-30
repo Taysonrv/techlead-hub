@@ -593,7 +593,8 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
   const analysisMenu = useMemo<MenuItemData[]>(
     () => [
       ...(canAccess("dashboard") ? [{ label: "Dashboard Executivo", path: "/visao-operacional", icon: <HomeOutlined fontSize="small" /> },
-        { label: "Resultados da Equipe", path: "/visao-operacional/resultados-equipe", icon: <AssessmentOutlined fontSize="small" /> }] : []),
+      ] : []),
+      ...(canAccess("management") ? [{ label: "Resultados da Equipe", path: "/visao-operacional/resultados-equipe", icon: <AssessmentOutlined fontSize="small" /> }] : []),
       ...(canAccess("analysts") ? [{ label: "Analistas", path: "/analistas", icon: <GroupsOutlined fontSize="small" /> }] : []),
       ...(canAccess("clients") ? [{ label: "Clientes", path: "/clientes", icon: <BusinessOutlined fontSize="small" /> }] : []),
       ...(canAccess("performance") ? [{ label: "Desempenho & SLA", path: "/visao-operacional/desempenho", icon: <SpeedOutlined fontSize="small" /> }] : []),
@@ -619,7 +620,7 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
   const managementMenu = useMemo<MenuItemData[]>(
     () => [
       ...(canAccess("implementation") ? [{ label: "Central de Implantação", path: "/implantacao", icon: <GroupsOutlined fontSize="small" /> }] : []),
-      ...(canAccess("dashboard") ? [
+      ...(canAccess("management") ? [
         { label: "Gestão & Inteligência", path: "/gestao-inteligencia", icon: <PsychologyOutlined fontSize="small" /> },
         { label: "Inteligência Operacional", path: "/gestao-inteligencia/inteligencia", icon: <InsightsOutlined fontSize="small" /> },
       ] : []),

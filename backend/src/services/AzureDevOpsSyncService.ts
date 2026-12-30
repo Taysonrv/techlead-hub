@@ -1,3 +1,4 @@
+import { syncKnownProblems } from "./KnownProblemSync";
 import { publishChanges } from "../jobs/ImplementationLive";
 import { randomUUID } from "node:crypto";
 
@@ -129,6 +130,7 @@ type ExistingWorkItem = {
   assignedToName: string | null;
   prioritized: boolean | null;
   blockedProcess: boolean | null;
+  iterationPath: string | null;
   registeredVersion: string | null;
   deliveredVersion: string | null;
   createdByName: string | null;
@@ -877,6 +879,7 @@ export class AzureDevOpsSyncService {
                   assignedToName: true,
                   prioritized: true,
                   blockedProcess: true,
+                  iterationPath: true,
                   registeredVersion: true,
                   deliveredVersion: true,
                   createdByName: true,
@@ -1036,6 +1039,7 @@ export class AzureDevOpsSyncService {
             assignedToName: true,
             prioritized: true,
             blockedProcess: true,
+            iterationPath: true,
             registeredVersion: true,
             deliveredVersion: true,
             createdByName: true,
@@ -1110,6 +1114,7 @@ export class AzureDevOpsSyncService {
       ["assignedToName", existing.assignedToName, mapped.assignedToName],
       ["prioritized", existing.prioritized, mapped.prioritized],
       ["blockedProcess", existing.blockedProcess, mapped.blockedProcess],
+      ["iterationPath", existing.iterationPath, mapped.iterationPath],
       ["registeredVersion", existing.registeredVersion, mapped.registeredVersion],
       ["deliveredVersion", existing.deliveredVersion, mapped.deliveredVersion],
       ["movideskTicket", existing.movideskTicket, mapped.movideskTicket],
@@ -1328,6 +1333,12 @@ export class AzureDevOpsSyncService {
         },
       });
 
+    if (input.insertedItems || input.updatedItems) {
+      // Uma falha na projeção não invalida a importação do Azure já concluída.
+      await syncKnownProblems(input.runId).catch(error=>{
+        console.warn("[known-problems] Atualização pendente.",error instanceof Error?error.name:"erro");
+      });
+    }
     publishChanges();
     return {
       runId:
@@ -1415,6 +1426,7 @@ export class AzureDevOpsSyncService {
       return false;
     }
 
+    if ((existing.iterationPath ?? null) !== (mapped.iterationPath ?? null)) return false;
     if (existing.createdByName !== mapped.createdByName || existing.movideskTicket !== mapped.movideskTicket) return false;
 
     const mappedRegisteredVersion =

@@ -294,3 +294,45 @@ test("Clientes e Relatórios iniciam em Implantação para a líder e respeitam 
   assert.equal(analysisPortfolio({role:"COORDENADOR"},"implantacao").endpoint,"/implementation/analytics/implementation");
   assert.equal(canConfigureImplementation({role:"COORDENADOR",permissions:["implementation-consultant"]}),false);
 });
+
+test("ano inteiro preserva aberturas resolvidas e separa SIAGRI sem vínculo por consultor e período",async()=>{
+  const {pendingByConsultant}=await import("../src/pages/implementation/portfolio.ts");
+  const year={...filters,from:"2026-01-01",to:"2026-12-31",includePrevious:false};
+  const input={...data,tickets:[
+    {...base,id:1,created:"2026-01-01",completed:"2026-01-02",creators:[1],open:false},
+    {...base,id:2,created:"2026-12-31",creators:[1],open:true},
+    {...base,id:3,created:"2026-05-05",creators:[],assigned:[1],open:true}
+  ],pendingSIAGRI:[{id:4,author:1,date:"2026-04-11"},{id:5,author:2,date:"2026-07-11"},{id:6,author:1,date:"2025-12-31"}]};
+  const scope={...year,creator:1};
+  assert.deepEqual(selectPortfolio(input,scope,1).opened.map(row=>row.id),[1,2]);
+  assert.deepEqual([...pendingByConsultant(input,scope)],[[1,[4]]]);
+  assert.equal(pendingByConsultant(input,{...year,client:"CAMP"}).size,0);
+  assert.equal(pendingByConsultant(input,{...year,phase:"production"}).size,0);
+});
+
+test("painel retorna ao ticket ou à tarefa já aberta sem criar ciclos entre vínculos", async () => {
+  const {followLink,recordKey} = await import("../src/pages/implementation/portfolio.ts");
+  const ticket = {...base, id:11,subject:"Teste"};
+  const task = {...base,id:11,title:"Tarefa"};
+  const other = {...ticket,id:12};
+  const first = [recordKey(ticket)];
+  const pair = followLink(first, task);
+  assert.deepEqual(pair,[recordKey(ticket),recordKey(task)]);
+  assert.deepEqual(followLink(pair,ticket),first);
+  const nested = followLink(pair,other);
+  assert.deepEqual(nested.slice(0,-1),pair);
+  assert.deepEqual(followLink(nested,task),pair);
+  assert.equal(followLink(pair,{...ticket,phase:"production"}).length,3);
+  assert.equal(followLink(pair,{...ticket,client:"Outro"}).length,3);
+});
+
+test("SLA da prévia usa horário de Brasília e não marca tarefas inativas como vencidas", async () => {
+  const {taskDeadline} = await import("../src/pages/implementation/taskDates.ts");
+  const now = new Date("2027-01-01T01:00:00Z");
+  assert.equal(taskDeadline("2027-01-01T00:30:00Z",true,now).risk,"Vencido");
+  assert.equal(taskDeadline("2027-01-01T00:30:00Z",false,now).risk,null);
+  assert.equal(taskDeadline("2027-01-01T02:00:00Z",true,now).risk,"Vence hoje");
+  assert.equal(taskDeadline("2027-01-01T04:00:00Z",true,now).risk,"Até 2 dias");
+  assert.equal(taskDeadline("2027-01-04T04:00:00Z",true,now).risk,"No prazo");
+  assert.deepEqual(taskDeadline(null,true,now),{time:"Não informado",risk:null});
+});

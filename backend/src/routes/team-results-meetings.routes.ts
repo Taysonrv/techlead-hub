@@ -5,7 +5,7 @@ import { prisma } from "../database/prisma";
 import { scopedAzureWhere } from "../domain/OperationalScope";
 
 export const teamResultsMeetingRoutes = Router();
-teamResultsMeetingRoutes.use(requirePermission("dashboard"));
+teamResultsMeetingRoutes.use(requirePermission("management"));
 const text = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const isoDate = (value: unknown) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;

@@ -1,3 +1,4 @@
+import { isEvolution } from "../domain/AzureDelivery";
 import { Prisma } from "@prisma/client";
 
 /**
@@ -451,7 +452,7 @@ export function mapAzureWorkItem(
       fields[AZURE_WORK_ITEM_FIELDS.rdmNumber],
     ),
 
-    slaLimit: dateValue(
+    slaLimit: isEvolution(workItemType) ? null : dateValue(
       fields[AZURE_WORK_ITEM_FIELDS.slaLimit],
     ),
 

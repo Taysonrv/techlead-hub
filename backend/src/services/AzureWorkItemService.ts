@@ -1,3 +1,4 @@
+import { withDeliveryScope } from "../domain/AzureDelivery";
 import {
   type PortfolioSelection, azureOperationalScope, resolveSimerClient, resolveSupportCreator, scopedAzureWhere, scopedTicketWhere,
   PRODUCTION_CLIENTS, SIMER_CLIENT_SCOPE_NAMES, supportCreatorNames,
@@ -163,7 +164,7 @@ export class AzureWorkItemService {
       totalPages,
       hasPreviousPage: page > 1,
       hasNextPage: page < totalPages,
-      items,
+      items: items.map(withDeliveryScope),
     };
   }
 
@@ -319,7 +320,7 @@ export class AzureWorkItemService {
     `;
 
     return {
-      ...workItem,
+      ...withDeliveryScope(workItem),
 
       descriptionText:
         this.htmlToPlainText(
@@ -2399,6 +2400,7 @@ export class AzureWorkItemService {
                 "insensitive",
             },
           },
+          { iterationPath: { contains: search, mode: "insensitive" } },
           {
             deliveredVersion: {
               contains:

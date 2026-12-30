@@ -1,3 +1,4 @@
+import { HubToast } from "../components/HubToast";
 import { HubCardHeader } from "../components/HubCardHeader";
 import { separateProtocol } from "../utils/drilldownRows";
 import { brasiliaDateKey as formatDateForApi } from "../utils/coordinationPeriod";
@@ -24,7 +25,6 @@ import {
   InputLabel,
   MenuItem,
   Select,
-  Snackbar,
   Stack,
   TableCell,
   TablePagination,
@@ -4425,14 +4425,7 @@ export function Analysts() {
         </Box>
       </DetailDrawer>
 
-      <Snackbar
-        open={Boolean(copyMessage)}
-        autoHideDuration={2200}
-        onClose={() =>
-          setCopyMessage("")
-        }
-        message={copyMessage}
-      />
+      <HubToast message={copyMessage} onClose={() => setCopyMessage("")} />
     </>
   );
 }
