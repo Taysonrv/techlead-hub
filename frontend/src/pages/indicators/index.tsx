@@ -1,97 +1,48 @@
-import { useEffect, useMemo, useState, useRef } from "react";
-import {
-  Alert,
-  Button,
-  Dialog,
-  Menu,
-  MenuItem,
-  Checkbox,
-  Tooltip,
-  useTheme,
-  LinearProgress,
-} from "@mui/material";
+import { lazy, Suspense, useEffect, useMemo, useState, useRef } from "react";
+import { Alert, Button, Dialog, Tooltip, useTheme, LinearProgress } from "@mui/material";
 import {
   CloseRounded,
-  ExpandMoreRounded,
+  ChevronLeftRounded,
+  ChevronRightRounded,
   InfoOutlined,
   RefreshRounded,
   DateRangeRounded,
-  FilterAltOffRounded,
-  QueryStatsRounded,
   ScheduleRounded,
 } from "@mui/icons-material";
 import { api } from "../../services/api";
-import {
-  initial,
-  interval,
-  date,
-  label,
-  measures,
-  periods,
-  type Filters,
-  type Feed,
-  type Period,
-  type Step,
-} from "./model";
+import { initial, interval, date, label, measures, type Filters, type Feed, type Step } from "./model";
 import { Scope, metric, type Selection, type Card } from "./presentation";
 import { Panel } from "./Panels";
 import { Details } from "./Details";
 import "./indicators.css";
+import { HoverHint } from "./HoverHint";
 
-function Multiple({
-  name,
-  options,
-  selected,
-  change,
-}: {
-  name: string;
-  options: string[];
-  selected: string[];
-  change: (v: string[]) => void;
-}) {
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  return (
-    <>
-      <button
-        className="si-multi"
-        onClick={(e) => setAnchor(e.currentTarget)}
-        aria-haspopup="menu"
-        aria-expanded={!!anchor}
-      >
-        {name}
-        <b title={selected.join(", ")}>
-          {selected.length === 1
-            ? selected[0]
-            : selected.length
-              ? selected.length + " selecionados"
-              : name === "Equipe"
-                ? "Todas"
-                : "Todos"}
-        </b>
-        <ExpandMoreRounded fontSize="inherit" />
-      </button>
-      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-        {["", ...options].map((v) => (
-          <MenuItem
-            dense
-            key={v}
-            onClick={() =>
-              change(!v ? [] : selected.includes(v) ? selected.filter((x) => x !== v) : [...selected, v])
-            }
-          >
-            <Checkbox size="small" checked={v ? selected.includes(v) : !selected.length} />
-            {v || "Todas as opções"}
-          </MenuItem>
-        ))}
-      </Menu>
-    </>
-  );
-}
+import { FilterFields } from "./FilterFields";
+import { indicatorOptions } from "./filterOptions";
+const Operations = lazy(() => import("./Operations"));
+const sections = [
+  ["", "Indicadores"],
+  ["operacao", "Operação"],
+  ["qualidade", "Qualidade"],
+  ["equipe", "Equipe"],
+  ["carteira", "Carteira"],
+  ["entregas", "Entregas"],
+] as const;
 const volume: Card[] = ["open", "done", "back", "flow", "customers", "categories", "agents"];
 const quality: Card[] = ["sla", "resp", "ef", "csat"];
-function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
+function Dashboard({
+  feed,
+  reload,
+  filters,
+  setFilters,
+}: {
+  feed: Feed;
+  reload: () => void;
+  filters: Filters;
+  setFilters: (next: Filters) => void;
+}) {
   const dark = useTheme().palette.mode === "dark";
-  const [filters, setFilters] = useState<Filters>(initial);
+
   const [zoom, setZoom] = useState<Card | null>(null);
   const [selection, setSelection] = useState<Selection>();
   const [steps, setSteps] = useState<Partial<Record<Card, Step>>>({});
@@ -99,16 +50,14 @@ function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
   const table = useRef<HTMLDivElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const today = feed.position.slice(0, 10);
-  const options = useMemo(() => {
-    const tickets = feed.tickets.filter((t) => t.conta_indicador);
-    const unique = (v: string[]) =>
-      Array.from(new Set(v.filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
-    return {
-      cliente: unique(tickets.map((r) => r.cliente)),
-      equipe: unique(tickets.map((r) => r.equipe)),
-      responsavel: unique([...tickets.map((r) => r.responsavel), ...feed.apont_ticket.map((a) => a.pessoa)]),
-    };
-  }, [feed]);
+  const options = useMemo(() => indicatorOptions(feed), [feed]);
+  const cards = [...volume, ...quality];
+  const zoomIndex = zoom ? cards.indexOf(zoom) : -1;
+  function navigateCard(index: number) {
+    setSelection(undefined);
+    setZoom(cards[index]);
+    if (table.current?.parentElement) table.current.parentElement.scrollTop = 0;
+  }
   const { current, previous, vs } = useMemo(
     () => interval(today, filters, feed.holidays),
     [today, filters, feed],
@@ -127,51 +76,7 @@ function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
   };
   const band = (full: boolean) => (
     <div className="si-toolbar">
-      {!full && (
-        <strong>
-          <QueryStatsRounded fontSize="small" />
-          Indicadores
-        </strong>
-      )}
-      <label>
-        Período
-        <select value={filters.period} onChange={(e) => patch({ period: e.target.value as Period })}>
-          {Object.entries(periods).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </label>
-      {(filters.period === "dia"
-        ? (["dia"] as const)
-        : filters.period === "custom"
-          ? (["de", "ate"] as const)
-          : []
-      ).map((k) => (
-        <label key={k}>
-          {k === "dia" ? "Data" : k === "de" ? "De" : "Até"}
-          <input
-            type="date"
-            min="2025-01-01"
-            max={today}
-            value={filters[k] || (k === "ate" ? current.to : current.from)}
-            onChange={(e) => patch({ [k]: e.target.value })}
-          />
-        </label>
-      ))}
-      {(["cliente", "equipe", "responsavel"] as const).map((k, i) => (
-        <Multiple
-          key={k}
-          name={["Cliente", "Equipe", "Responsável"][i]}
-          options={options[k]}
-          selected={filters[k]}
-          change={(v) => patch({ [k]: v })}
-        />
-      ))}
-      <button className="si-clear" onClick={() => patch({ cliente: [], equipe: [], responsavel: [] })}>
-        <FilterAltOffRounded fontSize="inherit" /> Limpar filtros
-      </button>
+      <FilterFields {...{ filters, options, today, current, patch }} />
       <div className="si-period-info">
         <small>
           <DateRangeRounded fontSize="inherit" />
@@ -191,12 +96,35 @@ function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
                 </button>
               </Tooltip>
             )}
-            <button aria-label="Atualizar indicadores" title="Atualizar indicadores" onClick={reload}>
+            <button aria-label="Atualizar indicadores" data-hint="Atualizar indicadores" onClick={reload}>
               <RefreshRounded fontSize="small" />
             </button>
           </div>
         )}
       </div>
+      {full && (
+        <div className="si-pages">
+          <button
+            aria-label="Quadro anterior"
+            data-hint="Quadro anterior"
+            disabled={zoomIndex === 0}
+            onClick={() => navigateCard(zoomIndex - 1)}
+          >
+            <ChevronLeftRounded fontSize="small" />
+          </button>
+          <span aria-live="polite">
+            {zoomIndex + 1} / {cards.length}
+          </span>
+          <button
+            aria-label="Próximo quadro"
+            data-hint="Próximo quadro"
+            disabled={zoomIndex === cards.length - 1}
+            onClick={() => navigateCard(zoomIndex + 1)}
+          >
+            <ChevronRightRounded fontSize="small" />
+          </button>
+        </div>
+      )}
       {full && (
         <button className="si-close" aria-label="Fechar detalhamento" onClick={reset}>
           <CloseRounded />
@@ -245,6 +173,7 @@ function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
   return (
     <>
       <div className={style}>
+        <HoverHint />
         {band(false)}
         <h2>Volume e demanda</h2>
         <div className="si-main">{volume.map((c) => panel(c))}</div>
@@ -261,11 +190,14 @@ function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
       >
         {zoom && (
           <div className={style + " si-zoom " + (zoom === "back" ? "si-backpage" : "")}>
+            <HoverHint />
             {band(true)}
             {panel(zoom, true)}
             <div className="si-result" ref={table}>
               <Details
-                key={(selection?.kind ?? metric(zoom)) + (selection?.name ?? "")}
+                key={
+                  JSON.stringify(filters) + zoom + (selection?.kind ?? metric(zoom)) + (selection?.name ?? "")
+                }
                 s={s}
                 kind={selection?.kind ?? metric(zoom)}
                 selection={selection}
@@ -278,7 +210,16 @@ function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
     </>
   );
 }
-export default function Indicators() {
+export default function Indicators({
+  section,
+  onSection,
+}: { section?: string | null; onSection?: (value: string) => void } = {}) {
+  const active = Math.max(
+    0,
+    sections.findIndex(([key]) => key === section),
+  );
+  const [filters, setFilters] = useState<Filters>(() => (active ? { ...initial, period: "week" } : initial));
+  const nav = useRef<HTMLElement>(null);
   const [feed, setFeed] = useState<Feed | null>();
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState(0);
@@ -303,15 +244,43 @@ export default function Indicators() {
   }, [version]);
   return (
     <>
+      <nav ref={nav} className="si-nav" aria-label="Indicadores do Suporte">
+        {sections.map(([key, title], i) => (
+          <button
+            key={key}
+            aria-current={active === i ? "page" : undefined}
+            onClick={() => {
+              onSection?.(key);
+              nav.current?.closest("main")?.scrollTo({ top: 0 });
+            }}
+          >
+            {title}
+          </button>
+        ))}
+      </nav>
       {loading && <LinearProgress />}
-      {(failed || (!loading && !feed)) && (
-        <Alert severity="warning" action={<Button onClick={reload}>Tentar novamente</Button>}>
-          {failed
-            ? "Não foi possível carregar os indicadores."
-            : "Nenhuma sincronização do Movidesk encontrada."}
-        </Alert>
+      {active > 0 ? (
+        <Suspense fallback={<LinearProgress />}>
+          <Operations
+            feed={feed}
+            filters={filters}
+            setFilters={setFilters}
+            chapter={active - 1}
+            reload={reload}
+          />
+        </Suspense>
+      ) : (
+        <>
+          {(failed || (!loading && !feed)) && (
+            <Alert severity="warning" action={<Button onClick={reload}>Tentar novamente</Button>}>
+              {failed
+                ? "Não foi possível carregar os indicadores."
+                : "Nenhuma sincronização do Movidesk encontrada."}
+            </Alert>
+          )}
+          {feed && <Dashboard feed={feed} reload={reload} filters={filters} setFilters={setFilters} />}
+        </>
       )}
-      {feed && <Dashboard feed={feed} reload={reload} />}
     </>
   );
 }

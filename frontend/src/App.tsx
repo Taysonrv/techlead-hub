@@ -23,6 +23,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useSearchParams,
 } from "react-router-dom";
 
 import {
@@ -70,7 +71,21 @@ const ManagementIntelligence = lazy(() => import("./pages/ManagementIntelligence
 const AnalysisAssistant = lazy(() => import("./pages/AnalysisAssistant").then((module) => ({ default: module.AnalysisAssistant })));
 const OperationalOverview = lazy(() => import("./pages/OperationalOverview").then((module) => ({ default: module.OperationalOverview })));
 const SupportIndicators = lazy(() => import("./pages/indicators"));
-const TeamResults = lazy(() => import("./pages/TeamResults"));
+function IndicatorsRoute({ legacy = false }: { legacy?: boolean }) {
+  const [query, setQuery] = useSearchParams();
+  const { hash } = useLocation();
+  if (legacy) {
+    const params = new URLSearchParams(query);
+    params.set("secao", "operacao");
+    return <Navigate replace to={{ pathname: "/visao-operacional/indicadores", search: params.toString(), hash }} />;
+  }
+  return <SupportIndicators section={query.get("secao")} onSection={section => {
+    const next = new URLSearchParams(query);
+    if (section) next.set("secao", section);
+    else next.delete("secao");
+    setQuery(next, { replace: true });
+  }} />;
+}
 const OperationsHub = lazy(() => import("./pages/OperationsHub").then((module) => ({ default: module.OperationsHub })));
 const RiskPendingHub = lazy(() => import("./pages/RiskPendingHub").then((module) => ({ default: module.RiskPendingHub })));
 
@@ -134,7 +149,6 @@ function AuthenticatedLayout({
       "/implantacao": "Central de Implantação",
       "/analistas": "Analistas",
       "/visao-operacional/indicadores": "Indicadores do Suporte",
-      "/visao-operacional/resultados-equipe": "Resultados da Equipe",
       "/clientes": "Clientes",
       "/desempenho": "Desempenho",
       "/atencao": "Pontos de Atenção",
@@ -527,8 +541,8 @@ function HubRoutes() {
           <Route path="/inicio" element={<Navigate to="/visao-operacional" replace />} />
           <Route path="/analise-atendimento" element={<RoutineAccess permission="tickets"><AuthenticatedLayout><AnalysisAssistant /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/visao-operacional" element={<RoutineAccess permission="dashboard"><AuthenticatedLayout><OperationalOverview /></AuthenticatedLayout></RoutineAccess>} />
-          <Route path="/visao-operacional/indicadores" element={<RoutineAccess permission="management"><AuthenticatedLayout><SupportIndicators /></AuthenticatedLayout></RoutineAccess>} />
-          <Route path="/visao-operacional/resultados-equipe" element={<RoutineAccess permission="management"><AuthenticatedLayout><TeamResults /></AuthenticatedLayout></RoutineAccess>} />
+          <Route path="/visao-operacional/indicadores" element={<RoutineAccess permission="management"><AuthenticatedLayout><IndicatorsRoute /></AuthenticatedLayout></RoutineAccess>} />
+          <Route path="/visao-operacional/resultados-equipe" element={<RoutineAccess permission="management"><IndicatorsRoute legacy /></RoutineAccess>} />
           <Route path="/visao-operacional/desempenho" element={<RoutineAccess permission="performance"><AuthenticatedLayout><OperationalOverview /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/operacao/tickets" element={<RoutineAccess permission="tickets"><AuthenticatedLayout><OperationsHub /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/operacao/minha-operacao" element={<RoutineAccess permission="my-operation"><AuthenticatedLayout><OperationsHub /></AuthenticatedLayout></RoutineAccess>} />

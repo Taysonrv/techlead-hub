@@ -29,7 +29,7 @@ export function Details({ detail, portfolio, context, close }: {
     ["Conclusão no Azure", stamp(task?.azureClosedAt)],
     ["Versão entregue", task?.deliveredVersion || ticket.deliveredVersion],
   ] : [];
-  return <DetailDrawer open onClose={close} eyebrow="Resultados da Equipe"
+  return <DetailDrawer open onClose={close} eyebrow="Indicadores do Suporte"
     title={ticket ? "#" + ticket.movideskId + " · " + ticket.subject : detail.title} subtitle={context}
     actions={ticket && <Button startIcon={<ArrowBackRounded />} onClick={() => select(null)}>Voltar à lista</Button>}>
     {ticket && <Stack spacing={1.4}>

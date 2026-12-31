@@ -31,7 +31,8 @@ export function Pick({
       onClick={() => select({ rows, name, kind, range })}
       aria-pressed={selected === name}
       data-count={rows.length}
-      title={title ?? name + " · " + nf(rows.length)}
+      aria-label={title ?? name + " · " + nf(rows.length)}
+      data-hint={title ?? name + " · " + nf(rows.length)}
       style={style}
     >
       {children}
@@ -64,6 +65,7 @@ export function Pie({ parts, size = 196 }: { parts: Part[]; size?: number }) {
             data-count={rows.length}
             aria-pressed={selected === name}
             aria-label={name + " " + rows.length}
+            data-hint={name + " · " + rows.length + " (" + pct(rate(rows.length, total)) + ")"}
             onClick={hit}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
@@ -72,9 +74,6 @@ export function Pie({ parts, size = 196 }: { parts: Part[]; size?: number }) {
               }
             }}
           >
-            <title>
-              {name} · {rows.length} ({pct(rate(rows.length, total))})
-            </title>
             {share === 100 ? (
               <circle cx={100} cy={100} r={99} fill={color} />
             ) : (
@@ -150,7 +149,7 @@ export function Columns({ groups, stack = false }: { groups: Category[]; stack?:
           const total = parts.flatMap((p) => p.rows);
           const title = hint ?? name + "\n" + parts.map((p) => p.name + " · " + p.rows.length).join("\n");
           return (
-            <div className={"si-column " + (stack ? "stack" : "")} key={range?.from ?? name} title={title}>
+            <div className={"si-column " + (stack ? "stack" : "")} key={range?.from ?? name} data-hint={title}>
               {parts.map((p) => (
                 <Pick
                   key={p.name}
@@ -231,7 +230,7 @@ export function Area({
           </div>
         ))}
         {target != null && (
-          <div className="si-target" title={"Meta " + target + "%"} style={{ top: y(target) + "%" }} />
+          <div className="si-target" data-hint={"Meta " + target + "%"} style={{ top: y(target) + "%" }} />
         )}
         <svg viewBox="0 0 100 100" preserveAspectRatio="none">
           <defs>

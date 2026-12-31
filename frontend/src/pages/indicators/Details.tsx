@@ -1,3 +1,6 @@
+import { DownloadOutlined } from "@mui/icons-material";
+import { exportTableToExcel } from "../../components/ExportTicketsButton";
+import { normalizeLabel } from "./filterOptions";
 import { useMemo, useState, useRef, useLayoutEffect } from "react";
 import { date, label, minutes, records, type Metric, type Row, type Summary } from "./model";
 import { nf, type Selection } from "./presentation";
@@ -98,37 +101,45 @@ export function Details({
     key: initialSort[kind],
     dir: kind === "csat" ? 1 : -1,
   });
-  const columns: Column[] = [
-    "ticket",
-    "assunto",
-    ...extra[kind],
-    "cliente",
-    "modulo",
-    "servico",
-    "categoria",
-    "urgencia",
-    "equipe",
-    "responsavel",
-    "status",
-    "justificativa",
-    "aberto_em",
-    "resolvido_em",
-    "fechado_em",
-  ];
+  const columns = useMemo<Column[]>(
+    () => [
+      "ticket",
+      "assunto",
+      ...extra[kind],
+      "cliente",
+      "modulo",
+      "servico",
+      "categoria",
+      "urgencia",
+      "equipe",
+      "responsavel",
+      "status",
+      "justificativa",
+      "aberto_em",
+      "resolvido_em",
+      "fechado_em",
+    ],
+    [kind],
+  );
+  const [query, setQuery] = useState("");
+  const term = normalizeLabel(query);
   const rows = useMemo(
     () =>
-      [...(selection?.rows ?? records(s, kind))].sort((a, b) => {
-        const x = a[sort.key],
-          y = b[sort.key];
-        const empty = (v: unknown) => Number(v == null || v === "");
-        if (empty(x) || empty(y)) return empty(x) - empty(y);
-        return (
-          sort.dir *
-            (typeof x === "number" && typeof y === "number" ? x - y : collator.compare(String(x), String(y))) ||
-          Number(b.ticket) - Number(a.ticket)
-        );
-      }),
-    [s, kind, selection, sort],
+      (selection?.rows ?? records(s, kind))
+        .filter((r) => !term || columns.some((k) => normalizeLabel(display(r, k)).includes(term)))
+        .sort((a, b) => {
+          const x = a[sort.key],
+            y = b[sort.key];
+          const empty = (v: unknown) => Number(v == null || v === "");
+          if (empty(x) || empty(y)) return empty(x) - empty(y);
+          return (
+            sort.dir *
+              (typeof x === "number" && typeof y === "number"
+                ? x - y
+                : collator.compare(String(x), String(y))) || Number(b.ticket) - Number(a.ticket)
+          );
+        }),
+    [s, kind, selection, sort, term, columns],
   );
   const panel = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
@@ -154,6 +165,7 @@ export function Details({
   const title = [heading[kind], selection?.name, label(selection?.range ?? s.range)]
     .filter(Boolean)
     .join(" · ");
+  const opened = kind === "flow" ? rows.filter((r) => r.movimento === "Aberto").length : 0;
   return (
     <section className="si-box si-detail">
       <header>
@@ -163,16 +175,37 @@ export function Details({
           {kind === "ef"
             ? " · " + nf(minutes(rows) / 60, 1) + " h apontadas"
             : kind === "flow"
-              ? " · " + s.open.length + " abertos e " + s.done.length + " resolvidos"
+              ? " · " + opened + " abertos e " + (rows.length - opened) + " resolvidos"
               : ""}
         </small>
-        {selection ? (
-          <button className="si-clear" onClick={clear}>
-            Ver todos
+        <div className="si-actions">
+          <input
+            type="search"
+            value={query}
+            aria-label="Pesquisar na lista"
+            placeholder="Pesquisar na lista"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button
+            className="si-download"
+            disabled={!rows.length}
+            onClick={() =>
+              exportTableToExcel(
+                columns.map((k) => fields[k]),
+                rows.map((row) => columns.map((k) => display(row, k))),
+                title,
+                term ? "Pesquisa · " + query : undefined,
+              )
+            }
+          >
+            <DownloadOutlined fontSize="small" /> Excel
           </button>
-        ) : (
-          <small>Selecione um valor para ver os tickets ou uma coluna para ordenar.</small>
-        )}
+          {selection ? (
+            <button className="si-clear" onClick={clear}>
+              Ver todos
+            </button>
+          ) : null}
+        </div>
       </header>
       <div
         className="si-scroll"
@@ -201,7 +234,7 @@ export function Details({
                 {columns.map((k) => {
                   const v = display(r, k);
                   return (
-                    <td key={k} className={v === "Fora do prazo" ? "si-red" : ""} title={v}>
+                    <td key={k} className={v === "Fora do prazo" ? "si-red" : ""} data-hint={v}>
                       {k === "ticket" ? (
                         <a
                           href={"https://siagri.movidesk.com/Ticket/Edit/" + v}

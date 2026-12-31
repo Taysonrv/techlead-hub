@@ -108,7 +108,7 @@ export function TeamAnalysis({ results, inspect, scope, range, selected, onSelec
   });
   const rows = [
     { name: "Seleção", bounds: range, entries: opened, resolved, closed },
-    { name: "Comparação", bounds: { start: comparison.previousStart, end: comparison.previousEnd }, ...previous },
+    ...(comparison.available ? [{ name: "Comparação", bounds: { start: comparison.previousStart, end: comparison.previousEnd }, ...previous }] : []),
     ...windows.filter((w, index) => +w.bounds.start !== +range.start && windows.findIndex(entry => +entry.bounds.start === +w.bounds.start) === index),
   ];
   const cell = (label: string, items: Ticket[]) => <TableCell key={label} align="right" sx={{ whiteSpace: "nowrap" }}>

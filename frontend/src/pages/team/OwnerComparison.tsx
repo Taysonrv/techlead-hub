@@ -1,3 +1,4 @@
+import { selectableOwner } from "../indicators/filterOptions";
 import { useState } from "react";
 import { Autocomplete, Box, Button, ButtonBase, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { ownerBreakdown, ownerName } from "../../utils/teamResultsAnalytics";
@@ -71,6 +72,7 @@ export function OwnerComparison({ results, inspect, selected, onSelect, week, mo
 }) {
   const [view, setView] = useState(0);
   const names = [...new Set([...results.team.map(t => t.name), ...week.map(ownerName), ...month.map(ownerName)])]
+    .filter(selectableOwner)
     .sort((a,b) => a.localeCompare(b, "pt-BR"));
   const pair = selected.filter(name => names.includes(name));
   const groups: Group[] = [

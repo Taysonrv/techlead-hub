@@ -60,7 +60,8 @@ export const periods = {
   ano: "Este ano",
   custom: "Personalizado",
 };
-export type Period = keyof typeof periods;
+export const meetingPeriods = { week: "Esta semana", lastWeek: "Semana passada", today: "Hoje" };
+export type Period = keyof typeof periods | keyof typeof meetingPeriods;
 export type Filters = {
   period: Period;
   dia: string;
@@ -102,6 +103,18 @@ export function interval(today: string, f: Filters, holidays: string[] = []) {
     to = today,
     n = 1;
   switch (f.period) {
+    case "week":
+    case "lastWeek": {
+      const monday = add(today, -((weekday(today) + 6) % 7));
+      const from = f.period === "week" ? monday : add(monday, -7);
+      const to = f.period === "week" ? today : add(monday, -1);
+      const previous = add(from, -7) < lower ? null : { from: add(from, -7), to: add(to, -7) };
+      return { current: { from, to }, previous, vs: "semana anterior" };
+    }
+    case "today":
+      from = today;
+      n = 0;
+      break;
     case "dia":
       from = to = limit(f.dia, before(today));
       break;

@@ -2,6 +2,24 @@
 
 Abra **Análises → Indicadores do Suporte** em desenvolvimento com backend e frontend desta branch. A rota é `/visao-operacional/indicadores`. Durante a homologação, a permissão `management` protege o menu, a página e a API. O acesso nominal da equipe depende de decisão da Coordenação.
 
+## Navegação e escopo
+
+**Indicadores** mantém os 11 quadros da coordenação. Use a expansão para alternar entre quadros, selecionar um valor e pesquisar nos campos da tabela. A exportação em Excel inclui todas as linhas do recorte atual, na ordem aplicada, inclusive as que estão fora da área visível. Ao trocar de quadro, a pesquisa e o destaque são limpos. Os filtros do topo permanecem.
+
+A antiga rota de Resultados da Equipe redireciona para **Operação** nesta mesma tela, preservando os parâmetros de reunião. Links diretos para as seções operacionais começam na semana atual. O painel principal continua iniciando no mês corrente. Os menus de pessoas omitem os três nomes retirados da equipe, sem excluir chamados históricos dos totais.
+
+| Seção | Conteúdo incorporado |
+| --- | --- |
+| Operação | Entradas, resoluções, pendências, backlog ativo, parados e pontos de atenção |
+| Qualidade | SLAs operacionais, exclusões das medições e avaliações de satisfação |
+| Equipe | Comparação de até dois responsáveis, barras por período, backlog, acumulados e comparativo de volume |
+| Carteira | Distribuições por status, categoria, cliente e serviço |
+| Entregas | Correções e evoluções no Azure, versões e vínculos com os chamados |
+
+As cinco seções usam a consulta de atendimentos públicos da carteira operacional e mantêm os detalhes laterais, a cópia do resumo, a apresentação com consulta fixada e o PDF conjunto. Os recortes de produção compartilham período, cliente, equipe e responsável com os indicadores. Outras carteiras mantêm as seleções de pessoas, equipes e clientes separadas. A semana parcial compara os mesmos dias da semana anterior.
+
+O backlog oficial reconstrói a posição do último dia selecionado. O backlog operacional mostra chamados ativos na última consulta, ainda que tenham sido abertos antes da seleção. As medições de qualidade operacionais continuam seguindo a regra da carteira e podem divergir dos indicadores oficiais.
+
 ## Dados e cobertura
 
 O endpoint de leitura `GET /api/support-indicators` usa o banco já sincronizado pelo Hub. Não requer migração. O botão de atualização relê o banco. A posição vem da última importação bem-sucedida da API do Movidesk. Na ausência dela, a tela sinaliza o uso da última importação local. A data civil segue Brasília.

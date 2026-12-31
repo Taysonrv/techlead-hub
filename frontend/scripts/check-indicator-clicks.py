@@ -9,11 +9,23 @@ ROOT = Path(__file__).resolve().parents[1]
 TOTALS = [203, 198, 67, 401, 203, 203, 198, 173, 169, 403, 122]
 
 
+def check_filters(page, container):
+    for trigger in container.locator(".si-multi").all():
+        trigger.click()
+        menu = page.locator(".si-options")
+        expect(menu).to_be_visible()
+        box, anchor = menu.bounding_box(), trigger.bounding_box()
+        assert box["y"] >= anchor["y"] + anchor["height"] or box["y"] + box["height"] <= anchor["y"]
+        page.keyboard.press("Escape")
+        expect(menu).to_have_count(0)
+
+
 def check(page):
     expand = page.locator(".si-expand")
     zoom = page.locator(".si-zoom")
     count = zoom.locator("[data-rows]")
     expect(expand).to_have_count(11, timeout=30000)
+    check_filters(page, page)
     checks = 0
     for i, total in enumerate(TOTALS):
         expand.nth(i).click()
@@ -51,9 +63,19 @@ def check(page):
         checks += n
         print(i + 1, total, n)
         if i == 7:
+            check_filters(page, zoom)
             zoom.locator(".si-values button").last.click()
             expect(count).to_have_attribute("data-rows", "19")
             expect(zoom.locator("tbody tr[aria-rowindex] td:nth-child(3)").first).to_have_text("Fora do prazo")
+            zoom.get_by_label("Pesquisar na lista").fill("coap")
+            expect(count).to_have_attribute("data-rows", "6")
+            with page.expect_download() as download:
+                zoom.locator(".si-download").click()
+            assert download.value.suggested_filename.endswith(".xls")
+            zoom.get_by_label("Próximo quadro").click()
+            expect(count).to_have_attribute("data-rows", "169")
+            zoom.get_by_label("Quadro anterior").click()
+            expect(count).to_have_attribute("data-rows", "173")
         page.keyboard.press("Escape")
         expect(zoom).to_have_count(0)
     print("Seleções verificadas", checks)

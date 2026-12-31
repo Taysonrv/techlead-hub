@@ -507,7 +507,7 @@ export function Panel(props: Props) {
               {controls}
               <button
                 className="si-expand"
-                title={"Expandir " + titles[card]}
+                data-hint={"Expandir " + titles[card]}
                 aria-label={"Expandir " + titles[card]}
                 onClick={expand}
               >
