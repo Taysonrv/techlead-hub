@@ -10,7 +10,16 @@ import {
   useTheme,
   LinearProgress,
 } from "@mui/material";
-import { CloseRounded, ExpandMoreRounded, InfoOutlined, RefreshRounded } from "@mui/icons-material";
+import {
+  CloseRounded,
+  ExpandMoreRounded,
+  InfoOutlined,
+  RefreshRounded,
+  DateRangeRounded,
+  FilterAltOffRounded,
+  QueryStatsRounded,
+  ScheduleRounded,
+} from "@mui/icons-material";
 import { api } from "../../services/api";
 import {
   initial,
@@ -118,7 +127,12 @@ function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
   };
   const band = (full: boolean) => (
     <div className="si-toolbar">
-      {!full && <strong>Indicadores</strong>}
+      {!full && (
+        <strong>
+          <QueryStatsRounded fontSize="small" />
+          Indicadores
+        </strong>
+      )}
       <label>
         Período
         <select value={filters.period} onChange={(e) => patch({ period: e.target.value as Period })}>
@@ -156,29 +170,33 @@ function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
         />
       ))}
       <button className="si-clear" onClick={() => patch({ cliente: [], equipe: [], responsavel: [] })}>
-        Limpar filtros
+        <FilterAltOffRounded fontSize="inherit" /> Limpar filtros
       </button>
-      <small>
-        {label(current)}
-        {previous && ". Comparação com " + label(previous)}.
-      </small>
-      {!full && (
-        <div className="si-fresh">
-          <small>
-            Movidesk, posição de {date(today)} às {feed.position.slice(11, 16)}
-          </small>
-          {!!feed.warnings.length && (
-            <Tooltip title={feed.warnings.join(" ")}>
-              <button aria-label="Conferir cobertura dos dados" className="si-red">
-                <InfoOutlined fontSize="small" />
-              </button>
-            </Tooltip>
-          )}
-          <button aria-label="Atualizar indicadores" title="Atualizar indicadores" onClick={reload}>
-            <RefreshRounded fontSize="small" />
-          </button>
-        </div>
-      )}
+      <div className="si-period-info">
+        <small>
+          <DateRangeRounded fontSize="inherit" />
+          {label(current)}
+          {previous && ". Comparação com " + label(previous)}.
+        </small>
+        {!full && (
+          <div className="si-fresh">
+            <small>
+              <ScheduleRounded fontSize="inherit" /> Movidesk, posição de {date(today)} às{" "}
+              {feed.position.slice(11, 16)}
+            </small>
+            {!!feed.warnings.length && (
+              <Tooltip title={feed.warnings.join(" ")}>
+                <button aria-label="Conferir cobertura dos dados" className="si-red">
+                  <InfoOutlined fontSize="small" />
+                </button>
+              </Tooltip>
+            )}
+            <button aria-label="Atualizar indicadores" title="Atualizar indicadores" onClick={reload}>
+              <RefreshRounded fontSize="small" />
+            </button>
+          </div>
+        )}
+      </div>
       {full && (
         <button className="si-close" aria-label="Fechar detalhamento" onClick={reset}>
           <CloseRounded />
@@ -233,7 +251,14 @@ function Dashboard({ feed, reload }: { feed: Feed; reload: () => void }) {
         <h2>Qualidade e desempenho</h2>
         <div className="si-main">{quality.map((c) => panel(c))}</div>
       </div>
-      <Dialog fullScreen open={!!zoom} onClose={reset} transitionDuration={0} aria-label="Indicador expandido">
+      <Dialog
+        fullScreen
+        slotProps={{ paper: { sx: { maxWidth: "100vw", maxHeight: "100dvh", border: 0, borderRadius: 0 } } }}
+        open={!!zoom}
+        onClose={reset}
+        transitionDuration={0}
+        aria-label="Indicador expandido"
+      >
         {zoom && (
           <div className={style + " si-zoom " + (zoom === "back" ? "si-backpage" : "")}>
             {band(true)}

@@ -15,7 +15,26 @@ import {
   type Card,
 } from "./presentation";
 import { useMemo, type ReactNode } from "react";
-import { OpenInFullRounded } from "@mui/icons-material";
+import { Box } from "@mui/material";
+import {
+  OpenInFullRounded,
+  MoveToInboxOutlined,
+  CheckCircleOutlineRounded,
+  AssignmentLateOutlined,
+  BarChartRounded,
+  BusinessOutlined,
+  PieChartOutlineRounded,
+  GroupsOutlined,
+  TimerOutlined,
+  ForumOutlined,
+  SpeedOutlined,
+  SentimentSatisfiedAltRounded,
+  TrendingUpRounded,
+  TrendingDownRounded,
+  TrendingFlatRounded,
+} from "@mui/icons-material";
+import { HubCardHeader } from "../../components/HubCardHeader";
+import { cardSurface } from "../../theme/layoutTokens";
 import {
   ages,
   bands,
@@ -49,6 +68,36 @@ const titles = {
   ef: "Efetividade",
   csat: "CSAT",
 };
+const appearance = {
+  open: [MoveToInboxOutlined, "cyan"],
+  done: [CheckCircleOutlineRounded, "green"],
+  back: [AssignmentLateOutlined, "warning"],
+  flow: [BarChartRounded, "cyan"],
+  customers: [BusinessOutlined, "warning"],
+  categories: [PieChartOutlineRounded, "violet"],
+  agents: [GroupsOutlined, "green"],
+  sla: [TimerOutlined, "cyan"],
+  resp: [ForumOutlined, "violet"],
+  ef: [SpeedOutlined, "warning"],
+  csat: [SentimentSatisfiedAltRounded, "green"],
+} as const;
+
+function Trend({ value }: { value: number }) {
+  const Icon = value > 0 ? TrendingUpRounded : value < 0 ? TrendingDownRounded : TrendingFlatRounded;
+  return <Icon aria-hidden fontSize="inherit" />;
+}
+function Goal({ card, s }: Pick<Props, "card" | "s">) {
+  if (card !== "sla" && card !== "resp" && card !== "ef") return null;
+  const n = s.ratios[card];
+  if (n == null) return null;
+  const met = n >= targets[card];
+  return (
+    <span className="si-badge" style={{ background: met ? green : red }}>
+      {met ? "na meta" : "abaixo"}
+    </span>
+  );
+}
+
 const targets = { sla: 97, resp: 75, ef: 75 };
 const agingTarget: number | undefined = undefined;
 const delta = (v: number, d = 1) => (v > 0 ? "+" : "") + nf(v, d);
@@ -93,6 +142,7 @@ function Kpi({ card, s, previous: p, vs, zoom }: Props) {
             range={p.range}
             className="si-change"
           >
+            <Trend value={n - b} />
             {delta(Math.round(100 * (n / b - 1)), 0)}% vs {vs}
           </Pick>
         )}
@@ -175,14 +225,9 @@ function Kpi({ card, s, previous: p, vs, zoom }: Props) {
     const variation =
       p && n != null && b != null ? (
         <Pick name={"Período anterior · " + label(p.range)} range={p.range} rows={p[k]} className="si-change">
+          <Trend value={n - b} />
           {delta(n - b)} p.p. vs {vs}
         </Pick>
-      ) : null;
-    const goal =
-      target && n != null ? (
-        <span className="si-badge" style={{ background: n >= target ? green : red }}>
-          {n >= target ? "na meta" : "abaixo"}
-        </span>
       ) : null;
     if (k === "csat")
       return (
@@ -192,7 +237,7 @@ function Kpi({ card, s, previous: p, vs, zoom }: Props) {
               {indicator}
               {variation}
             </div>
-            <div className="si-csat">
+            <div className="si-csat-stats">
               <Pick name="Resolvidos" rows={s.done} kind="done">
                 <b>{s.done.length}</b> resolvidos
               </Pick>
@@ -224,10 +269,9 @@ function Kpi({ card, s, previous: p, vs, zoom }: Props) {
     if (k === "ef")
       return (
         <>
-          {goal}
           {indicator}
           <small>meta {target}%</small>
-          <Pick name="Horas apontadas" rows={rows} className="si-change">
+          <Pick name="Horas apontadas" rows={rows} className="si-change si-hours">
             {nf(s.hours)} h de {nf(s.available)} h
           </Pick>
         </>
@@ -235,7 +279,6 @@ function Kpi({ card, s, previous: p, vs, zoom }: Props) {
     const parts = approved(s, k);
     return (
       <>
-        {goal}
         <div className="si-quality">
           {!zoom && <Pie parts={parts} size={184} />}
           <div>
@@ -306,7 +349,7 @@ function AgentChart({ s, order }: Props) {
       </small>
       <Keys parts={parts} />
       <Columns groups={data} />
-      <div className="si-inline si-note">
+      <div className="si-inline si-note hub-card-footer">
         Total
         <Pick name="Resolvidos" rows={s.done}>
           {s.done.length} resolvidos
@@ -439,24 +482,43 @@ export function Panel(props: Props) {
       </>
     );
   else content = <Kpi {...props} />;
+  const controls = card === "agents" ? agentOrder : card === "flow" ? timeline : null;
+  const [Icon, tone] = appearance[card];
   const main = (
-    <section className={"si-box si-" + card}>
-      <header>
-        <h3>{titles[card]}</h3>
-        {card === "agents" ? agentOrder : card === "flow" ? timeline : null}
-        {!zoom && (
-          <button
-            className="si-expand"
-            title={"Expandir " + titles[card]}
-            aria-label={"Expandir " + titles[card]}
-            onClick={expand}
-          >
-            <OpenInFullRounded fontSize="inherit" />
-          </button>
-        )}
-      </header>
+    <Box
+      component="section"
+      className={"si-box si-" + card}
+      sx={{ ...cardSurface, "--card-accent": "var(--hub-" + tone + ")" }}
+    >
+      {zoom ? (
+        <header>
+          <h3>{titles[card]}</h3>
+          {controls}
+          <Goal card={card} s={s} />
+        </header>
+      ) : (
+        <HubCardHeader
+          compact
+          icon={<Icon fontSize="small" />}
+          title={titles[card]}
+          tools={
+            <>
+              <Goal card={card} s={s} />
+              {controls}
+              <button
+                className="si-expand"
+                title={"Expandir " + titles[card]}
+                aria-label={"Expandir " + titles[card]}
+                onClick={expand}
+              >
+                <OpenInFullRounded fontSize="inherit" />
+              </button>
+            </>
+          }
+        />
+      )}
       {content}
-    </section>
+    </Box>
   );
   if (!deep) return main;
   const fields =
