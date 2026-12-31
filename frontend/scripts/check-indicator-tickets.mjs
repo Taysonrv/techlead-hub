@@ -1,7 +1,5 @@
 import fs from "node:fs";
-const { measures, initial, ages, ageIndex } = await import(
-  process.cwd() + "/frontend/src/pages/indicators/model.ts"
-);
+import { measures, initial, ages, ageIndex } from "../src/pages/indicators/model.ts";
 const feed = JSON.parse(fs.readFileSync(process.argv[2]));
 for (const [m, name] of [
   ["11", "novembro"],
@@ -22,6 +20,7 @@ for (const [m, name] of [
       t = actual.get(id);
     actual.delete(id);
     if (!t) {
+      console.log(name, "ausente", id);
       errors++;
       continue;
     }
@@ -45,9 +44,11 @@ for (const [m, name] of [
       b ? ages[ageIndex(b)] : "",
     ];
     if (row.join(";") !== vals.join(";")) {
-      if (errors++ < 2) console.log(id, row.join(";"), vals.join(";"));
+      errors++;
+      console.log(id, row.join(";"), vals.join(";"));
     }
   }
+  for (const id of actual.keys()) console.log(name, "excedente", id);
   console.log(name, errors, actual.size);
   if (errors || actual.size) process.exitCode = 1;
 }

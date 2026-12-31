@@ -594,6 +594,7 @@ export function Sidebar({ controlsContainer }: { controlsContainer: HTMLElement 
     () => [
       ...(canAccess("dashboard") ? [{ label: "Dashboard Executivo", path: "/visao-operacional", icon: <HomeOutlined fontSize="small" /> },
       ] : []),
+      ...(canAccess("management") ? [{ label: "Indicadores do Suporte", path: "/visao-operacional/indicadores", icon: <AssessmentOutlined fontSize="small" /> }] : []),
       ...(canAccess("management") ? [{ label: "Resultados da Equipe", path: "/visao-operacional/resultados-equipe", icon: <AssessmentOutlined fontSize="small" /> }] : []),
       ...(canAccess("analysts") ? [{ label: "Analistas", path: "/analistas", icon: <GroupsOutlined fontSize="small" /> }] : []),
       ...(canAccess("clients") ? [{ label: "Clientes", path: "/clientes", icon: <BusinessOutlined fontSize="small" /> }] : []),

@@ -130,6 +130,7 @@ export async function supportIndicators() {
         excluded,
         scope(t, config),
       );
+      row.responsavel = config.agents.get(norm(row.responsavel)) ?? row.responsavel;
       tickets.push(row);
       permanencia.push(...spans);
       if (incomplete) missing++;
@@ -163,6 +164,8 @@ export async function supportIndicators() {
         " tickets com histórico ausente ou divergente. Backlog, reaberturas e tempos podem estar incompletos.",
     );
   if (unknown) warnings.push(unknown + " fechamentos sem identificação suficiente.");
+  if (tickets.some((t) => /:(desconhecido|sistema)/.test(t.reaberturas)))
+    warnings.push("Há reaberturas sem perfil de cliente ou agente no evento.");
   if (!apont_ticket.length) warnings.push("Sem apontamentos sincronizados para a equipe.");
   if (!csat.length) warnings.push("Sem avaliações sincronizadas no escopo.");
   return {

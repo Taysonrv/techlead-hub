@@ -19,7 +19,9 @@ export const norm = (v: string | null | undefined) =>
     .toUpperCase();
 const clientNames = ["Bom Jesus", "COAP", "COMAG", "Coperama"];
 function short(value: string | null) {
-  const key = norm(resolveSimerClient(value) ?? value);
+  const canonical = resolveSimerClient(value);
+  if (!canonical) return value?.trim() ?? "";
+  const key = norm(canonical);
   return clientNames.find((name) => new RegExp("\\b" + norm(name) + "\\b").test(key)) ?? value?.trim() ?? "";
 }
 const configured = (name: string, defaults: readonly string[]) =>
@@ -175,9 +177,11 @@ export function prepare(
       j = norm(e.justification),
       date = day(e.changedDate);
     const next = timeline[i + 1]?.changedDate;
-    if (["FECHADO", "CLOSED"].includes(s)) closedBy = author(e);
-    if (terminal(prior) && !terminal(s) && !canceled(s))
-      reopened.push(date + ":" + (author(e) === "cliente" ? "cliente" : "agente"));
+    if (["FECHADO", "CLOSED"].includes(s) && ["FECHADO", "CLOSED"].includes(status)) closedBy = author(e);
+    if (terminal(prior) && !terminal(s) && !canceled(s)) {
+      const who = author(e);
+      reopened.push(date + ":" + (who === "equipe" ? "agente" : who));
+    }
     prior = s;
     if (terminal(s) || canceled(s)) continue;
     const control = s === "AGUARDANDO" && waiting.includes(j) ? "Cliente" : "Suporte";
@@ -203,7 +207,7 @@ export function prepare(
   const incomplete = !timeline.length || final !== !!(terminal(prior) || canceled(prior));
   // Never backfill missing status history using the current status.
   if (final && spans.at(-1)?.ate === "") spans.at(-1)!.ate = day(position);
-  const measured = solution && timeline.length > 0;
+  const measured = solution && !incomplete;
   const row = {
     ticket,
     assunto: t.subject,
@@ -216,7 +220,7 @@ export function prepare(
     status: t.status,
     justificativa: t.justification || "",
     modulo: services[0] || "Sem módulo informado",
-    servico: services.length > 1 ? services.at(-1) : "Sem serviço informado",
+    servico: services.at(-1) || "Sem serviço informado",
     aberto_em: day(t.createdDate),
     resolvido_em: done ? day(done) : "",
     fechado_em: t.closedDate ? day(t.closedDate) : "",
@@ -225,7 +229,7 @@ export function prepare(
     sla_h: contract,
     usado_h: measured ? used : undefined,
     atraso_h: measured && contract != null ? used - contract : undefined,
-    venceu_com: breach,
+    venceu_com: measured && done! > t.slaSolutionDueDate! ? breach : "",
     prazo_resp_h: t.slaResponseTimeMinutes == null ? undefined : t.slaResponseTimeMinutes / 60,
     resposta_h: response ? hours(+t.createdDate, +t.slaRealResponseDate!, bug, excluded) : undefined,
     fechado_por: done ? closedBy : "",

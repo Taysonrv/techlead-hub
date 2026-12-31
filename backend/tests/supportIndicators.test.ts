@@ -42,6 +42,7 @@ test("carteira, corte COMAG à meia-noite de Brasília e exceção da coordenaç
   assert.equal(day(new Date("2026-10-23T02:59:59Z")), "2026-10-22");
   assert.equal(scope(t, cfg), "COMAG");
   for (const patch of [
+    { client: "COAP TESTE" },
     { ticketType: 1 },
     { isDeleted: true },
     { createdDate: date("2026-10-22T23:59") },
@@ -69,7 +70,14 @@ test("histórico determina posse, pausas, reabertura e autor final, sem substitu
   assert.equal(row.sla_solucao, "no prazo");
   assert.equal(row.sla_resposta, "no prazo");
   assert.equal(row.usado_h, 3.5);
-  assert.equal(row.venceu_com, "Núcleo Simer");
+  assert.equal(row.venceu_com, "");
+  const late = calculate(events, { ...t, slaSolutionDueDate: date("2026-10-26T09:30") });
+  assert.equal(late.row.venceu_com, "Núcleo Simer");
+  assert.equal(late.row.sla_solucao, "vencido");
+  assert.equal(
+    calculate(events.map((e, i) => (i === 3 ? { ...e, changedById: "id", rawData: null } : e))).row.reaberturas,
+    "2026-10-26:desconhecido",
+  );
   assert.equal(row.modulo, "Fiscal");
   assert.equal(calculate(events, { ...t, category: "Adequação" }).row.sla_solucao, "");
   assert.equal(calculate(events, { ...t, baseStatus: "Canceled" }).row.sla_resposta, "");

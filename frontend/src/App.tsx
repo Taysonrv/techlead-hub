@@ -69,6 +69,7 @@ const KnownProblems = lazy(() => import("./pages/KnownProblems").then((module) =
 const ManagementIntelligence = lazy(() => import("./pages/ManagementIntelligence").then((module) => ({ default: module.ManagementIntelligence })));
 const AnalysisAssistant = lazy(() => import("./pages/AnalysisAssistant").then((module) => ({ default: module.AnalysisAssistant })));
 const OperationalOverview = lazy(() => import("./pages/OperationalOverview").then((module) => ({ default: module.OperationalOverview })));
+const SupportIndicators = lazy(() => import("./pages/indicators"));
 const TeamResults = lazy(() => import("./pages/TeamResults"));
 const OperationsHub = lazy(() => import("./pages/OperationsHub").then((module) => ({ default: module.OperationsHub })));
 const RiskPendingHub = lazy(() => import("./pages/RiskPendingHub").then((module) => ({ default: module.RiskPendingHub })));
@@ -114,7 +115,7 @@ function AuthenticatedLayout({
   const [controlsContainer, setControlsContainer] = useState<HTMLDivElement | null>(null);
   const location = useLocation();
   const isChat = location.pathname === "/chat";
-  const fixedWorkspace = isChat;
+  const fixedWorkspace = isChat || location.pathname === "/visao-operacional/indicadores";
   useEffect(() => {
     const routineTitles: Record<string, string> = {
       "/": "Página inicial",
@@ -132,6 +133,7 @@ function AuthenticatedLayout({
       "/gestao-inteligencia/lideranca": "Gestão · Liderança Técnica",
       "/implantacao": "Central de Implantação",
       "/analistas": "Analistas",
+      "/visao-operacional/indicadores": "Indicadores do Suporte",
       "/visao-operacional/resultados-equipe": "Resultados da Equipe",
       "/clientes": "Clientes",
       "/desempenho": "Desempenho",
@@ -525,6 +527,7 @@ function HubRoutes() {
           <Route path="/inicio" element={<Navigate to="/visao-operacional" replace />} />
           <Route path="/analise-atendimento" element={<RoutineAccess permission="tickets"><AuthenticatedLayout><AnalysisAssistant /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/visao-operacional" element={<RoutineAccess permission="dashboard"><AuthenticatedLayout><OperationalOverview /></AuthenticatedLayout></RoutineAccess>} />
+          <Route path="/visao-operacional/indicadores" element={<RoutineAccess permission="management"><AuthenticatedLayout><SupportIndicators /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/visao-operacional/resultados-equipe" element={<RoutineAccess permission="management"><AuthenticatedLayout><TeamResults /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/visao-operacional/desempenho" element={<RoutineAccess permission="performance"><AuthenticatedLayout><OperationalOverview /></AuthenticatedLayout></RoutineAccess>} />
           <Route path="/operacao/tickets" element={<RoutineAccess permission="tickets"><AuthenticatedLayout><OperationsHub /></AuthenticatedLayout></RoutineAccess>} />
