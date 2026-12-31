@@ -1,3 +1,5 @@
+import { supportIndicators } from "../services/SupportIndicatorsService";
+import { requirePermission } from "../middlewares/roleMiddleware";
 import { implementationRoutes, implementationBoundary } from "./implementation.routes";
 import { prisma } from "../database/prisma";
 import {
@@ -130,6 +132,11 @@ routes.use("/api/hub-usage", hubUsageRoutes);
 routes.use("/api/chat", chatRoutes);
 routes.use("/api/coordination", coordinationRoutes);
 routes.use("/api/team-results/meetings", teamResultsMeetingRoutes);
+routes.get("/api/support-indicators", requirePermission("management"), async (_request, response, next) => {
+  try {
+    response.set("Cache-Control", "private, no-store").json(await supportIndicators());
+  } catch (error) { next(error); }
+});
 routes.use("/api/leadership/okrs", leadershipOkrRoutes);
 routes.use("/api/simer-map", simerMapRoutes);
 routes.use("/api/known-problems", knownProblemRoutes);
