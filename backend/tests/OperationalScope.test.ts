@@ -13,6 +13,7 @@ function matches(row: Record<string, unknown>, where: any): boolean {
     const value = row[field];
     const text = (v: unknown) => condition.mode === "insensitive" ? String(v).toLowerCase() : String(v);
     if (condition.in && !condition.in.some((candidate: unknown) => text(candidate) === text(value))) return false;
+    if (condition.startsWith && (value == null || !text(value).startsWith(text(condition.startsWith)))) return false;
     if (condition.contains && (value == null || !text(value).includes(text(condition.contains)))) return false;
     if ("equals" in condition && text(value) !== text(condition.equals)) return false;
     if ("not" in condition && value === condition.not) return false;
@@ -21,7 +22,7 @@ function matches(row: Record<string, unknown>, where: any): boolean {
     return true;
   });
 }
-const ticket = { ticketType: 2, client: SIMER_CLIENTS[0], owner: SUPPORT_ANALYSTS[5], service: "SIMER", ownerTeam: "SIMER | Suporte N3", createdDate: new Date("2026-09-01"), isDeleted: false };
+const ticket = { ticketType: 2, client: SIMER_CLIENTS[0], owner: SUPPORT_ANALYSTS[5], service: "SIMER", ownerTeam: "SUPORTE SIMER | N3", createdDate: new Date("2026-09-01"), isDeleted: false };
 const task = { azureCreatedAt: new Date("2026-11-01"), client: SIMER_CLIENTS[0], createdByName: "Tayson Araujo", assignedToName: "DESENVOLVEDOR", workItemType: "Correção Clientes", movideskTicket: 123 };
 
 test("indicadores exigem cliente em produção, equipe atual elegível e atendimento público", () => {
@@ -389,4 +390,64 @@ test("André Dias integra o Suporte N1 nas consultas da operação", () => {
   assert.ok(SUPPORT_ANALYSTS.includes(owner));
   assert.deepEqual(Object.entries(SUPPORT_TEAMS).filter(([, members]) => (members as readonly string[]).includes(owner)).map(([team]) => team), ["Suporte N1"]);
   assert.ok(matches({ ...ticket, owner, ownerTeam: "SUPORTE SIMER | N1" }, movideskDashboardScope()));
+});
+
+test("a consulta de produção e a classificação dos Indicadores aceitam os mesmos casos", async () => {
+  const { parameters, scope } = await import("../src/domain/SupportIndicators");
+  const cfg = parameters();
+  const valid = { ...ticket, movideskId: 123 };
+  const coordination = { ownerTeam: "SUPORTE SIMER | Coordenação", owner: "Wellington Gold" };
+  for (const [patch, expected] of [
+    [{ owner: null, ownerTeam: "SUPORTE SIMER | Especial" }, true],
+    [{ ownerTeam: "SIMER | Suporte N3" }, false],
+    [{ ownerTeam: "SUPORTE SIMER - Insumos" }, false],
+    [{ ownerTeam: "SUPORTE SIMER | IMPLANTAÇÃO" }, false],
+    [coordination, false],
+    [{ ...coordination, owner: null }, true],
+    [{ ...coordination, owner: "Novo integrante" }, true],
+    [{ ...coordination, movideskId: 839948 }, true],
+    [{ client: "COMAG", createdDate: new Date(+COMAG_PRODUCTION_START - 1) }, false],
+    [{ client: "COMAG", createdDate: COMAG_PRODUCTION_START }, true],
+  ] as const) {
+    const row = { ...valid, ...patch };
+    assert.equal(matches(row, movideskDashboardScope()), expected);
+    assert.equal(Boolean(scope(row, cfg)), expected);
+  }
+  assert.equal(matches({ ...valid, client: "CAMP", ownerTeam: "SIMER | Suporte N3" }, movideskDashboardScope("implementation")), true);
+});
+
+test("configuração de clientes é compartilhada, sem alterar o escopo da implantação", async () => {
+  const { parameters, scope } = await import("../src/domain/SupportIndicators");
+  const previous = process.env.INDICATORS_CLIENTS;
+  const before = movideskDashboardScope("implementation");
+  try {
+    process.env.INDICATORS_CLIENTS = "COAP; COMAG";
+    const cfg = parameters();
+    for (const client of ["COAP", "COAP - SORRISO-MT", "COMAG", "BOM JESUS", "COPERAMA"]) {
+      const row = { ...ticket, movideskId: 50, client, createdDate: COMAG_PRODUCTION_START };
+      assert.equal(matches(row, movideskDashboardScope()), Boolean(scope(row, cfg)));
+    }
+    assert.deepEqual(movideskDashboardScope("implementation"), before);
+  } finally {
+    if (previous === undefined) delete process.env.INDICATORS_CLIENTS;
+    else process.env.INDICATORS_CLIENTS = previous;
+  }
+});
+
+test("um projeto só integra o Suporte após a virada cadastrada, sem sobrepor a implantação", async () => {
+  const { applyProjectScope, resolveSimerClient } = await import("../src/domain/OperationalScope");
+  const { parameters, scope } = await import("../src/domain/SupportIndicators");
+  const client = resolveSimerClient("CAMP")!;
+  try {
+    applyProjectScope([{ client, live: "2027-01-04" }]);
+    const cfg = parameters();
+    for (const offset of [-1, 0]) {
+      const row = { ...ticket, movideskId: 500, client, createdDate: new Date(Date.parse("2027-01-04T03:00:00Z") + offset) };
+      assert.equal(matches(row, movideskDashboardScope()), offset === 0);
+      assert.equal(Boolean(scope(row, cfg)), offset === 0);
+      assert.equal(matches(row, movideskDashboardScope("implementation")), offset < 0);
+    }
+  } finally {
+    applyProjectScope([]);
+  }
 });

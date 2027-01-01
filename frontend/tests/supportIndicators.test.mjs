@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { initial, interval, buckets, measures, records, periods } from "../src/pages/indicators/model.ts";
+import { initial, interval, buckets, measures, records, periods, teamEffectiveness } from "../src/pages/indicators/model.ts";
 test("dez períodos, janelas anteriores, dia útil e limites de histórico", () => {
   const cases = [
     ["2026-12-30", "2026-12-29"],
@@ -64,4 +64,17 @@ test("movimentos, avaliações e reaberturas preservam repetições e horas igno
   assert.equal(s.csat.length, 2);
   assert.equal(s.reopen.length, 2);
   assert.equal(records(s, "flow").length, 2);
+});
+
+test("efetividade do Desempenho usa o mesmo mês publicado, dias úteis e corte do dia atual", () => {
+  const totals = { today: "2026-12-03", days: [
+    { date: "2026-11-10", minutes: 60, people: 1 },
+    { date: "2026-12-01", minutes: 300, people: 2 },
+    { date: "2026-12-02", minutes: 60, people: 0 },
+    { date: "2026-12-03", minutes: 360, people: 1 },
+  ] };
+  assert.equal(teamEffectiveness(totals, {from: "2026-11-01", to: "2026-11-30"}).available, 1214.7);
+  assert.equal(teamEffectiveness(totals, {from: "2026-11-10", to: "2026-11-30"}).available, 8.8);
+  assert.deepEqual(teamEffectiveness(totals, {from: "2026-12-01", to: "2026-12-31"}),
+    { hours: 6, available: 17.6, percentage: 34.1 });
 });

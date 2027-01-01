@@ -1,3 +1,8 @@
+import { supportMetrics } from "../src/domain/SupportMetrics";
+import { buildOperationalCohorts, summarizeSurveys } from "../../frontend/src/utils/operationalMetrics";
+import { calculateTimestampSla } from "../../frontend/src/utils/timestampSla";
+import { buildMonthlySla } from "../../frontend/src/utils/monthlySla";
+
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { day, holidays, scope, parameters, prepare, type Entry } from "../src/domain/SupportIndicators";
@@ -90,4 +95,45 @@ test("sábado depende da categoria, pausado sozinho conta, falta de histórico n
   assert.equal(calculate([]).incomplete, true);
   assert.equal(calculate([]).spans.length, 0);
   assert.ok(holidays(2026).has("2026-04-03"));
+});
+
+test("dashboard e série mensal medem as mesmas entradas e resoluções dos indicadores", () => {
+  const rows = [
+    { ...t, createdDate: date("2026-09-30T23:59") },
+    { ...t, baseStatus: "InAttendance" },
+    { ...t, baseStatus: "Canceled" },
+    { ...t, category: "Pesquisa de satisfação" },
+    { ...t, slaSolutionDueDate: null, slaRealResponseDate: null },
+    { ...t, slaSolutionDueDate: date("2026-10-26T09:59"), slaRealResponseDate: date("2026-10-23T09:01") },
+    { ...t, resolvedDate: null },
+  ].map((row, index) => ({
+    movideskId: index, createdDate: row.createdDate.toISOString(), baseStatus: row.baseStatus, ticketType: 2,
+    resolvedDate: row.resolvedDate?.toISOString(), supportMetrics: supportMetrics(row),
+    dueDate: t.resolvedDate.toISOString(), firstResponseDate: t.createdDate.toISOString(),
+    firstResponseDueDate: t.slaResponseDueDate.toISOString(),
+  }));
+  const period = { start: date("2026-10-01T00:00"), end: date("2026-10-31T23:59:59.999") };
+  const { entries, resolved } = buildOperationalCohorts(rows, period, "allImported");
+  assert.equal(entries.length, 6);
+  assert.deepEqual(resolved.map(row => row.movideskId), [0, 3, 4, 5]);
+  const response = calculateTimestampSla(entries, "response");
+  const solution = calculateTimestampSla(resolved, "solution");
+  assert.deepEqual([response.within, response.outside, response.unmeasured], [3, 1, 1]);
+  assert.deepEqual([solution.within, solution.outside, solution.unmeasured], [1, 1, 1]);
+  const october = buildMonthlySla(rows, period.end).at(-1)!;
+  assert.deepEqual(october.response, response);
+  assert.deepEqual(october.solution, solution);
+  const votes = summarizeSurveys([{ surveyResponses: [
+    { value: 5, responseDate: "2026-11-01T02:59:59Z" }, { value: 2, responseDate: "2026-10-01T03:00:00Z" },
+    { value: 5, responseDate: "2026-11-01T03:00:00Z" },
+  ] }], period);
+  assert.deepEqual([votes.tickets.length, votes.measured, votes.percentage], [1, 2, 50]);
+});
+
+test("apenas a última transição para fechado pelo cliente é aceite", () => {
+  const client = event("2026-10-26T09:00", "Fechado", "", 2);
+  const team = event("2026-10-26T10:00", "Fechado", "", 1);
+  assert.equal(calculate([client]).row.fechado_por, "cliente");
+  assert.equal(calculate([client, team]).row.fechado_por, "equipe");
+  assert.equal(calculate([]).row.fechado_por, "desconhecido");
 });

@@ -90,3 +90,18 @@ test("Intervalo extenso não exibe saldo de uma série truncada como se fosse o 
   const period = clientDateBounds({ startDate: "2010-01-01", endDate: today });
   assert.equal(backlogSummary(tickets, period, today), null);
 });
+
+test("histórico do Suporte respeita os ciclos, a consulta por clique e a ausência de histórico", () => {
+  const rows = [
+    ticket(1, { resolvedDate: "2026-12-04T12:00:00Z", supportMetrics: { resolved: false },
+      supportSpans: [{ de: "2026-12-02", ate: "2026-12-04" }, { de: "2026-12-07", ate: "" }] }),
+    ticket(2, { supportSpans: [] }),
+  ];
+  const result = backlogSummary(rows, global, today);
+  assert.equal(groupAgents(rows, global).length, 0);
+  assert.deepEqual(result.series.slice(0, 8).map(p => p.total), [0, 1, 1, 0, 0, 0, 1, 1]);
+  for (const point of result.series) {
+    assert.equal(point.total, rows.filter(row => inBacklog(row, point.date, result.today)).length);
+  }
+  assert.equal(result.last.total, 2);
+});

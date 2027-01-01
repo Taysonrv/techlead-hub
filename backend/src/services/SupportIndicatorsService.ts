@@ -1,3 +1,4 @@
+import { movideskDashboardScope } from "../domain/OperationalScope";
 import { prisma } from "../database/prisma";
 import { day, holidays, localTime, norm, parameters, prepare, scope } from "../domain/SupportIndicators";
 
@@ -28,8 +29,7 @@ const fields = {
   slaResponseTimeMinutes: true,
 } as const;
 
-export async function supportIndicators() {
-  const config = parameters();
+export async function movideskPosition() {
   const sync = await prisma.importRun.findFirst({
     where: { source: "MOVIDESK_API", status: "SUCCESS", finishedAt: { not: null } },
     orderBy: { finishedAt: "desc" },
@@ -37,42 +37,24 @@ export async function supportIndicators() {
   });
   const position =
     sync?.finishedAt ?? (await prisma.ticket.aggregate({ _max: { importedAt: true } }))._max.importedAt;
-  if (!position) return null;
-  const excluded = holidays(+day(position).slice(0, 4));
-  const [candidates, surveys, appointments] = await Promise.all([
-    prisma.ticket.findMany({
-      where: {
-        isDeleted: false,
-        ticketType: 2,
-        ownerTeam: { startsWith: "SUPORTE SIMER", mode: "insensitive" },
-        createdDate: { lte: position },
-      },
-      select: fields,
-    }),
-    prisma.movideskSurveyResponse.findMany({
-      where: {
-        type: 2,
-        responseDate: { gte: new Date("2025-01-01T03:00:00Z"), lte: position },
-        value: { gte: 1, lte: 5 },
-      },
-      select: { ticketId: true, value: true, responseDate: true },
-    }),
-    prisma.movideskTimeAppointment.findMany({
-      where: {
-        date: { gte: new Date("2026-06-01T00:00:00Z"), lte: position },
-        action: { isDeleted: false, ticket: { isDeleted: false } },
-      },
-      select: {
-        createdByName: true,
-        accountedTime: true,
-        workTime: true,
-        date: true,
-        action: { select: { ticketId: true } },
-      },
-    }),
-  ]);
-  const eligible = candidates.filter((t) => scope(t, config));
-  const peopleHours = appointments.flatMap((a) => {
+  return { position, sync };
+}
+
+async function appointmentsFor(position: Date, excluded: Set<string>, config: ReturnType<typeof parameters>) {
+  const appointments = await prisma.movideskTimeAppointment.findMany({
+    where: {
+      date: { gte: new Date("2026-06-01T00:00:00Z"), lte: position },
+      action: { isDeleted: false, ticket: { isDeleted: false } },
+    },
+    select: {
+      createdByName: true,
+      accountedTime: true,
+      workTime: true,
+      date: true,
+      action: { select: { ticketId: true } },
+    },
+  });
+  return appointments.flatMap((a) => {
     const pessoa = config.agents.get(norm(a.createdByName));
     if (!pessoa || !a.date) return [];
     // Date-only entries in the import have midnight UTC and represent a civil day.
@@ -93,6 +75,50 @@ export async function supportIndicators() {
         ]
       : [];
   });
+}
+
+// Somente totais da equipe. Tickets e autores de apontamentos internos não
+// fazem parte do contrato da tela Desempenho.
+export async function supportHours() {
+  const { position } = await movideskPosition();
+  if (!position) return null;
+  const today = day(position);
+  const entries = await appointmentsFor(position, holidays(+today.slice(0, 4)), parameters());
+  const days = new Map<string, { minutes: number; authors: Set<string> }>();
+  for (const entry of entries) {
+    if (entry.data >= today) continue;
+    const bucket = days.get(entry.data) ?? { minutes: 0, authors: new Set<string>() };
+    bucket.minutes += entry.minutos;
+    if (entry.util) bucket.authors.add(entry.pessoa);
+    days.set(entry.data, bucket);
+  }
+  return { today, days: [...days].map(([date, row]) => ({ date, minutes: row.minutes, people: row.authors.size })) };
+}
+
+export async function supportIndicators() {
+  const config = parameters();
+  const { position, sync } = await movideskPosition();
+  if (!position) return null;
+  const excluded = holidays(+day(position).slice(0, 4));
+  const [candidates, surveys, peopleHours] = await Promise.all([
+    prisma.ticket.findMany({
+      where: {
+        ...movideskDashboardScope(),
+        createdDate: { lte: position },
+      },
+      select: fields,
+    }),
+    prisma.movideskSurveyResponse.findMany({
+      where: {
+        type: 2,
+        responseDate: { gte: new Date("2025-01-01T03:00:00Z"), lte: position },
+        value: { gte: 1, lte: 5 },
+      },
+      select: { ticketId: true, value: true, responseDate: true },
+    }),
+    appointmentsFor(position, excluded, config),
+  ]);
+  const eligible = candidates.filter((t) => scope(t, config));
   const ids = new Set(eligible.map((t) => t.id));
   const extra = [...new Set(peopleHours.map((a) => a.id).filter((id) => !ids.has(id)))];
   const tickets = [],

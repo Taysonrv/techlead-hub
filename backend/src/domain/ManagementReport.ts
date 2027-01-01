@@ -62,6 +62,7 @@ export type ManagementReport = {
 
 export type ManagementTicket = {
   projectSla?: string;
+  supportSla?: "within" | "outside" | "unmeasured" | "excluded";
   movideskId: number;
   subject: string;
   client: string | null;
@@ -148,6 +149,7 @@ function situation(ticket: ManagementTicket) {
 }
 
 function sla(ticket: ManagementTicket): number {
+  if (ticket.supportSla) return ticket.supportSla === "within" ? 0 : ticket.supportSla === "outside" ? 1 : 2;
   if (ticket.projectSla) return ticket.projectSla === "within" ? 0 : ticket.projectSla === "outside" ? 1 : 2;
   const reported = normalize(ticket.solutionSlaIndicator);
   if (/\bnao\s+(?:foi\s+)?cumprid|\bnot met\b|\bexpired\b/.test(reported)) return 1;
@@ -158,19 +160,32 @@ function sla(ticket: ManagementTicket): number {
   return completed && ticket.dueDate ? Number(completed > ticket.dueDate) : 2;
 }
 
-function groupedTickets(name: "Analistas" | "Clientes", tickets: ManagementTicket[]): ReportTable {
+function groupedTickets(name: "Analistas" | "Clientes", tickets: ManagementTicket[], resolutions?: ManagementTicket[]): ReportTable {
   const analysts = name === "Analistas";
+  const key = (ticket: ManagementTicket) => label(analysts ? ticket.owner : ticket.client);
+  const groups = ranked(tickets, key);
+  const count = new Map<string, number>();
+  if (resolutions) {
+    const present = new Set(groups.map(group => normalize(group.name)));
+    for (const group of ranked(resolutions, key)) {
+      const id = normalize(group.name);
+      count.set(id, group.rows.length);
+      if (!present.has(id)) groups.push({ name: group.name, rows: [] });
+    }
+  }
   return {
-    sheet: name, title: name,
-    columns: [analysts ? "Responsável" : "Cliente", "Aberturas", "Em aberto", "Resolvidos", "Fechados", "Outros estados", "Participação"],
+    sheet: name, title: resolutions ? name + " · Situação das entradas e resoluções do período" : name,
+    columns: [analysts ? "Responsável" : "Cliente", "Aberturas", "Em aberto", "Resolvidos", "Fechados", "Outros estados",
+      ...(resolutions ? ["% das entradas", "Resoluções no período"] : ["Participação"])],
     percentColumn: 6,
-    rows: ranked(tickets, ticket => label(analysts ? ticket.owner : ticket.client)).map(group => [
+    rows: groups.map(group => [
       group.name, group.rows.length,
       group.rows.filter(item => situation(item) === 0).length,
       group.rows.filter(item => situation(item) === 1).length,
       group.rows.filter(item => situation(item) === 2).length,
       group.rows.filter(item => situation(item) === 3).length,
       share(group.rows.length, tickets.length),
+      ...(resolutions ? [count.get(normalize(group.name)) ?? 0] : []),
     ]),
   };
 }
@@ -197,9 +212,9 @@ const causeLabel = (ticket: ManagementTicket) => hasQualityField(ticket.cause, "
 const areaLabel = (ticket: ManagementTicket) => label(
   [ticket.businessArea, ticket.department, ticket.serviceThirdLevel, ticket.serviceSecondLevel].find(value => value?.trim()),
 );
-const displayedTicketSla = (ticket: ManagementTicket) => ["Dentro do prazo", "Fora do prazo", "Sem medição"][sla(ticket)] ?? fallback;
+const displayedTicketSla = (ticket: ManagementTicket) => ticket.supportSla === "excluded" ? "Fora da regra" : ["Dentro do prazo", "Fora do prazo", "Sem medição"][sla(ticket)] ?? fallback;
 
-export function buildManagementReport(selection: ReportSelection, sourceTickets: ManagementTicket[], tasks: ManagementTask[], now = new Date()): ManagementReport {
+export function buildManagementReport(selection: ReportSelection, sourceTickets: ManagementTicket[], tasks: ManagementTask[], now = new Date(), supportResolutions?: ManagementTicket[]): ManagementReport {
   const { scope, from, to, filters } = selection;
   const operational = scope === "operational-causes" || scope === "operational-errors";
   const azureOnly = scope === "development" || scope === "versions";
@@ -279,27 +294,29 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
     const open = tickets.filter(ticket => situation(ticket) === 0).length;
     const resolved = tickets.filter(ticket => situation(ticket) === 1).length;
     const closed = tickets.filter(ticket => situation(ticket) === 2).length;
-    const withinSla = tickets.filter(ticket => sla(ticket) === 0).length;
-    const outsideSla = tickets.filter(ticket => sla(ticket) === 1).length;
+    const eligible = supportResolutions?.filter(t => t.supportSla !== "excluded") ?? tickets;
+    const withinSla = eligible.filter(ticket => sla(ticket) === 0).length;
+    const outsideSla = eligible.filter(ticket => sla(ticket) === 1).length;
     const measured = withinSla + outsideSla;
     metrics.push({ label: "Aberturas no período", value: ticketCount }, { label: "Pendências atuais", value: open });
     if (scope === "sla" || scope === "executive" || scope === "clients") {
       metrics.push({ label: "Cumprimento do SLA", value: measured ? ratioFormatter.format(withinSla / measured) : "Sem medição",
         detail: withinSla + " de " + measured + " chamados medidos" });
-      tables.push(ranking("SLA", "Resultado", tickets, displayedTicketSla));
+      tables.push(ranking("SLA", "Resultado", eligible, displayedTicketSla));
     }
     if (scope === "sla") {
-      metrics.push({ label: "Fora do prazo", value: outsideSla }, { label: "Sem medição", value: ticketCount - measured });
-      timeline = dateRange(selection, "SLA por mês de abertura", ["Dentro do prazo", "Fora do prazo", "Sem medição"], tickets, ticket => ticket.createdDate, sla);
+      metrics.push({ label: "Fora do prazo", value: outsideSla }, { label: "Sem medição", value: eligible.length - measured });
+      timeline = dateRange(selection, supportResolutions ? "SLA por mês de resolução" : "SLA por mês de abertura",
+        ["Dentro do prazo", "Fora do prazo", "Sem medição"], eligible, ticket => supportResolutions ? ticket.resolvedDate! : ticket.createdDate, sla);
     } else {
-      metrics.push({ label: "Resolvidos e fechados", value: resolved + closed });
+      metrics.push({ label: supportResolutions ? "Resoluções no período" : "Resolvidos e fechados", value: supportResolutions?.length ?? resolved + closed });
       const statuses = ["Em aberto", "Resolvidos", "Fechados"];
       if (open + resolved + closed < ticketCount) statuses.push("Outros estados");
       timeline = dateRange(selection, "Situação atual por mês de abertura", statuses, tickets,
         ticket => ticket.createdDate, situation);
     }
-    if (scope === "executive" || scope === "analysts") tables.push(groupedTickets("Analistas", tickets));
-    if (scope === "executive" || scope === "clients") tables.push(groupedTickets("Clientes", tickets));
+    if (scope === "executive" || scope === "analysts") tables.push(groupedTickets("Analistas", tickets, supportResolutions));
+    if (scope === "executive" || scope === "clients") tables.push(groupedTickets("Clientes", tickets, supportResolutions));
     const categoryLabel = (ticket: ManagementTicket) => reportTypeLabel(ticket.category);
     tables.push(ranking("Categorias", "Categoria agrupada", tickets, categoryLabel),
       ranking("Situação dos chamados", "Status atual", tickets, ticket => label(ticket.status)));
@@ -323,7 +340,7 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
           ["Reaberturas registradas", reopened, "Chamados com data de reabertura registrada no Movidesk"],
           ["Resolução no primeiro contato", firstContactBase ? ratioFormatter.format(firstContact / firstContactBase) : "Sem medição",
             firstContact + " de " + firstContactBase + " registros preenchidos"],
-          ["Cobertura de SLA", ticketCount ? ratioFormatter.format(measured / ticketCount) : "Sem medição", measured + " chamados medidos"],
+          ["Cobertura de SLA", eligible.length ? ratioFormatter.format(measured / eligible.length) : "Sem medição", measured + " chamados medidos"],
         ] });
       if (ticketCount) {
         insights.push({ priority: open ? "MÉDIA" : "INFORMATIVA", topic: "Carteira de atendimentos",
@@ -331,8 +348,8 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
           recommendation: "Revisar idade, impacto e recorrência das pendências na próxima reunião." });
       }
     }
-    if ((scope === "executive" || scope === "sla") && ticketCount > measured) insights.push({
-      priority: "MÉDIA", topic: "Cobertura da medição", finding: ticketCount - measured + " chamado(s) sem referência válida de SLA.",
+    if ((scope === "executive" || scope === "sla") && eligible.length > measured) insights.push({
+      priority: "MÉDIA", topic: "Cobertura da medição", finding: eligible.length - measured + " chamado(s) sem referência válida de SLA.",
       recommendation: "Conferir os registros pendentes de medição ao apresentar o percentual.",
     });
   }
@@ -343,6 +360,11 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
     rows: tickets.map(ticket => [ticket.movideskId, ticket.subject, ticket.client, ticket.owner, coordinationDayKey(ticket.createdDate),
       ticket.status, reportAdjustmentType(ticket.category) ? REPORT_ADJUSTMENT_LABEL : ticket.category,
       areaLabel(ticket), causeLabel(ticket), displayedTicketSla(ticket), ticket.taskNumber]),
+  });
+  if (supportResolutions && !azureOnly && !operational) details.push({
+    sheet: "Resoluções", title: "Resoluções no período e SLA de solução",
+    columns: ["Chamado", "Assunto", "Cliente", "Responsável", "Resolução", "Categoria", "SLA"],
+    rows: supportResolutions.map(t => [t.movideskId, t.subject, t.client, t.owner, coordinationDayKey(t.resolvedDate!), t.category, displayedTicketSla(t)]),
   });
   if (azureOnly || scope === "executive") details.push({
     sheet: "Tarefas Azure", title: "Tarefas do recorte",
@@ -355,9 +377,10 @@ export function buildManagementReport(selection: ReportSelection, sourceTickets:
   return {
     scope, title: managementReportTitles[scope], from: coordinationDayKey(from), to: coordinationDayKey(to), filters, generatedAt: now.toISOString(),
     basis: azureOnly ? "Data de criação da tarefa no Azure. Em registros sem essa data, vale a sincronização."
+      : supportResolutions && !operational ? "Entradas pela abertura. Saídas e SLA de solução pela resolução no período." + (scope === "executive" ? " Correções pela criação no Azure." : "")
       : scope === "executive" ? "Abertura do chamado no Movidesk e criação da correção no Azure."
       : "Data de abertura do chamado no Movidesk. Situação e classificação na posição atual.",
-    records: azureOnly ? tasks.length : ticketCount + (scope === "executive" ? tasks.length : 0),
+    records: azureOnly ? tasks.length : (supportResolutions && !operational ? new Set([...tickets, ...supportResolutions].map(t => t.movideskId)).size : ticketCount) + (scope === "executive" ? tasks.length : 0),
     metrics, tables, details, insights, timeline,
   };
 }

@@ -111,3 +111,17 @@ test("a situação atual prevalece para chamados reabertos e cancelados", () => 
   assert.deepEqual(report.timeline.months[0]?.values, [1, 0, 0, 1]);
   assert.deepEqual(report.tables.find(table => table.sheet === "Correções")?.rows[2], ["Priorizadas", 1]);
 });
+
+test("resoluções do período incluem clientes e analistas sem entradas, inclusive na exportação", async () => {
+  const previous = { ...tickets[0]!, movideskId: 125, createdDate: date("2025-12-17T10:00:00Z"),
+    owner: "Outro responsável", client: "Outro cliente", supportSla: "within" as const };
+  const result = buildManagementReport({ scope: "executive", from, to, filters: {} }, tickets, tasks, reference, [tickets[0]!, previous]);
+  for (const sheet of ["Analistas", "Clientes"]) {
+    const table = result.tables.find(t => t.sheet === sheet)!;
+    assert.equal(table.columns.at(-1), "Resoluções no período");
+    assert.deepEqual(table.rows.map(row => [row[1], row.at(-1)]), [[2, 1], [0, 1]]);
+  }
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await exportManagementWorkbook(result));
+  assert.ok(workbook.getWorksheet("Análise")!.getSheetValues().flat().includes("Resoluções no período"));
+});

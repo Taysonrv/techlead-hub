@@ -1,3 +1,6 @@
+import { movideskPosition } from "../services/SupportIndicatorsService";
+import { backlogSpans, canceled, norm, resolvedWhere, supportMetrics, terminal } from "../domain/SupportMetrics";
+import { supportCustomer, supportCustomers } from "../domain/OperationalScope";
 import { isEvolution, withDeliveryScope } from "../domain/AzureDelivery";
 import { operationalRisk } from "../domain/OperationalRisk";
 import { qualityTicketOpen } from "../domain/OperationalQualityEvidence";
@@ -43,21 +46,9 @@ export class DashboardController {
             }
           : {};
 
-      const resolvedDateWhere =
-        period
-          ? {
-              resolvedDate: {
-                gte: period.start,
-                lt: period.end,
-              },
-            }
-          : {
-              resolvedDate: {
-                not: null,
-              },
-            };
-
-      const closedDateWhere = { ...resolvedDateWhere, baseStatus: "Closed" };
+      const dates = period ? { gte: period.start, lt: period.end } : { not: null };
+      const resolvedDateWhere = resolvedWhere(dates);
+      const closedDateWhere = { resolvedDate: dates, baseStatus: "Closed" };
 
       /*
        * IMPORTANTE:
@@ -150,13 +141,6 @@ export class DashboardController {
           where: dashboardWhere({
             ...snapshotWhere,
             ...closedDateWhere,
-            NOT: {
-              OR: [
-                { baseStatus: "Canceled" },
-                { status: { contains: "cancel", mode: "insensitive" } },
-                { canceledDate: { not: null } },
-              ],
-            },
           }),
         }),
 
@@ -1027,8 +1011,10 @@ export class DashboardController {
       const phase = parsePortfolio(req.query.portfolio);
       if (!phase) return res.status(400).json({ error: "Carteira inválida." });
 
+      const cutoff = phase === "production" ? (await movideskPosition()).position : null;
+      const position = cutoff ?? new Date();
       const tickets = await prisma.ticket.findMany({
-            where: movideskDashboardScope(phase),
+            where: cutoff ? scopedTicketWhere({ createdDate: { lte: cutoff } }) : movideskDashboardScope(phase),
 
             /* O payload completo é carregado somente no detalhe. */
             select: {
@@ -1040,6 +1026,11 @@ export class DashboardController {
               serviceSecondLevel: true, serviceThirdLevel: true,
               businessArea: true, createdDate: true, dueDate: true, slaSolutionDueDate: true, slaPaused: true,
               firstResponseDueDate: true, firstResponseDate: true,
+              slaResponseDueDate: true, slaRealResponseDate: true,
+              statusHistories: phase === "implementation" ? false : {
+                select: { changedDate: true, status: true, justification: true },
+                orderBy: [{ changedDate: "asc" }, { id: "asc" }],
+              },
               resolvedDate: true, closedDate: true, canceledDate: true,
               reopenedDate: true, lastActionDate: true, lastUpdate: true,
               actionCount: true, resolvedInFirstCall: true,
@@ -1097,7 +1088,7 @@ export class DashboardController {
       const surveys = new Map<number, { value: number; responseDate: Date }[]>();
       const csatByTicket = new Map<number, (typeof csatResponses)[number]>();
       for (const response of csatResponses) {
-        if (response.ticketId && response.responseDate && response.value != null && response.value >= 1 && response.value <= 5) {
+        if (response.ticketId && response.responseDate && response.value != null && response.value >= 1 && response.value <= 5 && (!cutoff || response.responseDate <= cutoff)) {
           const votes = surveys.get(response.ticketId) ?? [];
           votes.push({ value: response.value, responseDate: response.responseDate });
           surveys.set(response.ticketId, votes);
@@ -1167,9 +1158,12 @@ export class DashboardController {
         if (workItem.movideskTicket) azureByMovideskId.set(workItem.movideskTicket, withDeliveryScope(workItem));
       });
 
+      const customers = supportCustomers();
       const result =
         tickets.map(
           (ticket) => {
+            const support = phase === "production" || (phase === "all" && !!supportCustomer({ ...ticket, isDeleted: false }, customers));
+            const state = norm(ticket.baseStatus || ticket.status);
             const categoryKey = normalize(ticket.category ?? "");
             const cause = categoryKey === "problema" ? ticket.cause ?? null : null;
             const reason = categoryKey === "duvida" ? ticket.reason ?? null : null;
@@ -1262,19 +1256,22 @@ export class DashboardController {
               ticket.businessArea,
 
             /* Datas */
-
+            ...(support ? {
+              supportMetrics: supportMetrics(ticket),
+              supportSpans: backlogSpans(ticket.statusHistories ?? [], terminal(state) || canceled(state), position),
+            } : {}),
             createdDate:
               ticket.createdDate,
 
-            dueDate: categoryKey==="evolucao" ? null : ticket.dueDate,
+            dueDate: categoryKey==="evolucao" ? null : support ? ticket.slaSolutionDueDate ?? ticket.dueDate : ticket.dueDate,
             slaSolutionDueDate: categoryKey==="evolucao" ? null : ticket.slaSolutionDueDate,
             slaPaused: categoryKey!=="evolucao" && ticket.slaPaused,
 
             firstResponseDueDate:
-              ticket.firstResponseDueDate,
+              support ? ticket.slaResponseDueDate : ticket.firstResponseDueDate,
 
             firstResponseDate:
-              ticket.firstResponseDate,
+              support ? ticket.slaRealResponseDate : ticket.firstResponseDate,
 
             resolvedDate:
               ticket.resolvedDate,
@@ -1534,15 +1531,10 @@ function dashboardWhere(where: Prisma.TicketWhereInput = {}): Prisma.TicketWhere
 }
 
 async function getLatestSnapshotWhere(): Promise<SnapshotWhere> {
-  /*
-   * Cada número do Movidesk é único no banco. Excel, JSON e API apenas
-   * atualizam o mesmo registro; portanto, a visão operacional não deve
-   * depender do último arquivo importado. Isso permite importar lotes
-   * JSON complementares sem ocultar tickets de lotes anteriores.
-   */
-  return {
-    ...movideskDashboardScope(),
-  };
+  // Limita a abertura pela mesma posição dos Indicadores, sem descartar lotes antigos.
+  // AND preserva esse limite quando a consulta também filtra a data de abertura.
+  const { position } = await movideskPosition();
+  return position ? { AND: [{ createdDate: { lte: position } }] } : {};
 }
 
 type DashboardPeriod = {
@@ -1592,27 +1584,8 @@ function getPeriod(
       monthIndex <= 11
     ) {
       return {
-        start:
-          new Date(
-            year,
-            monthIndex,
-            1,
-            0,
-            0,
-            0,
-            0
-          ),
-
-        end:
-          new Date(
-            year,
-            monthIndex + 1,
-            1,
-            0,
-            0,
-            0,
-            0
-          ),
+        start: new Date(Date.UTC(year, monthIndex, 1, 3)),
+        end: new Date(Date.UTC(year, monthIndex + 1, 1, 3)),
       };
     }
   }
@@ -1656,8 +1629,8 @@ function getPeriod(
       endInclusive
     );
 
-  end.setDate(
-    end.getDate() + 1
+  end.setUTCDate(
+    end.getUTCDate() + 1
   );
 
   if (
@@ -1714,28 +1687,8 @@ function parseDateOnly(
   const day =
     Number(match[3]);
 
-  const date =
-    new Date(
-      year,
-      month - 1,
-      day,
-      0,
-      0,
-      0,
-      0
-    );
-
-  if (
-    date.getFullYear() !==
-      year ||
-    date.getMonth() !==
-      month - 1 ||
-    date.getDate() !==
-      day
-  ) {
-    return null;
-  }
-
+  const date = new Date(Date.UTC(year, month - 1, day, 3));
+  if (date.toISOString().slice(0, 10) !== value) return null;
   return date;
 }
 

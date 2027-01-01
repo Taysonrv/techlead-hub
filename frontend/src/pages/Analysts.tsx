@@ -1,3 +1,5 @@
+import { clientDateBounds, previousClientRange } from "../utils/clientPeriods";
+import { selectableOwner } from "./indicators/filterOptions";
 import { HubToast } from "../components/HubToast";
 import { HubCardHeader } from "../components/HubCardHeader";
 import { separateProtocol } from "../utils/drilldownRows";
@@ -51,7 +53,7 @@ import { useAuth } from "../context/AuthContext";
 import { useTheme } from "@mui/material/styles";
 
 import { api } from "../services/api";
-import { isOperationallyOpen, summarizeSurveys } from "../utils/operationalMetrics";
+import { isOperationallyOpen, resolvedInPeriod, summarizeSurveys } from "../utils/operationalMetrics";
 import { getTicketSnapshot, getTicketSnapshotState, subscribeTicketSnapshotRefresh } from "../services/ticketSnapshot";
 import { useFilters } from "../context/FiltersContext";
 import { PeriodFilter } from "../components/PeriodFilter";
@@ -315,30 +317,9 @@ type ProductivityDrilldown = {
    automaticamente aos filtros.
 ===================================================== */
 
-const KNOWN_SQUADS = [
-  "Suporte SIMER BDS",
-  "Coordenação",
-  "Nível 1",
-  "Nível 2",
-  "Nível 3",
-  "Nível 1 Legal e Contábil",
-  "Nível 2 Legal e Contábil",
-  "Nível 3 Legal e Contábil",
-] as const;
-
+const ticketOwner = (ticket: Ticket) => ticket.owner?.trim() || "Sem responsável";
 const isOfficialSupportAnalyst = (value: string | null | undefined) =>
   Boolean(value && SUPPORT_ANALYSTS.some((name) => namesLikelySamePerson(name, value)));
-
-const isAllowedSquad = (value: string | null | undefined) => {
-  const normalized = normalize(value);
-  return [
-    "suporte simer bds", "simer bds", "bds",
-    "coordenacao",
-    "nivel 1", "nivel 2", "nivel 3",
-    "nivel 1 legal e contabil", "nivel 2 legal e contabil", "nivel 3 legal e contabil",
-    "legislacao n1", "legislacao n2", "legislacao n3",
-  ].includes(normalized);
-};
 
 /* =====================================================
    CORES DO GRÁFICO DE PIZZA
@@ -568,118 +549,43 @@ export function Analysts() {
      PERÍODO GLOBAL
   ===================================================== */
 
-  const periodTickets = useMemo(() => {
-    const start =
-      effectiveStartDate;
-
-    const end =
-      effectiveEndDate;
-
-    return tickets.filter((ticket) => {
-      const created =
-        new Date(ticket.createdDate);
-
-      return (
-        created >= start &&
-        created <= end
-      );
-    });
-  }, [
-    tickets,
-    effectiveStartDate,
-    effectiveEndDate,
-  ]);
-
-  const previousPeriodTickets = useMemo(() => {
-    const start = effectiveStartDate;
-    const end = effectiveEndDate;
-    const spanMs = Math.max(1, end.getTime() - start.getTime() + 1);
-    const previousEnd = new Date(start.getTime() - 1);
-    const previousStart = new Date(previousEnd.getTime() - spanMs + 1);
-    return tickets.filter((ticket) => {
-      const created = new Date(ticket.createdDate);
-      if (created < previousStart || created > previousEnd) return false;
-      if (!isOfficialSupportAnalyst(ticket.owner)) return false;
-      if (selectedSquad && (ticket.ownerTeam ?? ticket.team) !== selectedSquad) return false;
-      if (selectedBusinessArea && ticket.businessArea !== selectedBusinessArea) return false;
-      if (selectedService && (ticket.serviceSecondLevel ?? ticket.service) !== selectedService) return false;
-      if (selectedAnalyst && ticket.owner !== selectedAnalyst) return false;
-      return true;
-    });
-  }, [tickets, effectiveStartDate, effectiveEndDate, selectedSquad, selectedBusinessArea, selectedService, selectedAnalyst]);
-
-  /* =====================================================
-     SQUADS DISPONÍVEIS
-  ===================================================== */
-
-  const squads = useMemo(() => {
-    const apiTeams = periodTickets
-      .map((ticket) => (ticket.ownerTeam ?? ticket.team))
-      .filter((value): value is string => Boolean(value?.trim()) && isAllowedSquad(value));
-
-    return Array.from(new Set([...KNOWN_SQUADS, ...apiTeams]))
-      .filter(isAllowedSquad)
-      .sort((a, b) => a.localeCompare(b, "pt-BR"));
-  }, [periodTickets]);
-
-  /* =====================================================
-     FILTRO POR SQUAD
-  ===================================================== */
-
+  const bounds = useMemo(() => ({ start: effectiveStartDate, end: effectiveEndDate }), [effectiveStartDate, effectiveEndDate]);
+  const previousBounds = useMemo(() => clientDateBounds(previousClientRange({
+    startDate: formatDateForApi(bounds.start), endDate: formatDateForApi(bounds.end),
+  })), [bounds]);
+  const periodTickets = useMemo(() => tickets.filter(t =>
+    new Date(t.createdDate) >= bounds.start && new Date(t.createdDate) <= bounds.end), [tickets, bounds]);
+  // As opções também precisam incluir quem resolveu chamados de meses anteriores.
+  const activeTickets = useMemo(() => tickets.filter(t =>
+    (new Date(t.createdDate) >= bounds.start && new Date(t.createdDate) <= bounds.end) ||
+    resolvedInPeriod(t, bounds) || summarizeSurveys([t], bounds).measured), [tickets, bounds]);
+  const squads = useMemo(() => Array.from(new Set(activeTickets.map(t => t.ownerTeam ?? t.team)
+    .filter((name): name is string => !!name?.trim()))).sort((a,b) => a.localeCompare(b, "pt-BR")), [activeTickets]);
   const businessAreas = useMemo(() => Array.from(new Set(
-    periodTickets.map((ticket) => ticket.businessArea?.trim()).filter((value): value is string => Boolean(value))
-  )).sort((a, b) => a.localeCompare(b, "pt-BR")), [periodTickets]);
-
+    activeTickets.map(t => t.businessArea?.trim()).filter((name): name is string => !!name)
+  )).sort((a, b) => a.localeCompare(b, "pt-BR")), [activeTickets]);
   const services = useMemo(() => Array.from(new Set(
-    periodTickets.map((ticket) => (ticket.serviceSecondLevel ?? ticket.service)?.trim()).filter((value): value is string => Boolean(value))
-  )).sort((a, b) => a.localeCompare(b, "pt-BR")), [periodTickets]);
+    activeTickets.map(t => (t.serviceSecondLevel ?? t.service)?.trim()).filter((name): name is string => !!name)
+  )).sort((a, b) => a.localeCompare(b, "pt-BR")), [activeTickets]);
 
   useEffect(() => {
     if (selectedBusinessArea && !businessAreas.includes(selectedBusinessArea)) setSelectedBusinessArea("");
     if (selectedService && !services.includes(selectedService)) setSelectedService("");
   }, [selectedBusinessArea, businessAreas, selectedService, services]);
 
-  const squadTickets = useMemo(() => {
-    return periodTickets.filter((ticket) => {
-      if (!isOfficialSupportAnalyst(ticket.owner)) return false;
-      if (selectedSquad && (ticket.ownerTeam ?? ticket.team) !== selectedSquad) return false;
-      if (selectedBusinessArea && ticket.businessArea !== selectedBusinessArea) return false;
-      if (selectedService && (ticket.serviceSecondLevel ?? ticket.service) !== selectedService) return false;
-      return true;
-    });
-  }, [
-    periodTickets,
-    selectedSquad,
-    selectedBusinessArea,
-    selectedService,
-  ]);
-
-  /* =====================================================
-     ANALISTAS DISPONÍVEIS
-  ===================================================== */
-
-  const analystOptions = useMemo(() => {
-    return Array.from(
-      new Set(
-        squadTickets
-          .map(
-            (ticket) =>
-              ticket.owner
-          )
-          .filter(
-            (
-              value
-            ): value is string =>
-              Boolean(value?.trim()) && isOfficialSupportAnalyst(value)
-          )
-      )
-    ).sort((a, b) =>
-      a.localeCompare(
-        b,
-        "pt-BR"
-      )
-    );
-  }, [squadTickets]);
+  const inSquad = useMemo(() => (t: Ticket) =>
+    (!selectedSquad || (t.ownerTeam ?? t.team) === selectedSquad) &&
+    (!selectedBusinessArea || t.businessArea?.trim() === selectedBusinessArea) &&
+    (!selectedService || (t.serviceSecondLevel ?? t.service)?.trim() === selectedService),
+    [selectedSquad, selectedBusinessArea, selectedService]);
+  const analystOptions = useMemo(() => Array.from(new Set(activeTickets.filter(inSquad)
+    .map(ticketOwner).filter(selectableOwner))).sort((a, b) => a.localeCompare(b, "pt-BR")), [activeTickets, inSquad]);
+  const matchesFilters = useMemo(() => (t: Ticket) =>
+    inSquad(t) && (!selectedAnalyst || ticketOwner(t) === selectedAnalyst), [inSquad, selectedAnalyst]);
+  const filtered = useMemo(() => tickets.filter(matchesFilters), [tickets, matchesFilters]);
+  const resolvedInRange = useMemo(() => filtered.filter(t => resolvedInPeriod(t, bounds)), [filtered, bounds]);
+  const previousPeriodTickets = useMemo(() => filtered.filter(t =>
+    new Date(t.createdDate) >= previousBounds.start && new Date(t.createdDate) <= previousBounds.end), [filtered, previousBounds]);
 
   useEffect(() => {
     if (defaultAnalystApplied.current || selectedAnalyst || !user?.name || analystOptions.length === 0) return;
@@ -697,31 +603,17 @@ export function Analysts() {
      FILTRO FINAL DA TELA
   ===================================================== */
 
-  const scopedTickets = useMemo(() => {
-    if (!selectedAnalyst) {
-      return squadTickets;
-    }
-
-    return squadTickets.filter(
-      (ticket) =>
-        ticket.owner ===
-        selectedAnalyst
-    );
-  }, [
-    squadTickets,
-    selectedAnalyst,
-  ]);
+  const scopedTickets = useMemo(() => periodTickets.filter(matchesFilters), [periodTickets, matchesFilters]);
 
   const operationalTrend = useMemo(() => {
-    const summarize = (items: Ticket[]) => {
+    const summarize = (items: Ticket[], resolved: number) => {
       const open = items.filter(isOpen).length;
       const critical = items.filter((ticket) => isOpen(ticket) && normalize(ticket.urgency) === "critica").length;
       const stopped = items.filter((ticket) => ticket.baseStatus === "Stopped").length;
-      const resolved = items.filter((ticket) => ticket.baseStatus === "Resolved" || ticket.baseStatus === "Closed").length;
       return { total: items.length, open, critical, stopped, resolved };
     };
-    const current = summarize(scopedTickets);
-    const previous = summarize(previousPeriodTickets);
+    const current = summarize(scopedTickets, resolvedInRange.length);
+    const previous = summarize(previousPeriodTickets, filtered.filter(t => resolvedInPeriod(t, previousBounds)).length);
     const delta = (now: number, before: number) => before === 0 ? (now === 0 ? 0 : null) : Math.round(((now - before) / before) * 1000) / 10;
     return {
       current,
@@ -732,7 +624,7 @@ export function Analysts() {
       stoppedDelta: delta(current.stopped, previous.stopped),
       resolvedDelta: delta(current.resolved, previous.resolved),
     };
-  }, [scopedTickets, previousPeriodTickets]);
+  }, [scopedTickets, previousPeriodTickets, resolvedInRange, filtered, previousBounds]);
 
   /* =====================================================
      LIMPA ANALISTA SE TROCAR O SQUAD
@@ -766,8 +658,7 @@ export function Analysts() {
 
     scopedTickets.forEach(
       (ticket) => {
-        if (!isOfficialSupportAnalyst(ticket.owner)) return;
-        const owner = ticket.owner!;
+        const owner = ticketOwner(ticket);
 
         if (
           !grouped.has(owner)
@@ -784,6 +675,13 @@ export function Analysts() {
       }
     );
 
+    const solutions = new Map<string, Ticket[]>();
+    for (const ticket of resolvedInRange) {
+      const owner = ticketOwner(ticket);
+      if (!grouped.has(owner)) grouped.set(owner, []);
+      if (!solutions.has(owner)) solutions.set(owner, []);
+      solutions.get(owner)!.push(ticket);
+    }
     const result:
       AnalystMetric[] =
       Array.from(
@@ -814,14 +712,7 @@ export function Analysts() {
                 "Stopped"
             );
 
-          const resolvedTickets =
-            ownerTickets.filter(
-              (ticket) =>
-                ticket.baseStatus ===
-                  "Resolved" ||
-                ticket.baseStatus ===
-                  "Closed"
-            );
+          const resolvedTickets = solutions.get(owner) ?? [];
 
           const uniqueClients =
             new Set(
@@ -861,7 +752,7 @@ export function Analysts() {
             );
 
           const lifetimes =
-            ownerTickets
+            resolvedTickets
               .map(
                 (ticket) =>
                   ticket.lifetimeMinutes
@@ -1020,7 +911,7 @@ export function Analysts() {
         );
       }
     );
-  }, [scopedTickets]);
+  }, [scopedTickets, resolvedInRange]);
 
   const teamBalance = useMemo(() => {
     if (!analysts.length) return null;
@@ -1041,14 +932,7 @@ export function Analysts() {
   ===================================================== */
 
   // Use response dates, including reviews for tickets opened before the period.
-  const csat = useMemo(() => summarizeSurveys(tickets.filter(ticket =>
-    isOfficialSupportAnalyst(ticket.owner) &&
-    (!selectedAnalyst || ticket.owner === selectedAnalyst) &&
-    (!selectedSquad || (ticket.ownerTeam ?? ticket.team) === selectedSquad) &&
-    (!selectedBusinessArea || ticket.businessArea === selectedBusinessArea) &&
-    (!selectedService || (ticket.serviceSecondLevel ?? ticket.service) === selectedService)
-  ), { start: effectiveStartDate, end: effectiveEndDate }),
-  [tickets, effectiveStartDate, effectiveEndDate, selectedAnalyst, selectedSquad, selectedBusinessArea, selectedService]);
+  const csat = useMemo(() => summarizeSurveys(filtered, bounds), [filtered, bounds]);
 
   const summary = useMemo(() => {
     const openTickets =
@@ -1056,14 +940,7 @@ export function Analysts() {
         isOpen
       );
 
-    const resolvedTickets =
-      scopedTickets.filter(
-        (ticket) =>
-          ticket.baseStatus ===
-            "Resolved" ||
-          ticket.baseStatus ===
-            "Closed"
-      );
+    const resolvedTickets = resolvedInRange;
 
     const attentionTickets =
       openTickets.filter(
@@ -1118,7 +995,7 @@ export function Analysts() {
           .map((ticket) => ticket.azureWorkItem!.id)
       ).size,
     };
-  }, [scopedTickets]);
+  }, [scopedTickets, resolvedInRange]);
 
   const scopedAzureItems =
     useMemo(() => {
@@ -1590,12 +1467,7 @@ export function Analysts() {
     showTickets(
       `Analista: ${analyst}`,
 
-      scopedTickets.filter(
-        (ticket) =>
-          (ticket.owner ??
-            "Sem responsável") ===
-          analyst
-      ),
+      [...new Set([...scopedTickets, ...resolvedInRange])].filter(t => ticketOwner(t) === analyst),
 
       "Carteira do analista no período selecionado"
     );
@@ -2113,28 +1985,22 @@ export function Analysts() {
           info={{
             title: "Resolvidos / Fechados",
             summary:
-              "Tickets da seleção atual que se encontram resolvidos ou fechados.",
+              "Tickets resolvidos no período, inclusive de aberturas anteriores.",
             calculation:
-              "Contagem de Ticket.baseStatus = Resolved ou Closed.",
+              "Resoluções no intervalo com estado atual Resolvido ou Fechado.",
             source:
               "Movidesk",
             reference:
-              "Ticket.baseStatus",
+              "Ticket.resolvedDate e Ticket.baseStatus",
             periodRule:
-              "A população é formada pelos tickets do período e filtros atuais.",
+              "Data de resolução no período selecionado.",
             notes:
               "Clique para conferir todos os tickets que compõem este resultado.",
           }}
           onClick={() =>
             showTickets(
               "Tickets resolvidos / fechados",
-              scopedTickets.filter(
-                (ticket) =>
-                  ticket.baseStatus ===
-                    "Resolved" ||
-                  ticket.baseStatus ===
-                    "Closed"
-              )
+              resolvedInRange
             )
           }
         />
@@ -3525,7 +3391,7 @@ export function Analysts() {
                 variant="caption"
                 color="text.secondary"
               >
-                Clique no nome ou nos indicadores para investigar. Expanda os squads para ver a lista.
+                Resolvidos e tempo médio seguem a data de resolução. As entradas seguem a data de abertura.
               </Typography>
             </Box>
 
@@ -3540,14 +3406,7 @@ export function Analysts() {
         <AnalystTable view="performance">
               {analysts.slice(analystsPage * 10, analystsPage * 10 + 10).map(
                 (analyst) => {
-                  const analystTickets =
-                    scopedTickets.filter(
-                      (ticket) =>
-                        (ticket.owner ??
-                          "Sem responsável") ===
-                        analyst.owner
-                    );
-
+                  const analystTickets = scopedTickets.filter(t => ticketOwner(t) === analyst.owner);
                   return (
                     <TableRow
                       key={
@@ -3668,16 +3527,7 @@ export function Analysts() {
                         onClick={() =>
                           showTickets(
                             `${analyst.owner} - Resolvidos`,
-
-                            analystTickets.filter(
-                              (
-                                ticket
-                              ) =>
-                                ticket.baseStatus ===
-                                  "Resolved" ||
-                                ticket.baseStatus ===
-                                  "Closed"
-                            )
+                            resolvedInRange.filter(t => ticketOwner(t) === analyst.owner)
                           )
                         }
                       />

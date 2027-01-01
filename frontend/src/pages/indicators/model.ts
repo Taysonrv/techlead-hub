@@ -237,6 +237,33 @@ export function byAuthor(rows: Row[]) {
   return [...result.entries()];
 }
 const published: Record<string, number> = { "2026-09": 1135.2, "2026-10": 1320, "2026-11": 1214.7 };
+function capacity(range: Range, today: string, personal: boolean) {
+  const fixed = new Set<string>();
+  const inside = (s: string) => s >= range.from && s <= range.to;
+  let available = 0;
+  if (!personal)
+    for (const [m, h] of Object.entries(published))
+      if (inside(m + "-01") && inside(add(month(m + "-01", 1), -1)) && today > add(month(m + "-01", 1), -1)) {
+        fixed.add(m);
+        available += h;
+      }
+  return { fixed, publishedHours: available };
+}
+
+export type SupportHours = { today: string; days: { date: string; minutes: number; people: number }[] };
+export function teamEffectiveness({ today, days }: SupportHours, range: Range) {
+  const { fixed, publishedHours } = capacity(range, today, false);
+  let minutes = 0, workdays = 0;
+  for (const row of days) {
+    if (row.date < range.from || row.date > range.to || row.date >= today) continue;
+    minutes += row.minutes;
+    if (!fixed.has(row.date.slice(0, 7))) workdays += row.people;
+  }
+  const available = publishedHours + workdays * 8.8;
+  const hours = minutes / 60;
+  return { available, hours, percentage: rate(hours, available) };
+}
+
 export function measures(feed: Feed, f: Filters) {
   const all = new Map(feed.tickets.map((t) => [t.ticket, t]));
   const scoped = new Map(
@@ -285,16 +312,8 @@ export function measures(feed: Feed, f: Filters) {
     const median = mid ? (support[Math.floor(mid)].idade! + support[Math.ceil(mid) - 1].idade!) / 2 : null;
     const sla = done.filter((t) => t.sla_solucao),
       resp = open.filter((t) => t.sla_resposta);
-    const fixed = new Set<string>(),
-      workdays = new Set<string>(),
-      tickets = new Map<string, Row>();
-    let available = 0;
-    if (!f.responsavel.length)
-      for (const [m, h] of Object.entries(published))
-        if (inside(m + "-01") && inside(add(month(m + "-01", 1), -1)) && today > add(month(m + "-01", 1), -1)) {
-          fixed.add(m);
-          available += h;
-        }
+    const { fixed, publishedHours } = capacity(range, today, !!f.responsavel.length);
+    const workdays = new Set<string>(), tickets = new Map<string, Row>();
     for (const a of tasks) {
       if (!inside(a.data)) continue;
       const t = all.get(a.ticket);
@@ -311,7 +330,7 @@ export function measures(feed: Feed, f: Filters) {
         .sort((a, b) => b[1] - a[1])
         .map(([k]) => k)
         .join(", ");
-    available += workdays.size * 8.8;
+    const available = publishedHours + workdays.size * 8.8;
     const hours = minutes(ef) / 60;
     const ratios = {
       sla: rate(sla.filter(onTime).length, sla.length),

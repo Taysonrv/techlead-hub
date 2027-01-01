@@ -58,7 +58,7 @@ import { KpiCard as ExecutiveKpiCard } from "../components/KpiCard";
 import { ExportTicketsButton } from "../components/ExportTicketsButton";
 import { useFilters } from "../context/FiltersContext";
 import { aliareColors } from "../theme/theme";
-import { calculateTimestampSla } from "../utils/timestampSla";
+import { calculateTimestampSla, slaTargets } from "../utils/timestampSla";
 import { summarizeSurveys, auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
 import { calculateServiceLevel } from "../utils/serviceLevel";
 import {
@@ -1069,13 +1069,13 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       title: "SLA 1ª Resposta",
       value: formatSlaPercentage(responseSla),
       description: formatSlaDescription(responseSla),
-      severity: slaSeverity(responseSla),
+      severity: slaSeverity(responseSla, slaTargets.response),
       info: {
         title: "SLA 1ª Resposta",
         summary: "Percentual de tickets medidos que receberam a primeira resposta dentro do prazo.",
         calculation: "Tickets dentro do prazo ÷ tickets com medição válida × 100.",
         source: "Movidesk · timestamps e prazos sincronizados",
-        reference: "firstResponseDate ≤ firstResponseDueDate",
+        reference: "slaRealResponseDate ≤ slaResponseDueDate",
         periodRule: "Considera tickets abertos no período selecionado.",
         notes: "Registros sem medição ficam fora do denominador.",
       },
@@ -1086,13 +1086,13 @@ function FilteredDashboard({ portfolio }: { portfolio: Portfolio }) {
       title: "SLA Solução",
       value: formatSlaPercentage(solutionSla),
       description: formatSlaDescription(solutionSla),
-      severity: slaSeverity(solutionSla),
+      severity: slaSeverity(solutionSla, slaTargets.solution),
       info: {
         title: "SLA Solução",
         summary: "Percentual de tickets concluídos até o prazo de solução informado.",
         calculation: "Tickets concluídos no prazo ÷ tickets com timestamps válidos × 100.",
         source: "Movidesk · timestamps e prazos sincronizados",
-        reference: "resolvedDate ≤ dueDate",
+        reference: "resolvedDate ≤ slaSolutionDueDate",
         periodRule: "Considera tickets resolvidos no período selecionado, independentemente da data de abertura.",
         notes: "Registros sem medição ficam fora do denominador.",
       },
@@ -2807,10 +2807,9 @@ function formatSlaDescription(summary: { within: number; outside: number; unmeas
   return `${summary.within + summary.outside} medidos • ${summary.unmeasured} sem medição`;
 }
 
-function slaSeverity(summary: { percentage: number | null }): Severity {
+function slaSeverity(summary: { percentage: number | null }, target: number): Severity {
   if (summary.percentage === null) return "default";
-  if (summary.percentage >= 90) return "success";
-  if (summary.percentage >= 80) return "warning";
+  if (summary.percentage >= target) return "success";
   return "error";
 }
 

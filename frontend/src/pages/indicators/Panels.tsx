@@ -1,3 +1,4 @@
+import { slaTargets } from "../../utils/timestampSla";
 import {
   ageColors,
   blue,
@@ -98,7 +99,7 @@ function Goal({ card, s }: Pick<Props, "card" | "s">) {
   );
 }
 
-const targets = { sla: 97, resp: 75, ef: 75 };
+const targets = { sla: slaTargets.solution, resp: slaTargets.response, ef: 75 };
 const agingTarget: number | undefined = undefined;
 const delta = (v: number, d = 1) => (v > 0 ? "+" : "") + nf(v, d);
 const split = { sla: onTime, resp: answered, csat: good };

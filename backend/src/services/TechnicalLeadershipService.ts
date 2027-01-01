@@ -1,3 +1,6 @@
+import { isClosed, statusAuthor } from "../domain/SupportIndicators";
+import { movideskPosition } from "./SupportIndicatorsService";
+import { backlogSpans, canceled, day, isReopening, norm, resolutionDate, supportMetrics, terminal } from "../domain/SupportMetrics";
 import { linkedTaskIsActive } from "../domain/OperationalQualityEvidence";
 import { scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import { prisma } from "../database/prisma";
@@ -31,8 +34,8 @@ export class TechnicalLeadershipService {
 
     const requestedDays = Math.min(Math.max(params.days ?? 30, 1), 3660);
     const now = new Date();
-    const parsedStart = params.startDate ? new Date(`${params.startDate}T00:00:00`) : null;
-    const parsedEnd = params.endDate ? new Date(`${params.endDate}T23:59:59.999`) : null;
+    const parsedStart = params.startDate ? new Date(`${params.startDate}T00:00:00-03:00`) : null;
+    const parsedEnd = params.endDate ? new Date(`${params.endDate}T23:59:59.999-03:00`) : null;
     const customRange = Boolean(parsedStart && parsedEnd && !Number.isNaN(parsedStart.getTime()) && !Number.isNaN(parsedEnd.getTime()) && parsedStart <= parsedEnd);
     const periodStart = customRange ? parsedStart! : new Date(now.getTime() - requestedDays * 86400000);
     const periodEnd = customRange ? parsedEnd! : now;
@@ -51,18 +54,19 @@ export class TechnicalLeadershipService {
     const finalizedTicket = (ticket: { baseStatus: string | null; status: string }) =>
       isOperationalTicketFinalized(ticket);
     const terminalTask = isTerminalWorkItemState;
+    const { position } = await movideskPosition();
     const ticketWhere: Prisma.TicketWhereInput = {
       AND: [
         coordinationTicketScope(),
+        ...(position ? [{ createdDate: { lte: position } }] : []),
         { isDeleted: false },
         ...(params.client ? [{ client: { equals: params.client, mode: "insensitive" as const } }] : []),
         ...(params.user ? [{ owner: { equals: params.user, mode: "insensitive" as const } }] : []),
       ],
     };
-    const tickets = await prisma.ticket.findMany({
+    const ticketRows = await prisma.ticket.findMany({
       where: scopedTicketWhere(ticketWhere),
       orderBy: [{ lastUpdate: "desc" }, { createdDate: "desc" }],
-      take: 5000,
       select: {
         id: true, movideskId: true, subject: true, category: true, cause: true, reason: true, urgency: true,
         status: true, baseStatus: true, client: true, owner: true, service: true,
@@ -70,9 +74,22 @@ export class TechnicalLeadershipService {
         createdDate: true, dueDate: true, lastUpdate: true, lastActionDate: true,
         resolvedDate: true, closedDate: true, canceledDate: true, reopenedDate: true, firstResponseDate: true,
         contact: true, resolvedInFirstCall: true, lifetimeMinutes: true, stoppedMinutes: true,
+        slaSolutionDueDate: true, slaResponseDueDate: true, slaRealResponseDate: true,
+        statusHistories: {
+          where: { changedDate: { lte: position ?? now } },
+          select: { id: true, changedDate: true, status: true, justification: true },
+          orderBy: [{ changedDate: "asc" }, { id: "asc" }],
+        },
         taskNumber: true, taskStatus: true, solutionSlaIndicator: true, responseSlaIndicator: true,
       },
     });
+    // Não carregar históricos nos detalhes retornados ao usuário.
+    const tickets = ticketRows.map(({ statusHistories, ...ticket }) => ({
+      ...ticket, metrics: supportMetrics(ticket),
+      reopenings: statusHistories.flatMap((e, i) =>
+        e.changedDate && e.changedDate <= now && isReopening(norm(statusHistories[i - 1]?.status), norm(e.status))
+          ? [e.changedDate] : []),
+    }));
     const ticketIds = tickets.map((ticket) => ticket.movideskId);
     const taskIds = tickets.map((ticket) => ticket.taskNumber).filter((id): id is number => id !== null);
     const tasks = await prisma.azureWorkItem.findMany({
@@ -263,22 +280,10 @@ export class TechnicalLeadershipService {
     // Indicadores gerenciais equivalentes aos painéis operacionais do Movidesk,
     // calculados sobre a mesma base filtrada da Central de Liderança.
     const inRange = (value: Date | null | undefined) => Boolean(value && value >= periodStart && value <= periodEnd);
-    const dateKey = (value: Date) => {
-      const y = value.getFullYear();
-      const m = String(value.getMonth() + 1).padStart(2, "0");
-      const d = String(value.getDate()).padStart(2, "0");
-      return `${y}-${m}-${d}`;
-    };
+    const dateKey = day;
     const dayStarts: Date[] = [];
-    const dayEnds: Date[] = [];
-    const firstDay = new Date(periodStart);
-    firstDay.setHours(0, 0, 0, 0);
-    for (const cursor = new Date(firstDay); cursor <= periodEnd; cursor.setDate(cursor.getDate() + 1)) {
-      dayStarts.push(new Date(cursor));
-      const end = new Date(cursor);
-      end.setHours(23, 59, 59, 999);
-      dayEnds.push(end);
-    }
+    const firstDay = new Date(day(periodStart) + "T00:00:00-03:00");
+    for (let cursor = +firstDay; cursor <= +periodEnd; cursor += 86400000) dayStarts.push(new Date(cursor));
     const dayBuckets = new Map(dayStarts.map((start) => [dateKey(start), {
       date: dateKey(start), opened: 0, resolved: 0, closed: 0, reopened: 0, pending: 0,
     }]));
@@ -289,44 +294,24 @@ export class TechnicalLeadershipService {
     };
     for (const ticket of tickets) {
       countEvent(ticket.createdDate, "opened");
-      countEvent(ticket.resolvedDate, "resolved");
+      countEvent(resolutionDate(ticket), "resolved");
       countEvent(ticket.closedDate, "closed");
-      countEvent(ticket.reopenedDate, "reopened");
+      for (const date of ticket.reopenings) countEvent(date, "reopened");
     }
 
-    // Historical backlog is reconstructed by lifecycle intervals. Today's value
-    // comes from the current operational status snapshot, including re-openings.
-    let currentDayIndex = 0;
-    while (currentDayIndex < dayStarts.length && dayStarts[currentDayIndex]! < new Date(now.getFullYear(), now.getMonth(), now.getDate())) currentDayIndex += 1;
-    const firstDayAtOrAfter = (date: Date) => {
-      let low = 0;
-      let high = dayEnds.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (dayEnds[middle]!.getTime() < date.getTime()) low = middle + 1;
-        else high = middle;
-      }
-      return low;
-    };
+    const dayIndex = (key: string) => Math.max(0, Math.min(dayStarts.length,
+      (Date.parse(key + "T00:00:00-03:00") - +firstDay) / 86400000));
+    const currentDayIndex = dayIndex(day(now));
     const backlogChanges = new Int32Array(dayStarts.length + 1);
-    const addBacklogInterval = (from: number, to: number) => {
-      const first = Math.max(0, Math.min(dayStarts.length, from));
-      const afterLast = Math.max(first, Math.min(dayStarts.length, to));
-      if (first >= afterLast) return;
-      backlogChanges[first] = (backlogChanges[first] ?? 0) + 1;
-      backlogChanges[afterLast] = (backlogChanges[afterLast] ?? 0) - 1;
-    };
-    for (const ticket of tickets) {
-      const reopened = ticket.reopenedDate && ticket.reopenedDate > ticket.createdDate ? ticket.reopenedDate : null;
-      const cycleStart = reopened ?? ticket.createdDate;
-      if (openTicket(ticket)) {
-        addBacklogInterval(firstDayAtOrAfter(cycleStart), currentDayIndex);
-        continue;
+    for (const ticket of ticketRows) {
+      const status = norm(ticket.baseStatus || ticket.status);
+      for (const span of backlogSpans(ticket.statusHistories, terminal(status) || canceled(status), position ?? now)) {
+        const first = dayIndex(span.de);
+        const after = span.ate ? dayIndex(span.ate) : currentDayIndex;
+        if (after <= first) continue;
+        backlogChanges[first] = (backlogChanges[first] ?? 0) + 1;
+        backlogChanges[after] = (backlogChanges[after] ?? 0) - 1;
       }
-      const terminal = [ticket.resolvedDate, ticket.closedDate, ticket.canceledDate]
-        .filter((date): date is Date => Boolean(date && date >= cycleStart))
-        .sort((a, b) => a.getTime() - b.getTime())[0];
-      if (terminal) addBacklogInterval(firstDayAtOrAfter(cycleStart), Math.min(firstDayAtOrAfter(terminal), currentDayIndex));
     }
     let historicalBacklog = 0;
     const daySeries = dayStarts.map((start, index) => {
@@ -336,35 +321,51 @@ export class TechnicalLeadershipService {
       return bucket;
     });
 
-    const slaBucket = classifyLeadershipSla;
-    const resolutionDate = (ticket: (typeof tickets)[number]) => ticket.resolvedDate ?? ticket.closedDate;
     const resolvedPeriod = tickets.filter((ticket) => inRange(resolutionDate(ticket)));
+    // Fechamento automático e fechamento pela equipe não são aceite do cliente.
+    // Consultar o autor só da última transição para Fechado, sem enviar o payload ao frontend.
+    const lastClosures = ticketRows.flatMap(ticket => {
+      if (!isClosed(norm(ticket.baseStatus || ticket.status)) || !inRange(resolutionDate(ticket))) return [];
+      const last = ticket.statusHistories.filter(e => isClosed(norm(e.status))).at(-1);
+      return last ? [last.id] : [];
+    });
+    const closures = lastClosures.length ? await prisma.movideskStatusHistory.findMany({
+      where: { id: { in: lastClosures } },
+      select: { ticketId: true, rawData: true, changedById: true, changedByName: true },
+    }) : [];
+    const acceptedIds = new Set(closures.filter(e => statusAuthor(e) === "cliente").map(e => e.ticketId));
     const resolutionSla = resolvedPeriod.reduce((acc, ticket) => {
-      acc[slaBucket(ticket.solutionSlaIndicator)] += 1; return acc;
+      if (ticket.metrics.solution !== "excluded") acc[ticket.metrics.solution] += 1;
+      return acc;
     }, { within: 0, outside: 0, unmeasured: 0 });
-    const responsePeriod = tickets.filter((ticket) => inRange(ticket.firstResponseDate) || (ticket.createdDate >= periodStart && ticket.createdDate <= periodEnd));
+    const responsePeriod = currentTickets.filter(ticket => ticket.metrics.response !== "excluded");
     const responseSla = responsePeriod.reduce((acc, ticket) => {
-      acc[slaBucket(ticket.responseSlaIndicator)] += 1; return acc;
+      if (ticket.metrics.response !== "excluded") acc[ticket.metrics.response] += 1;
+      return acc;
     }, { within: 0, outside: 0, unmeasured: 0 });
 
-    const reopenedPeriod = tickets.filter((ticket) => inRange(ticket.reopenedDate));
-    const byOwner = [...SUPPORT_ANALYSTS].map((analyst) => {
-      const ownedResolved = resolvedPeriod.filter((ticket) => normalize(ticket.owner) === normalize(analyst));
-      const ownedReopened = reopenedPeriod.filter((ticket) => normalize(ticket.owner) === normalize(analyst));
-      const accepted = ownedResolved.filter((ticket) => ticket.baseStatus === "Closed" || Boolean(ticket.closedDate)).length;
-      const within = ownedResolved.filter((ticket) => slaBucket(ticket.solutionSlaIndicator) === "within").length;
-      const outside = ownedResolved.filter((ticket) => slaBucket(ticket.solutionSlaIndicator) === "outside").length;
+    const reopenedPeriod = tickets.flatMap(ticket =>
+      ticket.reopenings.filter(inRange).map(reopenedDate => ({ ...ticket, reopenedDate })));
+    const ownerKey = (ticket: (typeof tickets)[number]) => normalize(ticket.owner) || "sem responsavel";
+    const currentOwners = [...new Map([...resolvedPeriod, ...responsePeriod, ...reopenedPeriod].map(t =>
+      [ownerKey(t), t.owner?.trim() || "Sem responsável"])).values()];
+    const byOwner = currentOwners.map((analyst) => {
+      const ownedResolved = resolvedPeriod.filter((ticket) => ownerKey(ticket) === normalize(analyst));
+      const ownedReopened = reopenedPeriod.filter((ticket) => ownerKey(ticket) === normalize(analyst));
+      const accepted = ownedResolved.filter(ticket => acceptedIds.has(ticket.id)).length;
+      const within = ownedResolved.filter((ticket) => ticket.metrics.solution === "within").length;
+      const outside = ownedResolved.filter((ticket) => ticket.metrics.solution === "outside").length;
       return { analyst, resolved: ownedResolved.length, reopened: ownedReopened.length, accepted, within, outside };
     }).filter((row) => row.resolved || row.reopened);
 
-    const responseByOwner = [...SUPPORT_ANALYSTS].map((analyst) => {
-      const owned = responsePeriod.filter((ticket) => normalize(ticket.owner) === normalize(analyst));
+    const responseByOwner = currentOwners.map((analyst) => {
+      const owned = responsePeriod.filter((ticket) => ownerKey(ticket) === normalize(analyst));
       return {
         analyst,
         total: owned.length,
-        within: owned.filter((ticket) => slaBucket(ticket.responseSlaIndicator) === "within").length,
-        outside: owned.filter((ticket) => slaBucket(ticket.responseSlaIndicator) === "outside").length,
-        unmeasured: owned.filter((ticket) => slaBucket(ticket.responseSlaIndicator) === "unmeasured").length,
+        within: owned.filter((ticket) => ticket.metrics.response === "within").length,
+        outside: owned.filter((ticket) => ticket.metrics.response === "outside").length,
+        unmeasured: owned.filter((ticket) => ticket.metrics.response === "unmeasured").length,
       };
     }).filter((row) => row.total);
 
@@ -386,12 +387,13 @@ export class TechnicalLeadershipService {
       { label: "+15 dias", total: openTickets.filter((ticket) => ageHours(ticket) > 360).length },
     ];
     const reopenedCount = reopenedPeriod.length;
-    const fcrCount = resolvedPeriod.filter((ticket) => ticket.resolvedInFirstCall).length;
+    const fcrBase = resolvedPeriod.filter(t => t.resolvedInFirstCall != null);
+    const fcrCount = fcrBase.filter(t => t.resolvedInFirstCall).length;
     const measuredResolution = resolutionSla.within + resolutionSla.outside;
     const measuredResponse = responseSla.within + responseSla.outside;
     const operational = {
       reopenRate: resolvedPeriod.length ? Number((reopenedCount / resolvedPeriod.length * 100).toFixed(1)) : null,
-      firstContactResolutionRate: resolvedPeriod.length ? Number((fcrCount / resolvedPeriod.length * 100).toFixed(1)) : null,
+      firstContactResolutionRate: fcrBase.length ? Number((fcrCount / fcrBase.length * 100).toFixed(1)) : null,
       resolutionSlaRate: measuredResolution ? Number((resolutionSla.within / measuredResolution * 100).toFixed(1)) : null,
       responseSlaRate: measuredResponse ? Number((responseSla.within / measuredResponse * 100).toFixed(1)) : null,
       flowBalance: currentTickets.length ? Number(((resolvedPeriod.length - currentTickets.length) / currentTickets.length * 100).toFixed(1)) : null,
@@ -412,9 +414,9 @@ export class TechnicalLeadershipService {
         opened: currentTickets.slice(0, 100),
         backlog: openTickets.slice(0, 100),
         resolved: resolvedPeriod.slice(0, 100),
-        reopened: tickets.filter((ticket) => inRange(ticket.reopenedDate)).slice(0, 100),
-        responseOutside: responsePeriod.filter((ticket) => slaBucket(ticket.responseSlaIndicator) === "outside").slice(0, 100),
-        resolutionOutside: resolvedPeriod.filter((ticket) => slaBucket(ticket.solutionSlaIndicator) === "outside").slice(0, 100),
+        reopened: reopenedPeriod.slice(0, 100),
+        responseOutside: responsePeriod.filter((ticket) => ticket.metrics.response === "outside").slice(0, 100),
+        resolutionOutside: resolvedPeriod.filter((ticket) => ticket.metrics.solution === "outside").slice(0, 100),
         criticalAging: openTickets.filter((ticket) => ageHours(ticket) > 360).slice(0, 100),
         firstContact: resolvedPeriod.filter((ticket) => ticket.resolvedInFirstCall).slice(0, 100),
         aging: {

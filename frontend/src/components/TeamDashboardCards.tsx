@@ -30,10 +30,10 @@ type Props = {
 const backlogInfo = {
   title: "Tickets pendentes · Backlog",
   summary: "Total de tickets públicos em aberto ao final de cada dia.",
-  calculation: "Hoje, contamos os status operacionais abertos. Para datas passadas, estimamos o saldo pelas datas de abertura, última reabertura e conclusão.",
+  calculation: "Hoje, contamos os status operacionais abertos. No histórico do Suporte, vale o último status registrado até o fim de cada dia.",
   source: "Movidesk, tickets públicos da carteira selecionada.",
   periodRule: "A variação compara o último dia com a véspera. A média e o pico consideram apenas o intervalo exibido.",
-  notes: "O Movidesk não fornece saldos históricos diários. Reaberturas podem alterar as estimativas.",
+  notes: "Um ticket do Suporte sem histórico não gera saldo retroativo. Na Implantação, as datas do ciclo continuam sendo usadas para estimar o saldo.",
 };
 
 const agentInfo = {
@@ -145,7 +145,7 @@ function BacklogChart({ summary, open }: { summary: Backlog; open: (point: Point
             const point: Point | undefined = payload?.[0]?.payload;
             if (!active || !point) return null;
             return <div className={styles.tooltip}>
-              {fullDate(point.key)} · {point.date < today ? "Estimativa" : "Atual"}
+              {fullDate(point.key)} · {point.date < today ? "Histórico" : "Atual"}
               <strong>{format(point.total)} {point.total === 1 ? "ticket" : "tickets"}</strong>
             </div>;
           }} />
@@ -171,8 +171,8 @@ function BacklogCard({ tickets, period, onOpenTickets, today }: Props & { today:
     if (!summary) return;
     const historical = point.date < summary.today;
     const ids = tickets.filter(ticket => inBacklog(ticket, point.date, summary.today)).map(ticket => ticket.movideskId);
-    onOpenTickets(historical ? `Backlog estimado em ${fullDate(point.key)}` : "Backlog atual", ids,
-      historical ? "Estimativa pelas datas de abertura, reabertura e conclusão." : "Tickets públicos atualmente pendentes na base importada.");
+    onOpenTickets(historical ? `Backlog histórico em ${fullDate(point.key)}` : "Backlog atual", ids,
+      historical ? "Saldo no fim do dia selecionado." : "Tickets públicos atualmente pendentes na base importada.");
   }
 
   return <Card id={id} sx={analyticalPanelSx}>
@@ -190,7 +190,7 @@ function BacklogCard({ tickets, period, onOpenTickets, today }: Props & { today:
       {hasPublic && summary && <>
         <div className={styles.stats} data-single={summary.series.length === 1}>
           <button type="button" onClick={() => open(summary.last)}>
-            <span>{summary.last.key === today ? "Backlog atual" : "Backlog estimado"} <ArrowOutwardRounded /></span>
+            <span>{summary.last.key === today ? "Backlog atual" : "Backlog histórico"} <ArrowOutwardRounded /></span>
             <strong className={styles.accent}>{format(summary.last.total)} <small>em {shortDate(summary.last.key)}</small></strong>
           </button>
           <div>
@@ -217,7 +217,7 @@ function BacklogCard({ tickets, period, onOpenTickets, today }: Props & { today:
         </div>
         {summary.series.length > 1 && <BacklogChart summary={summary} open={open} />}
         <div className={styles.caption}>
-          <span>Hoje usamos os status em aberto. Os dias anteriores são estimativas.</span>
+          <span>Hoje usamos o status atual. No Suporte, os dias anteriores dependem do histórico sincronizado.</span>
           {summary.series.length > 1 && <span>Selecione um dia no gráfico para ver os tickets.</span>}
         </div>
       </>}

@@ -1,3 +1,4 @@
+import { selectableOwner } from "./indicators/filterOptions";
 import { HubToast } from "../components/HubToast";
 import { HubCardHeader } from "../components/HubCardHeader";
 import { MoveToInboxOutlined, PendingActionsOutlined, PauseCircleOutlined, WarningAmberRounded, PersonOffOutlined } from "@mui/icons-material";
@@ -632,20 +633,12 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
       ]
     );
 
-  // Responsável é um filtro da squad SIMER, não um catálogo de todos os
-  // responsáveis encontrados nos tickets. Mantém a mesma regra das telas
-  // Analistas e Desempenho e impede Produto/Desenvolvimento de aparecer aqui.
-  const owners =
-    useMemo(
-      () =>
-        SUPPORT_ANALYSTS.filter((analyst) =>
-          periodTickets.some((ticket) => isSupportAnalystName(ticket.owner) && normalize(ticket.owner) === normalize(analyst))
-        ),
-      [
-        periodTickets,
-      ]
-    );
-
+  const owners = useMemo(() => {
+    if (portfolio === "implementation") return SUPPORT_ANALYSTS.filter(analyst =>
+      periodTickets.some(t => isSupportAnalystName(t.owner) && normalize(t.owner) === normalize(analyst)));
+    return [...new Set(periodTickets.map(t => t.owner?.trim() || "Sem responsável").filter(selectableOwner))]
+      .sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [periodTickets, portfolio]);
 
   useEffect(() => {
     if (queue || initial || defaultAnalystApplied.current || !user?.name || sharedAnalysts.length > 0 || tickets.length === 0) return;
@@ -854,7 +847,7 @@ function PortfolioTickets({ portfolio }: { portfolio: Portfolio }) {
           const matchesStatus = !status.length || status.includes(ticket.status);
           const matchesUrgency = !urgency.length || Boolean(ticket.urgency && urgency.includes(ticket.urgency));
           const matchesCategory = !category.length || Boolean(ticket.category && category.includes(ticket.category));
-          const matchesOwner = !owner.length || Boolean(ticket.owner && owner.includes(ticket.owner));
+          const matchesOwner = !owner.length || owner.includes(ticket.owner?.trim() || "Sem responsável");
           const matchesClient = !client.length || Boolean(ticket.client && client.includes(ticket.client));
           const ticketTeam = ticket.ownerTeam ?? ticket.team;
           const matchesTeam = !team.length || Boolean(ticketTeam && team.includes(ticketTeam));

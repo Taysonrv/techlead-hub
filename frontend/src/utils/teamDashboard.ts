@@ -1,9 +1,11 @@
 import { brasiliaDateKey, coordinationPresetRange, validOperationalRange, type CoordinationPreset, type CoordinationRange } from "./coordinationPeriod";
 import { clientDateBounds } from "./clientPeriods";
-import { isOperationallyOpen as pending, isReportClosed, summarizeSurveys } from "./operationalMetrics";
+import { isOperationallyOpen as pending, isReportClosed, summarizeSurveys, resolvedInPeriod } from "./operationalMetrics";
 
 export type DashboardTicket = {
   movideskId: number;
+  supportMetrics?: { resolved: boolean };
+  supportSpans?: { de: string; ate: string }[];
   ticketType?: number | null;
   owner?: string | null;
   status?: string | null;
@@ -38,14 +40,10 @@ const validDate = (value?: string | null) => {
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date : null;
 };
-const between = (value: string | null | undefined, period: Period) => {
-  const date = validDate(value);
-  return Boolean(date && date >= period.start && date <= period.end);
-};
 export const ownerName = (ticket: DashboardTicket) => ticket.owner?.trim() || "Sem responsável";
 
 export function agentCounts(ticket: DashboardTicket, period: Period) {
-  const resolved = between(ticket.resolvedDate, period);
+  const resolved = resolvedInPeriod(ticket, period);
   return {
     resolved: Number(resolved),
     closed: Number(resolved && isReportClosed(ticket)),
@@ -86,6 +84,10 @@ function historicalInterval(ticket: DashboardTicket, today: Date) {
 export function inBacklog(ticket: DashboardTicket, day: Date, today: Date) {
   if (ticket.ticketType !== 2) return false;
   if (day >= today) return pending(ticket);
+  if (ticket.supportSpans) {
+    const key = brasiliaDateKey(day);
+    return ticket.supportSpans.some(({ de, ate }) => de <= key && (!ate || key < ate));
+  }
   const at = new Date(+day + dayMs - 1);
   const interval = historicalInterval(ticket, today);
   return Boolean(interval && interval.start <= at && at < interval.end);
@@ -104,7 +106,17 @@ export function backlogSummary(tickets: DashboardTicket[], period: Period, today
 
   for (const ticket of tickets) {
     if (ticket.ticketType !== 2) continue;
-    if (pending(ticket)) changes[currentStart]++;
+    if (currentStart < days && pending(ticket)) changes[currentStart]++;
+    if (ticket.supportSpans) {
+      for (const { de, ate } of ticket.supportSpans) {
+        const first = index(new Date(de + "T00:00:00-03:00"));
+        const last = ate ? Math.min(index(new Date(ate + "T00:00:00-03:00")), currentStart) : currentStart;
+        if (last <= first) continue;
+        changes[first]++;
+        changes[last]--;
+      }
+      continue;
+    }
     const interval = historicalInterval(ticket, today);
     if (!interval || interval.start >= interval.end) continue;
     changes[index(interval.start)]++;
