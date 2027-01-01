@@ -35,14 +35,20 @@ npm --prefix backend run build
 npm --prefix frontend run build
 ```
 
-Para desenvolvimento:
+Para testar no navegador, inicie os dois servidores em terminais separados.
 
 ```powershell
 npm --prefix backend run dev
 npm --prefix frontend run dev
 ```
 
-O aplicativo Desktop possui scripts próprios em `desktop/package.json`, incluindo `build:all`, validação e empacotamento Electron.
+Para testar o desktop local no VS Code, saia do Hub pelo ícone da bandeja e pare o backend local na porta 3333. Na raiz do repositório, execute o comando abaixo com as dependências dos três projetos instaladas.
+
+```powershell
+npm --prefix desktop run dev
+```
+
+O comando recompila o backend, a interface e o Electron antes de abrir o Hub. O desktop carrega a interface de `frontend/dist` pelo backend local. A opção de usar um servidor já ativo pode mostrar uma cópia diferente. Se `TECHLEAD_HUB_SERVER_URL` estiver configurada, o desktop carregará o servidor central. O número da versão permanece o do pacote até a próxima publicação.
 
 ## Documentação
 

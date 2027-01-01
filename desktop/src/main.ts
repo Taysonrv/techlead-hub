@@ -2722,18 +2722,22 @@ function requestProbe(
 }
 
 async function allowExistingBackend() {
-  if (!app.isPackaged || USE_CENTRAL_SERVER) return true;
+  if (USE_CENTRAL_SERVER) return true;
   const probe = await requestProbe(HEALTH_URL + "/live");
   let version = "";
   try {
     const live = JSON.parse(probe.body || "{}");
     if (typeof live?.version === "string") version = live.version.trim().slice(0, 80);
   } catch { /* Servidores antigos podem não fornecer a versão. */ }
-  if (version === app.getVersion()) return true;
+  // Um checkout de desenvolvimento pode ter o mesmo número da versão instalada
+  // e ainda assim servir uma interface ou API diferente na porta local.
+  if (app.isPackaged && version === app.getVersion()) return true;
   const choice = await dialog.showMessageBox({
     type: "warning", title: APP_NAME,
     message: `Outro serviço está usando a porta ${BACKEND_PORT}.`,
-    detail: `Serviço local ${version || "sem versão identificada"} · Aplicativo ${app.getVersion()}\n\nO Hub pode exibir uma versão diferente. Se estiver desenvolvendo pelo VS Code, pare o backend e o frontend nos terminais e abra o Hub novamente.`,
+    detail: !app.isPackaged
+      ? "O Hub encontrou um servidor já ativo. Ele pode exibir uma versão anterior mesmo após a compilação. Para usar a cópia do VS Code, feche o Hub na bandeja, pare o servidor local e execute npm run dev no diretório desktop novamente."
+      : `Serviço local ${version || "sem versão identificada"} · Aplicativo ${app.getVersion()}\n\nO Hub pode exibir uma versão diferente. Se estiver desenvolvendo pelo VS Code, pare o backend e o frontend nos terminais e abra o Hub novamente.`,
     buttons: ["Fechar o Hub", "Usar o serviço existente"], defaultId: 0, cancelId: 0,
   });
   return choice.response === 1;
@@ -3532,6 +3536,9 @@ if (process.platform === "win32") {
 if (
   !gotSingleInstanceLock
 ) {
+  if (!app.isPackaged) {
+    console.warn("[desktop] O Hub já está aberto. Saia pelo ícone da bandeja e execute npm run dev novamente para carregar a nova compilação.");
+  }
   app.quit();
 } else {
   app.on(
