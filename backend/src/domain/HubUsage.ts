@@ -4,6 +4,7 @@ export const HUB_USAGE_RECENCY_MS = 75_000;
 
 export const hubRoutineLabels: Readonly<Record<string, string>> = {
   "/visao-operacional": "Dashboard Executivo",
+  "/visao-operacional/indicadores": "Indicadores do Suporte",
   "/visao-operacional/resultados-equipe": "Resultados da Equipe",
   "/visao-operacional/desempenho": "Desempenho e SLA",
   "/operacao/tickets": "Tickets",

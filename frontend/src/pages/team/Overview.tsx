@@ -37,9 +37,9 @@ export function Overview({ results, inspect, asOf, presenting }: Props & { asOf:
   const attention = teamAttention(backlog, asOf);
   const cards = [
     { title: "Abertos no período", rows: opened, accent: palette[1], icon: <CallReceivedRounded />,
-      subtitle: delta(opened.length, comparison.opened), info: "Atendimentos públicos pela data de criação." },
+      subtitle: comparison.available ? delta(opened.length, comparison.opened) : "Sem período comparável", info: "Atendimentos públicos pela data de criação." },
     { title: "Resolvidos", rows: resolved, accent: palette[0], icon: <CheckCircleOutlined />,
-      subtitle: delta(resolved.length, comparison.resolved), info: "Soluções registradas no período, inclusive de chamados antigos." },
+      subtitle: comparison.available ? delta(resolved.length, comparison.resolved) : "Sem período comparável", info: "Soluções registradas no período, inclusive de chamados antigos." },
     { title: "Pendentes do período", rows: pendingOpened, accent: palette[2], icon: <PendingActionsOutlined />,
       subtitle: "Das entradas selecionadas", info: "Abertos no período que permanecem ativos na última consulta." },
     { title: "Backlog atual", rows: backlog, accent: palette[3], icon: <LayersOutlined />,

@@ -107,11 +107,11 @@ export function teamAttention<T extends TeamTicket>(backlog: T[], reference: Dat
   return { critical, overdue, unassigned, stopped, unique };
 }
 
-export function buildTeamResults<T extends TeamTicket>(scope: T[], start: Date, end: Date, period: TeamPeriod = 'custom') {
+export function buildTeamResults<T extends TeamTicket>(scope: T[], start: Date, end: Date, period: TeamPeriod | OperationalPeriod | null = 'custom') {
   const publicTickets = scope.filter(t => t.ticketType === 2);
   const { entries: opened, resolved, closed, backlog, pendingInPeriod: pendingOpened } =
     buildOperationalCohorts(publicTickets, { start, end }, 'allImported');
-  const previousRange = comparisonRange(start, end, period);
+  const previousRange = period && typeof period !== 'string' ? period : comparisonRange(start, end, period ?? 'custom');
   const previous = buildOperationalCohorts(publicTickets, previousRange, 'allImported');
   const responseSla = calculateTimestampSla(opened, 'response');
   const solutionSla = calculateTimestampSla(resolved, 'solution');
@@ -132,7 +132,7 @@ export function buildTeamResults<T extends TeamTicket>(scope: T[], start: Date, 
     missingType: scope.filter(t => t.ticketType == null && isOperationallyOpen(t)).length,
     team: [...agents.values()].sort((a,b) => b.resolved - a.resolved || a.name.localeCompare(b.name,'pt-BR')),
     chart: timeline.buckets, grain: timeline.grain, satisfaction: csat.tickets, satisfactionCount: csat.measured, good: csat.positive,
-    comparison: { previousStart: previousRange.start, previousEnd: previousRange.end,
+    comparison: { available: period !== null, previousStart: previousRange.start, previousEnd: previousRange.end,
       opened: previous.entries.length, resolved: previous.resolved.length, closed: previous.closed.length },
   };
 }

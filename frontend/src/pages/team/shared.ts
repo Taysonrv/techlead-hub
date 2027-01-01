@@ -2,6 +2,8 @@ import type { DeliveryTicket } from "../../utils/clientDeliveries";
 import type { buildTeamResults, TeamTicket } from "../../utils/teamResultsAnalytics";
 
 export type Ticket = TeamTicket & DeliveryTicket & {
+  team?: string | null;
+  ownerTeam?: string | null;
   subject?: string | null;
   client?: string | null;
   service?: string | null;

@@ -1,4 +1,5 @@
 export type OperationalMetricTicket = {
+  supportMetrics?: { resolved: boolean };
   createdDate: string;
   resolvedDate?: string | null;
   closedDate?: string | null;
@@ -34,6 +35,12 @@ export const isTicketCancelled = (ticket: OperationalMetricTicket) => {
   return Boolean(ticket.canceledDate) || baseStatus === "canceled" || status.includes("cancel");
 };
 
+// O servidor classifica apenas os tickets do Suporte. A Implantação conserva
+// seu contrato de eventos, inclusive em uma consulta das duas carteiras.
+export function resolvedInPeriod(ticket: OperationalMetricTicket, period: OperationalPeriod) {
+  return ticket.supportMetrics?.resolved !== false && inPeriod(ticket.resolvedDate, period);
+}
+
 export function isReportClosed(ticket: OperationalMetricTicket) {
   return (ticket.baseStatus?.toLowerCase() === "closed" || (!ticket.baseStatus && ticket.status?.toLowerCase() === "fechado")) && !isTicketCancelled(ticket);
 }
@@ -46,7 +53,7 @@ export function buildOperationalCohorts<T extends OperationalMetricTicket>(
   const simer = scope === "allImported" ? tickets : tickets.filter((ticket) => ticket.isWithSimer === true);
   return {
     entries: simer.filter((ticket) => inPeriod(ticket.createdDate, period)),
-    resolved: simer.filter((ticket) => inPeriod(ticket.resolvedDate, period)),
+    resolved: simer.filter((ticket) => resolvedInPeriod(ticket, period)),
     closed: simer.filter((ticket) => inPeriod(ticket.resolvedDate, period) && isReportClosed(ticket)),
     backlog: simer.filter((ticket) => ticket.ticketType === 2 && isOperationallyOpen(ticket)),
     pendingInPeriod: simer.filter((ticket) => ticket.ticketType === 2 && isOperationallyOpen(ticket) && inPeriod(ticket.createdDate, period)),
@@ -128,6 +135,7 @@ export type SatisfactionFields = {
 export function summarizeSurveys<T extends SatisfactionFields>(rows: T[], period: OperationalPeriod) {
   let measured = 0;
   let positive = 0;
+  let sum = 0;
   const tickets: T[] = [];
   const positiveTickets: T[] = [];
   const otherTickets: T[] = [];
@@ -138,10 +146,11 @@ export function summarizeSurveys<T extends SatisfactionFields>(rows: T[], period
     if (!valid.length) continue;
     tickets.push(ticket);
     measured += valid.length;
+    for (const response of valid) sum += response.value ?? 0;
     const count = valid.filter(({ value }) => (value ?? 0) >= 4).length;
     positive += count;
     if (count) positiveTickets.push(ticket);
     if (count < valid.length) otherTickets.push(ticket);
   }
-  return { measured, positive, tickets, positiveTickets, otherTickets, percentage: measured ? Math.round(positive / measured * 1000) / 10 : null };
+  return { measured, average: measured ? Math.round(sum / measured * 100) / 100 : null, positive, tickets, positiveTickets, otherTickets, percentage: measured ? Math.round(positive / measured * 1000) / 10 : null };
 }

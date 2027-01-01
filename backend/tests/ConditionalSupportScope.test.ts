@@ -13,5 +13,6 @@ test("SIAGRI Sistemas is admitted only for a named support analyst", () => {
 test("dashboard query excludes SIAGRI from indicators", () => {
   const serialized = JSON.stringify(movideskDashboardScope());
   assert.doesNotMatch(serialized, /SIAGRI SISTEMAS/);
-  assert.match(serialized, /SUPPORT_ANALYSTS|DIEGO OLIVEIRA ARANTES/);
+  assert.doesNotMatch(serialized, /DIEGO OLIVEIRA ARANTES/);
+  assert.match(serialized, /SUPORTE SIMER/);
 });

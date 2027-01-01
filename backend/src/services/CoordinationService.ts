@@ -1,3 +1,4 @@
+import { movideskPosition } from "./SupportIndicatorsService";
 import { type PortfolioSelection, scopedTicketWhere, scopedAzureWhere } from "../domain/OperationalScope";
 import { isBug, isConcluded, mapPriority, SLA_PRIORITY } from "../domain/TicketClassificationRules";
 import { slaBusinessMinutes } from "../domain/SlaCalendarRules";
@@ -34,7 +35,8 @@ export class CoordinationService {
       ?? (serviceDays > 0 ? coordinationRollingStart(Math.min(serviceDays, 730), now) : null);
     const until = coordinationDateBoundary(endDate, true);
     const dates = { ...(since ? { gte: since } : {}), ...(until ? { lte: until } : {}) };
-    const periodTickets = since || until ? [{ createdDate: dates }] : [];
+    // Carga pendente é uma posição atual. Só as entradas de serviços usam a abertura.
+    const periodTickets = kind.startsWith("service") && (since || until) ? [{ createdDate: dates }] : [];
     const periodTasks = since || until ? [{ azureCreatedAt: dates }] : [];
     const ticketScope = ticketOperationalScope();
     const azureScope = coordinationAzureScope();
@@ -195,22 +197,27 @@ export class CoordinationService {
     const parsedStart = coordinationDateBoundary(startDate);
     const since = parsedStart ?? (days > 0 ? coordinationRollingStart(safeDays, now) : coordinationDateBoundary("2026-01-01")!);
     const until = coordinationDateBoundary(endDate, true) ?? now;
+    const { position } = await movideskPosition();
     const ticketScope = ticketOperationalScope();
     const periodTicketScope = { AND: [ticketScope, { isDeleted: false }, { createdDate: { gte: since, lte: until } }] };
     const periodTickets = await prisma.ticket.findMany({
       where: scopedTicketWhere(periodTicketScope),
       select: { movideskId: true, taskNumber: true },
     });
-    const ticketIds = periodTickets.map((ticket) => ticket.movideskId);
+    const surveyTickets = await prisma.ticket.findMany({
+      where: scopedTicketWhere(), select: { movideskId: true },
+    });
+    const ticketIds = surveyTickets.map(t => t.movideskId);
+    const surveyWhere = { ticketId: { in: ticketIds }, type: 2, value: { gte: 1, lte: 5 }, responseDate: { gte: since, lte: position && position < until ? position : until } };
     const taskIds = periodTickets.map((ticket) => ticket.taskNumber).filter((id): id is number => id !== null);
     const [withService, withCause, withBusinessArea, azureItems, csat, services, latestCsat, latestCatalog] = await Promise.all([
       prisma.ticket.count({ where: scopedTicketWhere({ AND: [periodTicketScope, { OR:[{service:{not:null}},{serviceFirstLevel:{not:null}},{serviceSecondLevel:{not:null}},{serviceThirdLevel:{not:null}}] }] }) }),
       prisma.ticket.count({ where: scopedTicketWhere({ AND: [periodTicketScope, { cause: { not:null } }] }) }),
       prisma.ticket.count({ where: scopedTicketWhere({ AND: [periodTicketScope, { businessArea: { not:null } }] }) }),
       taskIds.length ? prisma.azureWorkItem.count({ where: scopedAzureWhere({ id: { in: taskIds } }) }) : Promise.resolve(0),
-      ticketIds.length ? prisma.movideskSurveyResponse.count({ where:{ ticketId:{in:ticketIds}, type:2, responseDate:{gte:since,lte:until} } }) : Promise.resolve(0),
+      ticketIds.length ? prisma.movideskSurveyResponse.count({ where: surveyWhere }) : Promise.resolve(0),
       prisma.movideskServiceCatalog.count({ where:{isActive:true} }),
-      ticketIds.length ? prisma.movideskSurveyResponse.aggregate({ where:{ticketId:{in:ticketIds},type:2,responseDate:{gte:since,lte:until}}, _max: { syncedAt: true, responseDate: true } }) : Promise.resolve({_max:{syncedAt:null,responseDate:null}}),
+      ticketIds.length ? prisma.movideskSurveyResponse.aggregate({ where: surveyWhere, _max: { syncedAt: true, responseDate: true } }) : Promise.resolve({_max:{syncedAt:null,responseDate:null}}),
       prisma.movideskServiceCatalog.aggregate({ _max: { syncedAt: true } }),
     ]);
     const tickets = periodTickets.length;
@@ -230,7 +237,9 @@ export class CoordinationService {
   async csatOverview(days = 180, startDate?: string, endDate?: string, portfolio: PortfolioSelection = "production") {
     const safeDays = Math.min(Math.max(days, 30), 730);
     const since = coordinationDateBoundary(startDate) ?? coordinationRollingStart(safeDays);
-    const until = coordinationDateBoundary(endDate, true);
+    const position = portfolio === "production" ? (await movideskPosition()).position : null;
+    const end = coordinationDateBoundary(endDate, true);
+    const until = position && (!end || position < end) ? position : end;
     const responses = await prisma.movideskSurveyResponse.findMany({
       where: { responseDate: { gte: since, ...(until ? { lte: until } : {}) }, ticketId: { not: null }, type: 2, value: {gte:1,lte:5} },
       orderBy: { responseDate: "desc" },
@@ -274,8 +283,8 @@ export class CoordinationService {
       monthly,
       byClient: group((item) => item.ticket.client ?? "Sem cliente").slice(0,12),
       byAnalyst: group((item) => item.ticket.owner ?? "Sem responsável")
-        .filter((item) => SUPPORT_ANALYSTS.some((analyst) => sameOperationalPerson(analyst, item.name)))
-        .slice(0,12),
+        .filter(item => portfolio !== "implementation" || SUPPORT_ANALYSTS.some(analyst => sameOperationalPerson(analyst, item.name)))
+        .slice(0, portfolio === "implementation" ? 12 : undefined),
       byService: group((item) => item.service).slice(0,12),
       recent: scoped.slice(0,20).map((item) => ({ id:item.id, ticketId:item.ticketId, subject:item.ticket.subject, client:item.ticket.client, owner:item.ticket.owner, value:item.value, commentary:item.commentary, responseDate:item.responseDate, service:item.service })),
     };
@@ -284,7 +293,9 @@ export class CoordinationService {
   async csatDetails(days = 180, filters: { client?: string; analyst?: string; service?: string; value?: number; minValue?: number; commentsOnly?: boolean; openedInPeriod?: boolean } = {}, startDate?: string, endDate?: string) {
     const safeDays = Math.min(Math.max(days, 30), 730);
     const since = coordinationDateBoundary(startDate) ?? coordinationRollingStart(safeDays);
-    const until = coordinationDateBoundary(endDate, true);
+    const position = (await movideskPosition()).position;
+    const end = coordinationDateBoundary(endDate, true);
+    const until = position && (!end || position < end) ? position : end;
     const dates = { gte: since, ...(until ? { lte: until } : {}) };
     const responses = await prisma.movideskSurveyResponse.findMany({
       where: {
@@ -312,7 +323,7 @@ export class CoordinationService {
       if (!ticket) return [];
       const service = [ticket.serviceFirstLevel,ticket.serviceSecondLevel,ticket.serviceThirdLevel].map(v=>v?.trim()).filter(Boolean).join(" » ") || ticket.service || "Sem serviço";
       if (filters.client && normalize(ticket.client) !== normalize(filters.client)) return [];
-      if (filters.analyst && normalize(ticket.owner) !== normalize(filters.analyst)) return [];
+      if (filters.analyst && normalize(ticket.owner ?? "Sem responsável") !== normalize(filters.analyst)) return [];
       if (filters.service && normalize(service) !== normalize(filters.service)) return [];
       if (filters.commentsOnly && !response.commentary?.trim()) return [];
       return [{ id:response.id, ticketId:response.ticketId, subject:ticket.subject, client:ticket.client, owner:ticket.owner, taskNumber:ticket.taskNumber, service, value:response.value, commentary:response.commentary, responseDate:response.responseDate }];
@@ -686,24 +697,24 @@ export class CoordinationService {
       serviceTickets,
     ] = await Promise.all([
       prisma.ticket.count({
-        where: scopedTicketWhere({ AND: [ticketScope, coordinationTicketPriorityPredicate("backlog", now), ...periodTicketFilter] }),
+        where: scopedTicketWhere({ AND: [ticketScope, coordinationTicketPriorityPredicate("backlog", now)] }),
       }),
       prisma.ticket.count({
-        where: scopedTicketWhere({ AND: [ticketScope, coordinationTicketPriorityPredicate("critical", now), ...periodTicketFilter] }),
+        where: scopedTicketWhere({ AND: [ticketScope, coordinationTicketPriorityPredicate("critical", now)] }),
       }),
       prisma.ticket.count({
         where: scopedTicketWhere({
-          AND: [ticketScope, coordinationTicketPriorityPredicate("stale", now), ...periodTicketFilter],
+          AND: [ticketScope, coordinationTicketPriorityPredicate("stale", now)],
         }),
       }),
       prisma.ticket.count({
         where: scopedTicketWhere({
-          AND: [ticketScope, coordinationTicketPriorityPredicate("dueSoon", now), ...periodTicketFilter],
+          AND: [ticketScope, coordinationTicketPriorityPredicate("dueSoon", now)],
         }),
       }),
       prisma.ticket.count({
         where: scopedTicketWhere({
-          AND: [ticketScope, coordinationTicketPriorityPredicate("overdue", now), ...periodTicketFilter],
+          AND: [ticketScope, coordinationTicketPriorityPredicate("overdue", now)],
         }),
       }),
       prisma.azureWorkItem.count({
@@ -720,7 +731,6 @@ export class CoordinationService {
             {
               AND: [
                 coordinationOpenTicketPredicate(),
-                ...periodTicketFilter,
               ],
               owner: { in: [...SUPPORT_ANALYSTS], mode: "insensitive" },
             },

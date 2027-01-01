@@ -82,10 +82,14 @@ export function exportTicketsToExcel(tickets: TicketExportRow[], title: string, 
     ticket.criticality, ticket.module, ticket.process,
   ]);
 
+  exportTableToExcel(headers, rows, title, subtitle);
+}
+
+export function exportTableToExcel(headers: readonly string[], rows: unknown[][], title: string, subtitle?: string) {
   const tableRows = [
     `<Row><Cell ss:MergeAcross="${headers.length - 1}"><Data ss:Type="String">${xml(title)}</Data></Cell></Row>`,
     ...(subtitle ? [`<Row><Cell ss:MergeAcross="${headers.length - 1}"><Data ss:Type="String">${xml(subtitle)}</Data></Cell></Row>`] : []),
-    `<Row><Cell ss:MergeAcross="${headers.length - 1}"><Data ss:Type="String">Exportado em ${xml(new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }))} · ${tickets.length} registro(s)</Data></Cell></Row>`,
+    `<Row><Cell ss:MergeAcross="${headers.length - 1}"><Data ss:Type="String">Exportado em ${xml(new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }))} · ${rows.length} registro(s)</Data></Cell></Row>`,
     `<Row>${headers.map((header) => `<Cell ss:StyleID="Header"><Data ss:Type="String">${xml(header)}</Data></Cell>`).join("")}</Row>`,
     ...rows.map((row) => `<Row>${row.map((value) => `<Cell><Data ss:Type="String">${xml(value)}</Data></Cell>`).join("")}</Row>`),
   ].join("");

@@ -107,10 +107,10 @@ test("indicadores da reunião reutilizam KpiCard com detalhe e filtro por card",
 });
 
 test("indicadores de SLA mantêm a régua visual do Dashboard",()=>{
- assert.ok(meeting.includes("value >= 90 ? semanticChartColors.positive"));
- assert.ok(meeting.includes("value >= 80 ? semanticChartColors.attention : semanticChartColors.overdue"));
- assert.ok(meeting.includes("accent: slaAccent(response.percentage)"));
- assert.ok(meeting.includes("accent: slaAccent(solution.percentage)"));
+ assert.ok(meeting.includes("value >= target ? semanticChartColors.positive"));
+ assert.ok(meeting.includes("semanticChartColors.overdue"));
+ assert.ok(meeting.includes("accent: slaAccent(response.percentage, slaTargets.response)"));
+ assert.ok(meeting.includes("accent: slaAccent(solution.percentage, slaTargets.solution)"));
  assert.ok(meeting.includes('metadata={{ source: "Movidesk"'));
 });
 test("Clientes separa ações e filtros no mesmo cabeçalho e mantém o período no PDF", () => {

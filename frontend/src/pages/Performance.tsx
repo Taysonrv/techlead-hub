@@ -1,3 +1,5 @@
+import { teamEffectiveness, type SupportHours } from "./indicators/model";
+import { brasiliaDateKey } from "../utils/coordinationPeriod";
 import { HubCardHeader } from "../components/HubCardHeader";
 import { SUPPORT_ANALYSTS } from "../config/supportAnalysts";
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -82,10 +84,10 @@ import {
   type ServiceLevelResult,
 } from "../utils/serviceLevel";
 import { formatSlaCompliance } from "../utils/coordinationSlaHealth";
-import { calculateTimestampSla } from "../utils/timestampSla";
+import { calculateTimestampSla, slaTargets } from "../utils/timestampSla";
 import { buildMonthlySla } from "../utils/monthlySla";
 import { SelectableLines } from "../components/ExecutiveChartControls";
-import { auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen } from "../utils/operationalMetrics";
+import { auditOperationalMetrics, buildOperationalCohorts, isOperationallyOpen, summarizeSurveys } from "../utils/operationalMetrics";
 
 const normalizePerson = (value?: string | null) => (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleUpperCase("pt-BR");
 const isOfficialSupportAnalyst = (value?: string | null) => SUPPORT_ANALYSTS.some((analyst) => normalizePerson(analyst) === normalizePerson(value));
@@ -111,6 +113,7 @@ type Ticket = {
   dueDate: string | null;
   firstResponseDueDate: string | null;
   firstResponseDate: string | null;
+  surveyResponses?: { value: number; responseDate: string }[];
   resolvedDate: string | null;
   closedDate: string | null;
   lifetimeMinutes: number | null;
@@ -122,7 +125,7 @@ type Ticket = {
   isWithSimer?: boolean;
 };
 
-type ExecutiveQuality = { csat:{summary:{responses:number;average:number;positivePct:number;comments:number}}; sla:{summary:{bugsWithTask:number;concluded:number;supportWithinOla:number;factoryWithinOla:number;totalWithinSla:number;avgSupportMinutes:number;avgFactoryMinutes:number;avgTotalMinutes:number}} };
+type ExecutiveQuality = { sla:{summary:{bugsWithTask:number;concluded:number;supportWithinOla:number;factoryWithinOla:number;totalWithinSla:number;avgSupportMinutes:number;avgFactoryMinutes:number;avgTotalMinutes:number}} };
 
 type DeadlineBucket =
   | "within"
@@ -190,6 +193,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
   const [error, setError] = useState<string | null>(null);
   const loadRequestRef = useRef<AbortController | null>(null);
   const [drilldown, setDrilldown] = useState<DrilldownState | null>(null);
+  const [supportHours, setSupportHours] = useState<SupportHours | null>(null);
   const [executiveQuality, setExecutiveQuality] = useState<ExecutiveQuality | null>(null);
   const [qualityRefreshVersion, setQualityRefreshVersion] = useState(0);
   useVisiblePolling(() => setQualityRefreshVersion((value) => value + 1), 120_000);
@@ -237,15 +241,19 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([
-      api.get("/coordination/csat", { params:{ days:180, portfolio }, signal:controller.signal }),
-      api.get("/coordination/sla-development", { params:{ days:180, portfolio }, signal:controller.signal }),
-    ]).then(([csat,sla]) => {
-      if (!controller.signal.aborted) setExecutiveQuality({csat:csat.data,sla:sla.data});
+    const params = { portfolio, startDate: brasiliaDateKey(effectiveStartDate), endDate: brasiliaDateKey(effectiveEndDate) };
+    if (portfolio === "production") {
+      api.get<SupportHours>("/dashboard/support-hours", { signal: controller.signal })
+        .then(({ data }) => { if (!controller.signal.aborted) setSupportHours(data); })
+        .catch(() => { if (!controller.signal.aborted) setSupportHours(null); });
+    }
+    setExecutiveQuality(null);
+    api.get("/coordination/sla-development", { params, signal:controller.signal }).then(sla => {
+      if (!controller.signal.aborted) setExecutiveQuality({sla:sla.data});
     })
       .catch(()=>{ if(!controller.signal.aborted) setExecutiveQuality(null); });
     return ()=>controller.abort();
-  }, [qualityRefreshVersion, portfolio]);
+  }, [qualityRefreshVersion, portfolio, effectiveStartDate, effectiveEndDate]);
 
   const periodBounds = useMemo(() => ({
     start: effectiveStartDate,
@@ -256,8 +264,13 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
     () => buildOperationalCohorts(tickets, periodBounds, "allImported"),
     [tickets, periodBounds],
   );
+  const csat = useMemo(() => summarizeSurveys(tickets, periodBounds), [tickets, periodBounds]);
   const periodTickets = operationalCohorts.entries;
   const currentBacklog = operationalCohorts.backlog;
+
+  const effectiveness = supportHours && teamEffectiveness(supportHours, {
+    from: brasiliaDateKey(periodBounds.start), to: brasiliaDateKey(periodBounds.end),
+  });
 
   const timestampResponseSla = useMemo(
     () => calculateTimestampSla(periodTickets, "response"),
@@ -268,7 +281,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
     const resolvedInPeriod = operationalCohorts.resolved;
     const closedInPeriod = operationalCohorts.closed;
     const completedCohort = periodTickets.filter((ticket) => ["Resolved", "Closed"].includes(ticket.baseStatus ?? "") && Boolean(ticket.resolvedDate || ticket.closedDate));
-    const resolutionMinutes = completedCohort
+    const resolutionMinutes = resolvedInPeriod
       .map((ticket) => ticket.lifetimeMinutes)
       .filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0);
     const avgMinutes = resolutionMinutes.length
@@ -432,13 +445,22 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
     const map = new Map<string, EvaluatedTicket[]>();
 
     evaluatedTickets.forEach((item) => {
-      if (!isOfficialSupportAnalyst(item.ticket.owner)) return;
-      const key = SUPPORT_ANALYSTS.find((analyst) => normalizePerson(analyst) === normalizePerson(item.ticket.owner)) ?? item.ticket.owner!;
+      if (portfolio === "implementation" && !isOfficialSupportAnalyst(item.ticket.owner)) return;
+      const key = SUPPORT_ANALYSTS.find((analyst) => normalizePerson(analyst) === normalizePerson(item.ticket.owner)) ?? (item.ticket.owner?.trim() || "Sem responsável");
       const list = map.get(key) ?? [];
       list.push(item);
       map.set(key, list);
     });
 
+    const solutionsByOwner = new Map<string, Ticket[]>();
+    for (const ticket of solutionPeriodTickets) {
+      if (portfolio === "implementation" && !isOfficialSupportAnalyst(ticket.owner)) continue;
+      const key = SUPPORT_ANALYSTS.find(name => normalizePerson(name) === normalizePerson(ticket.owner))
+        ?? (ticket.owner?.trim() || "Sem responsável");
+      if (!map.has(key)) map.set(key, []);
+      if (!solutionsByOwner.has(key)) solutionsByOwner.set(key, []);
+      solutionsByOwner.get(key)!.push(ticket);
+    }
     return Array.from(map.entries())
       .map(([owner, ownerItems]) => {
         const operationallyMeasured = ownerItems.filter((item) =>
@@ -446,9 +468,11 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
           isSupportedServiceCategory(item.ticket.category, item.ticket.cause)
         );
 
-        const ownerTickets = ownerItems.map((item) => item.ticket);
-        const responseOfficial = calculateTimestampSla(ownerTickets, "response");
-        const solutionOfficial = calculateTimestampSla(ownerTickets, "solution");
+        const entries = ownerItems.map((item) => item.ticket);
+        const resolutions = solutionsByOwner.get(owner) ?? [];
+        const ownerTickets = [...new Set([...entries, ...resolutions])];
+        const responseOfficial = calculateTimestampSla(entries, "response");
+        const solutionOfficial = calculateTimestampSla(resolutions, "solution");
         const officialMeasuredIds = new Set([
           ...responseOfficial.measuredTickets,
           ...solutionOfficial.measuredTickets,
@@ -512,9 +536,9 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
 
         return {
           owner,
-          total: ownerItems.length,
+          total: ownerTickets.length,
           measured: officialMeasuredIds.size,
-          excluded: ownerItems.length - officialMeasuredIds.size,
+          excluded: ownerTickets.length - officialMeasuredIds.size,
           firstResponseEligible: firstEvaluated,
           firstResponseRate: firstRate,
           resolutionEligible: resolutionEvaluated,
@@ -523,7 +547,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
           atRisk: atRisk.length,
           score,
 
-          tickets: ownerItems.map((item) => item.ticket),
+          tickets: ownerTickets,
           measuredTickets: ownerTickets.filter((ticket) => officialMeasuredIds.has(ticket.id)),
           firstResponseTickets: responseOfficial.measuredTickets,
           resolutionTickets: solutionOfficial.measuredTickets,
@@ -531,7 +555,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
         };
       })
       .sort((a, b) => b.score - a.score);
-  }, [evaluatedTickets]);
+  }, [evaluatedTickets, solutionPeriodTickets, portfolio]);
 
   const monthlySla = useMemo(
     () => buildMonthlySla(tickets, periodBounds.end),
@@ -539,20 +563,20 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
   );
 
   const trends = useMemo(() => {
-    const groups = new Map<string, Ticket[]>();
-    periodTickets.forEach((ticket) => {
-      const date = formatDayKey(ticket.createdDate);
-      groups.set(date, [...(groups.get(date) ?? []), ticket]);
-    });
-
-    return Array.from(groups.entries())
-      .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
-      .map(([date, dayTickets]) => ({
-        date: formatShortDate(date),
-        firstResponse: calculateTimestampSla(dayTickets, "response").percentage ?? 0,
-        resolution: calculateTimestampSla(dayTickets, "solution").percentage ?? 0,
-      }));
-  }, [periodTickets]);
+    const groups = new Map<string, { entries: Ticket[]; resolutions: Ticket[] }>();
+    const add = (ticket: Ticket, date: string, key: "entries" | "resolutions") => {
+      const day = brasiliaDateKey(new Date(date));
+      if (!groups.has(day)) groups.set(day, { entries: [], resolutions: [] });
+      groups.get(day)![key].push(ticket);
+    };
+    periodTickets.forEach(t => add(t, t.createdDate, "entries"));
+    solutionPeriodTickets.forEach(t => add(t, t.resolvedDate!, "resolutions"));
+    return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([date, group]) => ({
+      date: formatShortDate(date),
+      firstResponse: calculateTimestampSla(group.entries, "response").percentage,
+      resolution: calculateTimestampSla(group.resolutions, "solution").percentage,
+    }));
+  }, [periodTickets, solutionPeriodTickets]);
 
   const firstResponsePie = [
     {
@@ -660,22 +684,35 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
         sx={{ mb: 1.5, borderRadius: 2.5, borderColor: isDark ? "rgba(56,189,248,.20)" : "rgba(30,96,130,.14)", bgcolor: isDark ? "rgba(10,29,48,.64)" : "rgba(255,255,255,.72)" }}
       >
         <strong>SLA do suporte:</strong> usa os prazos e timestamps sincronizados do Movidesk. A 1ª resposta segue as entradas do período; a solução segue os tickets resolvidos no período. Atendimentos
-        sem prazo ou marco de resposta/solução válido não entram no denominador, independentemente da categoria.
+        sem medição ficam fora do cálculo. A solução exclui Adequação, Solicitação de serviço e Pesquisa de satisfação.
         Os prazos calculados em horas úteis são exibidos separadamente como risco operacional.
       </Alert>
 
       <KpiGrid sx={{mb:1.75}}>
-        <PerformanceKpi title="Efetividade" onClick={() => setDrilldown({ title: "Efetividade", tickets: periodTickets.filter((ticket) => ["Resolved", "Closed"].includes(ticket.baseStatus ?? "") && Boolean(ticket.resolvedDate || ticket.closedDate)) })} value={`${operationalSummary.effectiveness}%`} description={`${operationalSummary.completedCohort} concluído(s) da coorte`} accent={rateColor(operationalSummary.effectiveness)} info={{title:"Efetividade",summary:"Percentual da coorte de entradas do período que já alcançou resolução ou fechamento.",calculation:"Tickets resolvidos/fechados ÷ tickets criados no período.",source:"Movidesk",periodRule:"Coorte de tickets criados no período; não confundir com SLA."}} />
-        <PerformanceKpi title="TMR" onClick={() => setDrilldown({ title: "TMR", tickets: periodTickets.filter((ticket) => ["Resolved", "Closed"].includes(ticket.baseStatus ?? "") && Boolean(ticket.resolvedDate || ticket.closedDate) && typeof ticket.lifetimeMinutes === "number" && Number.isFinite(ticket.lifetimeMinutes) && ticket.lifetimeMinutes >= 0) })} value={operationalSummary.avgResolutionMinutes===null?"—":formatServiceMinutes(operationalSummary.avgResolutionMinutes)} description="Tempo médio de resolução" accent={aliareColors.purple} info={{title:"TMR",summary:"Tempo médio de resolução dos tickets resolvidos da coorte selecionada.",calculation:"Média de lifetimeMinutes dos tickets resolvidos/fechados com medição disponível.",source:"Movidesk",periodRule:"Tickets criados no período com tempo de vida medido."}} />
+        {portfolio === "production" && <PerformanceKpi title="Efetividade"
+          value={formatSlaRate(effectiveness?.percentage ?? null)}
+          description={effectiveness ? `${effectiveness.hours.toLocaleString("pt-BR", {maximumFractionDigits: 1})} h de ${effectiveness.available.toLocaleString("pt-BR", {maximumFractionDigits: 1})} h · meta 75%` : "Sem dados de apontamento"}
+          accent={targetColor(effectiveness?.percentage ?? null, 75)}
+          info={{ title: "Efetividade", summary: "Horas apontadas pela equipe, inclusive em tickets internos e de outros clientes.",
+            calculation: "Horas apontadas ÷ horas disponíveis. Base de 8,8 h por pessoa e dia útil com apontamento ou capacidade mensal publicada no PSG.",
+            source: "Movidesk e PSG", periodRule: "Data do apontamento até o último dia completo." }} />}
+        <PerformanceKpi title="Entradas concluídas" onClick={() => setDrilldown({ title: "Entradas concluídas", tickets: periodTickets.filter((ticket) => ["Resolved", "Closed"].includes(ticket.baseStatus ?? "") && Boolean(ticket.resolvedDate || ticket.closedDate)) })} value={`${operationalSummary.effectiveness}%`} description={`${operationalSummary.completedCohort} concluído(s) da coorte`} accent={rateColor(operationalSummary.effectiveness)} info={{title:"Entradas concluídas",summary:"Percentual da coorte de entradas do período que já alcançou resolução ou fechamento.",calculation:"Tickets resolvidos/fechados ÷ tickets criados no período.",source:"Movidesk",periodRule:"Coorte de tickets criados no período; não confundir com SLA."}} />
+        <PerformanceKpi title="TMR" onClick={() => setDrilldown({ title: "TMR", tickets: solutionPeriodTickets.filter((ticket) => typeof ticket.lifetimeMinutes === "number" && Number.isFinite(ticket.lifetimeMinutes) && ticket.lifetimeMinutes >= 0) })} value={operationalSummary.avgResolutionMinutes===null?"—":formatServiceMinutes(operationalSummary.avgResolutionMinutes)} description="Tempo médio de resolução" accent={aliareColors.purple} info={{title:"TMR",summary:"Tempo médio de resolução dos tickets resolvidos da coorte selecionada.",calculation:"Média de lifetimeMinutes dos tickets resolvidos/fechados com medição disponível.",source:"Movidesk",periodRule:"Tickets resolvidos no período com tempo de vida medido."}} />
+        <PerformanceKpi title="Nota CSAT média" value={csat.average?.toLocaleString("pt-BR") ?? "—"}
+          description={csat.measured ? `${csat.measured} avaliações · ${formatSlaRate(csat.percentage)} notas 4–5` : "Sem avaliações no período"}
+          accent={aliareColors.green}
+          info={{ title:"CSAT", summary:"Notas recebidas no período, inclusive em tickets de meses anteriores.",
+            calculation:"Cada avaliação válida conta uma vez. Notas 4 e 5 são positivas.",
+            source:"Pesquisa de satisfação Movidesk", periodRule:"Data da avaliação." }}
+          onClick={() => setDrilldown({ title: "CSAT", tickets: csat.tickets, subtitle: `${csat.measured} avaliações em ${csat.tickets.length} tickets` })} />
       {executiveQuality && <>
-        <PerformanceKpi title="Nota CSAT média" value={executiveQuality.csat.summary.responses ? executiveQuality.csat.summary.average.toLocaleString("pt-BR",{maximumFractionDigits:2}) : "—"} description={`${executiveQuality.csat.summary.responses} resposta(s) · ${executiveQuality.csat.summary.positivePct}% notas 4–5`} accent={aliareColors.green} info={{ title:"CSAT", summary:"Média das avaliações de satisfação vinculadas aos tickets SIMER.", calculation:"Média das notas respondidas; o percentual positivo considera notas 4 e 5.", source:"Pesquisa de Satisfação Movidesk", reference:"MovideskSurveyResponse", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
-        <PerformanceKpi title="OLA Suporte" value={executiveQuality.sla.summary.bugsWithTask ? `${Math.round(executiveQuality.sla.summary.supportWithinOla/executiveQuality.sla.summary.bugsWithTask*1000)/10}%` : "—"} description="Ticket → abertura da Task" accent={aliareColors.info} info={{ title:"OLA Suporte", summary:"Cumprimento do prazo interno da etapa de suporte antes do encaminhamento ao desenvolvimento.", calculation:"Ticket aberto → abertura da Task, conforme meta da prioridade.", source:"Movidesk + Azure DevOps", reference:"Timestamps do Ticket e da Task", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
+        <PerformanceKpi title="OLA Suporte" value={executiveQuality.sla.summary.bugsWithTask ? `${Math.round(executiveQuality.sla.summary.supportWithinOla/executiveQuality.sla.summary.bugsWithTask*1000)/10}%` : "—"} description="Ticket → abertura da Task" accent={aliareColors.info} info={{ title:"OLA Suporte", summary:"Cumprimento do prazo interno da etapa de suporte antes do encaminhamento ao desenvolvimento.", calculation:"Ticket aberto → abertura da Task, conforme meta da prioridade.", source:"Movidesk + Azure DevOps", reference:"Timestamps do Ticket e da Task", periodRule:"Período selecionado." }} onClick={()=>navigate("/coordenacao")} />
         <PerformanceKpi title="OLA Desenvolvimento"
           value={formatSlaCompliance(executiveQuality.sla.summary.factoryWithinOla, executiveQuality.sla.summary.bugsWithTask)}
           description="Tasks abertas e concluídas" accent={aliareColors.green}
-          info={{ title:"OLA Desenvolvimento", summary:"Cumprimento do prazo interno da etapa de desenvolvimento.", calculation:"Da abertura da Task até a conclusão. Para Tasks abertas, considera o tempo até o fim do período.", source:"Azure DevOps", reference:"Timestamps da Task", periodRule:"Visão consolidada dos últimos 180 dias." }}
+          info={{ title:"OLA Desenvolvimento", summary:"Cumprimento do prazo interno da etapa de desenvolvimento.", calculation:"Da abertura da Task até a conclusão. Para Tasks abertas, considera o tempo até o fim do período.", source:"Azure DevOps", reference:"Timestamps da Task", periodRule:"Período selecionado." }}
           onClick={()=>navigate("/coordenacao")} />
-        <PerformanceKpi title="SLA ponta a ponta" value={executiveQuality.sla.summary.concluded ? `${Math.round(executiveQuality.sla.summary.totalWithinSla/executiveQuality.sla.summary.concluded*1000)/10}%` : "—"} description="Suporte + Desenvolvimento" accent={aliareColors.warning} info={{ title:"SLA ponta a ponta", summary:"Cumprimento do prazo total do fluxo dos tickets vinculados ao desenvolvimento.", calculation:"Tempo de Suporte + tempo de Desenvolvimento, conforme meta da prioridade.", source:"Movidesk + Azure DevOps", reference:"Ticket → Task → Concluída", periodRule:"Visão consolidada dos últimos 180 dias." }} onClick={()=>navigate("/coordenacao")} />
+        <PerformanceKpi title="SLA ponta a ponta" value={executiveQuality.sla.summary.concluded ? `${Math.round(executiveQuality.sla.summary.totalWithinSla/executiveQuality.sla.summary.concluded*1000)/10}%` : "—"} description="Suporte + Desenvolvimento" accent={aliareColors.warning} info={{ title:"SLA ponta a ponta", summary:"Cumprimento do prazo total do fluxo dos tickets vinculados ao desenvolvimento.", calculation:"Tempo de Suporte + tempo de Desenvolvimento, conforme meta da prioridade.", source:"Movidesk + Azure DevOps", reference:"Ticket → Task → Concluída", periodRule:"Período selecionado." }} onClick={()=>navigate("/coordenacao")} />
       </>}
       </KpiGrid>
 
@@ -684,7 +721,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
           title="SLA suporte · 1ª resposta"
           value={formatSlaRate(timestampResponseSla.percentage)}
           description={`${timestampResponseSla.within} dentro • ${timestampResponseSla.outside} fora • ${timestampResponseSla.unmeasured} sem medição`}
-          accent={rateColor(timestampResponseSla.percentage ?? 0)}
+          accent={targetColor(timestampResponseSla.percentage, slaTargets.response)}
           info={{
             title: "Primeira resposta",
             summary:
@@ -693,7 +730,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
               "Dentro do prazo ÷ (dentro do prazo + fora do prazo) × 100.",
             source: "Movidesk · timestamps e prazos sincronizados",
             reference:
-              "firstResponseDate ≤ firstResponseDueDate",
+              "slaRealResponseDate ≤ slaResponseDueDate",
             periodRule:
               "Considera os tickets abertos dentro do período selecionado e elegíveis para medição.",
             notes:
@@ -712,7 +749,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
           title="SLA suporte · solução"
           value={formatSlaRate(timestampSolutionSla.percentage)}
           description={`${timestampSolutionSla.within} dentro • ${timestampSolutionSla.outside} fora • ${timestampSolutionSla.unmeasured} sem medição`}
-          accent={rateColor(timestampSolutionSla.percentage ?? 0)}
+          accent={targetColor(timestampSolutionSla.percentage, slaTargets.solution)}
           info={{
             title: "Resolução",
             summary:
@@ -721,9 +758,9 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
               "Dentro do prazo ÷ (dentro do prazo + fora do prazo) × 100.",
             source: "Movidesk · timestamps e prazos sincronizados",
             reference:
-              "resolvedDate/closedDate ≤ dueDate",
+              "resolvedDate ≤ slaSolutionDueDate",
             periodRule:
-              "A população vem dos tickets abertos no período selecionado e elegíveis para medição.",
+              "Resoluções elegíveis no período, inclusive de tickets abertos anteriormente.",
             notes:
               "Registros sem os marcos temporais necessários não entram no denominador.",
           }}
@@ -996,7 +1033,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
                 "Percentual diário de tickets concluídos dentro do prazo entre os tickets concluídos medidos naquele dia.",
               source: "Movidesk + regra operacional do TechLead Hub",
               periodRule:
-                "Agrupa os atendimentos medidos pela data de abertura dentro do período selecionado.",
+                "Agrupa a primeira resposta pela abertura e a solução pela resolução.",
               notes:
                 "Use a tendência para identificar deterioração ou recuperação operacional ao longo do período.",
             }}
@@ -1209,7 +1246,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
                   "Saúde = 35% primeira resposta + 45% resolução + 20% componente de risco por analista.",
                 source: "Movidesk + regra operacional do TechLead Hub",
                 periodRule:
-                  "Considera os tickets abertos no período e atribuídos ao responsável.",
+                  "Considera entradas e resoluções no período pelo responsável atual.",
                 notes:
                   "Os números e taxas são clicáveis para facilitar a análise da coordenação por analista.",
               }}
@@ -1325,7 +1362,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
 
                   <TableCell align="right">
                     <RateChip
-                      value={analyst.firstResponseRate}
+                      target={slaTargets.response} value={analyst.firstResponseRate}
                       empty={analyst.firstResponseEligible === 0}
                       onClick={() =>
                         setDrilldown({
@@ -1338,7 +1375,7 @@ function FilteredPerformance({ portfolio }: { portfolio: Portfolio }) {
 
                   <TableCell align="right">
                     <RateChip
-                      value={analyst.resolutionRate}
+                      target={slaTargets.solution} value={analyst.resolutionRate}
                       empty={analyst.resolutionEligible === 0}
                       onClick={() =>
                         setDrilldown({
@@ -1640,12 +1677,14 @@ function RiskBucket({
 }
 
 function RateChip({
+  target,
   value,
   empty = false,
   onClick,
 }: {
   value: number;
   empty?: boolean;
+  target?: number;
   onClick?: () => void;
 }) {
   if (empty) {
@@ -1660,7 +1699,7 @@ function RateChip({
     );
   }
 
-  const color = rateColor(value);
+  const color = target ? targetColor(value, target) : rateColor(value);
 
   return (
     <Chip
@@ -1813,6 +1852,10 @@ function formatRemainingTime(ticket: Ticket) {
   return formatServiceMinutes(result.resolution.remainingMinutes);
 }
 
+function targetColor(value: number | null, target: number) {
+  return value === null ? aliareColors.info : value >= target ? deadlineColors.within : deadlineColors.overdue;
+}
+
 function rateColor(rate: number) {
   if (rate >= 95) {
     return deadlineColors.within;
@@ -1864,16 +1907,6 @@ function percentage(numerator: number, denominator: number) {
 
 function isOpen(ticket: Ticket) {
   return isOperationallyOpen(ticket);
-}
-
-function formatDayKey(value: string) {
-  const date = new Date(value);
-
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-  ].join("-");
 }
 
 function formatShortDate(value: string) {

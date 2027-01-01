@@ -1,6 +1,8 @@
+export const slaTargets = { response: 75, solution: 97 } as const;
 export type CalculatedSlaKind = "response" | "solution";
 
 export type CalculatedSlaTicket = {
+  supportMetrics?: { resolved: boolean } & Partial<Record<CalculatedSlaKind, "within" | "outside" | "unmeasured" | "excluded">>;
   baseStatus?: string | null;
   status?: string | null;
   canceledDate?: string | null;
@@ -38,6 +40,14 @@ export function calculateTimestampSla<T extends CalculatedSlaTicket>(
   const unmeasuredTickets: T[] = [];
 
   tickets.forEach((ticket) => {
+    const official = ticket.supportMetrics?.[kind];
+    if (official) {
+      if (official === "within") withinTickets.push(ticket);
+      if (official === "outside") outsideTickets.push(ticket);
+      if (official === "unmeasured") unmeasuredTickets.push(ticket);
+      return;
+    }
+    // Contrato original da Implantação e de snapshots anteriores.
     const category = (ticket.category ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
     if (kind === "solution" && ["adequacao", "solicitacao", "solicitacao de servico", "evolucao"].includes(category)) return;
     if (kind === "response" && (ticket.canceledDate || /cancel/i.test(ticket.baseStatus ?? "") || /cancel/i.test(ticket.status ?? ""))) return;

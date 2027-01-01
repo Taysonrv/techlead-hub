@@ -1,3 +1,4 @@
+import { selectableOwner } from "./indicators/filterOptions";
 import { HubToast } from "../components/HubToast";
 import { separateProtocol } from "../utils/drilldownRows";
 import { useAnalysisPortfolio } from "../components/AnalysisPortfolio";
@@ -380,7 +381,7 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
   }, [clientScopedTickets]);
 
   const owners = useMemo(() => Array.from(new Set(
-    clientScopedTickets.map((ticket) => ticket.owner?.trim()).filter((value): value is string => Boolean(value))
+    clientScopedTickets.map((ticket) => ticket.owner?.trim()).filter((value): value is string => !!value && selectableOwner(value))
   )).sort((a, b) => a.localeCompare(b, "pt-BR")), [clientScopedTickets]);
 
   const statuses = useMemo(() => Array.from(new Set(
@@ -453,6 +454,7 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
   }, [scopedTickets]);
   const generalBounds = clientDateBounds(periods.general);
   const tableTickets = openedFor("client-table");
+  const tableResolved = analysisFor("client-table").resolved.currentTickets;
   const tableRange = periods.rangeFor("client-table");
   useEffect(() => setClientsPage(0), [tableRange.startDate, tableRange.endDate, selectedClient, category, owner, status, businessArea, executiveArea]);
 
@@ -511,6 +513,14 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
       }
     );
 
+    const solutions = new Map<string, Ticket[]>();
+    for (const ticket of tableResolved) {
+      const key = ticket.client ?? "Sem cliente";
+      if (!grouped.has(key)) grouped.set(key, []);
+      if (!solutions.has(key)) solutions.set(key, []);
+      solutions.get(key)!.push(ticket);
+    }
+
     const result:
       ClientMetric[] =
       Array.from(
@@ -541,14 +551,7 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
                 "Stopped"
             );
 
-          const resolvedTickets =
-            clientTickets.filter(
-              (ticket) =>
-                ticket.baseStatus ===
-                  "Resolved" ||
-                ticket.baseStatus ===
-                  "Closed"
-            );
+          const resolvedTickets = solutions.get(client) ?? [];
 
           const analysts =
             new Set(
@@ -603,7 +606,7 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
                 b[1] - a[1]
             )[0]?.[0] ?? "—";
 
-          const resolutionTimes = clientTickets
+          const resolutionTimes = resolvedTickets
             .map(ticketResolutionMinutes)
             .filter((value): value is number => value !== null);
 
@@ -706,7 +709,7 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
         );
       }
     );
-  }, [tableTickets]);
+  }, [tableTickets, tableResolved]);
 
   const clientRiskSummary = {
     high: clients.filter(item => item.attentionLevel === "alto").length,
@@ -1061,13 +1064,13 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
         <ExecutiveSection title="Detalhamento operacional e histórico" appearance="neutral"
           subtitle="Encerramentos, categorias e atendimentos que exigem acompanhamento">
           <Box className="clients-closure-summary" sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0,1fr)", md: "minmax(280px,360px) minmax(0,1fr)" }, gap: 2, mb: 2, alignItems: "center" }}>
-            <ExecutiveKpiCard title="Fechados no período" value={closed.length} subtitle="Encerramento administrativo"
-              info="Contagem de tickets pela data de encerramento no Movidesk." footer={periods.control("closed-events", "Fechados no período")}
+            <ExecutiveKpiCard title="Já fechados" value={closed.length} subtitle="Dos resolvidos no período"
+              info="Resolvidos no período que já estão com status Fechado." footer={periods.control("closed-events", "Fechados no período")}
               onClick={() => inspectCard("closed-events", "Fechados no período", closed)} />
             <Box>
               <Typography sx={{ fontWeight: 800, mb: .5 }}>Encerramentos administrativos</Typography>
               <Typography variant="body2" color="text.secondary">
-                {closed.length} atendimento(s) encerrado(s) no intervalo de {formatCoordinationRange(periods.rangeFor("closed-events"))}.
+                {closed.length} atendimento(s) já fechado(s) entre os resolvidos de {formatCoordinationRange(periods.rangeFor("closed-events"))}.
                 {" "}A resolução e o encerramento podem ocorrer em datas diferentes no mesmo chamado.
               </Typography>
             </Box>
@@ -1610,13 +1613,7 @@ function ClientView({source,snapshot,projects}:{source:ClientSource;snapshot:Cli
                           inspectCard("client-table",
                             `${client.client} - Resolvidos`,
 
-                            ticketsOfClient.filter(
-                              (ticket) =>
-                                ticket.baseStatus ===
-                                  "Resolved" ||
-                                ticket.baseStatus ===
-                                  "Closed"
-                            )
+                            tableResolved.filter(t => (t.client ?? "Sem cliente") === client.client)
                           )
                         }
                       />

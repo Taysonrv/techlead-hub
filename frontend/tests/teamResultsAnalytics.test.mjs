@@ -124,3 +124,13 @@ test('barras por responsável usam a mesma escala e detalham os tickets da sele�
  assert.deepEqual(pair.visible[0].byOwner.get('Bia'),[tickets[3]]);
  assert.equal(ownerBreakdown(metrics,[],['Abertos','Resolvidos'],'Resolvidos').visible.length,0);
 });
+test('a operação usa a janela de comparação do painel, inclusive após um mês mais curto',()=>{
+ const ref=new Date('2026-12-31T12:00:00-03:00');
+ const current=teamPeriodRange('month','','',ref);
+ const previous=teamPeriodRange('lastMonth','','',ref);
+ const tickets=[row(1),row(2,{createdDate:'2026-10-31T18:00:00-03:00'})];
+ const results=buildTeamResults(tickets,current.start,current.end,previous);
+ assert.equal(results.comparison.opened,1);
+ assert.equal(localDateKey(results.comparison.previousStart),'2026-11-01');
+ assert.equal(buildTeamResults(tickets,current.start,current.end,null).comparison.available,false);
+});

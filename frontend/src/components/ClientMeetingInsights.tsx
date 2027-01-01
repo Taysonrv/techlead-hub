@@ -1,3 +1,4 @@
+import { slaTargets } from "../utils/timestampSla";
 import { Box, Card, CardContent, Stack, Typography } from "@mui/material";
 import { AssessmentOutlined } from "@mui/icons-material";
 import type { ReactNode } from "react";
@@ -12,9 +13,8 @@ import type { ClientPeriods } from "./ClientPeriodFilter";
 
 const br = (value: number) => value.toLocaleString("pt-BR");
 const percentage = (value: number | null) => value === null ? "N/D" : value.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%";
-const slaAccent = (value: number | null) => value === null ? undefined
-  : value >= 90 ? semanticChartColors.positive
-  : value >= 80 ? semanticChartColors.attention : semanticChartColors.overdue;
+const slaAccent = (value: number | null, target: number) => value === null ? undefined
+  : value >= target ? semanticChartColors.positive : semanticChartColors.overdue;
 
 type Inspect<T> = (key: string, title: string, tickets: T[], detail?: string) => void;
 type Metric<T> = {
@@ -69,10 +69,10 @@ export function ClientMeetingInsights<T extends WeeklyTicket>({ analysisFor, per
   const quality: Metric<T>[] = [
     { key: "response-sla", title: "SLA de 1ª resposta", value: percentage(response.percentage),
       detail: br(response.within) + " de " + br(response.measured) + " no prazo", tickets: response.measuredTickets,
-      info: "Aberturas no intervalo com data de resposta e prazo mensuráveis.", accent: slaAccent(response.percentage) },
+      info: "Aberturas no intervalo com data de resposta e prazo mensuráveis.", accent: slaAccent(response.percentage, slaTargets.response) },
     { key: "solution-sla", title: "SLA de solução", value: percentage(solution.percentage),
       detail: br(solution.within) + " de " + br(solution.measured) + " no prazo", tickets: solution.measuredTickets,
-      info: "Resoluções no intervalo com data de solução e prazo mensuráveis.", accent: slaAccent(solution.percentage) },
+      info: "Resoluções no intervalo com data de solução e prazo mensuráveis.", accent: slaAccent(solution.percentage, slaTargets.solution) },
     { key: "first-contact", title: "Resolução no primeiro contato", value: percentage(firstCall.percentage),
       detail: br(firstCall.count) + " de " + br(firstCall.measured) + " resolvidos com marcação", tickets: firstCall.tickets,
       info: "Proporção das resoluções do período marcadas como primeiro contato pelo Movidesk." },

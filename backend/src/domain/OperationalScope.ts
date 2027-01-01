@@ -1,3 +1,4 @@
+import { norm } from "./SupportMetrics";
 import type {
   Prisma,
 } from "@prisma/client";
@@ -322,7 +323,69 @@ export function portfolioTicketScope(phase: PortfolioSelection): Prisma.TicketWh
   };
 }
 
+const supportLabels = ["Bom Jesus", "COAP", "COMAG", "Coperama"];
+export function supportLabel(value: string | null) {
+  const canonical = resolveSimerClient(value);
+  if (!canonical) return value?.trim() ?? "";
+  const index = originalProduction.findIndex(name => name === canonical);
+  return supportLabels[index] ?? canonical;
+}
+
+export function supportCustomers() {
+  // Sem lista explícita, a virada de carteira cadastrada pelo Hub continua válida.
+  const configured = process.env.INDICATORS_CLIENTS?.split(";").map(name => name.trim()).filter(Boolean);
+  const clients = (configured ?? PRODUCTION_CLIENTS).filter(name => !resolveSimerClient(name) || resolveProductionClient(name));
+  return new Map(clients.map(name => [norm(supportLabel(name)), supportLabel(name)]));
+}
+
+const coordinators = [SUPPORT_COORDINATOR, "WELLINGTON GOLD"];
+const coordinationException = 839948;
+const teamPrefix = "SUPORTE SIMER";
+const excludedTeams = ["INSUMOS", "IMPLANTA"];
+export function supportCustomer(t: {
+  client: string | null; createdDate: Date; ticketType: number | null; ownerTeam: string | null;
+  owner: string | null; isDeleted: boolean; movideskId: number;
+}, customers: Map<string, string>) {
+  const team = norm(t.ownerTeam);
+  const customer = customers.get(norm(supportLabel(t.client)));
+  const start = productionStartForClient(t.client ?? "");
+  if (!customer || t.isDeleted || t.ticketType !== 2 || (start && t.createdDate < start) ||
+      !team.startsWith(teamPrefix) || excludedTeams.some(word => team.includes(word))) return null;
+  if (team.includes("COORDENACAO") && coordinators.includes(norm(t.owner)) &&
+      t.movideskId !== coordinationException) return null;
+  return customer;
+}
+
+function supportWhere(includeDeleted: boolean): Prisma.TicketWhereInput {
+  const customers = supportCustomers();
+  const names = [...new Set([...customers.values(), ...SIMER_CLIENT_SCOPE_NAMES.filter(n => customers.has(norm(supportLabel(n))))])];
+  const groups: Prisma.TicketWhereInput[] = [
+    { client: { in: names.filter(n => !productionStartForClient(n)), mode: "insensitive" } },
+  ];
+  for (const [client, date] of starts) {
+    if (customers.has(norm(supportLabel(client)))) groups.push({
+      client: { in: portfolioNames(client), mode: "insensitive" }, createdDate: { gte: date },
+    });
+  }
+  const contains = (word: string): Prisma.TicketWhereInput => ({ ownerTeam: { contains: word, mode: "insensitive" } });
+  return {
+    ...(includeDeleted ? {} : { isDeleted: false }), ticketType: 2,
+    ownerTeam: { startsWith: teamPrefix, mode: "insensitive" },
+    AND: [
+      { OR: groups },
+      { NOT: { OR: excludedTeams.map(contains) } },
+      // SQL NOT IN não inclui NULL. Um chamado sem responsável continua elegível.
+      { OR: [{ movideskId: coordinationException }, { owner: null },
+        { NOT: { owner: { in: coordinators, mode: "insensitive" } } },
+        { NOT: { OR: ["COORDENAÇÃO", "COORDENACAO", "COORDENAÇAO", "COORDENACÃO"].map(contains) } }] },
+    ],
+  };
+}
+
 export function movideskDashboardScope(phase: PortfolioSelection = "production", includeDeleted = false): Prisma.TicketWhereInput {
+  if (phase === "production") return supportWhere(includeDeleted);
+  if (phase === "all") return { OR: [supportWhere(includeDeleted), movideskDashboardScope("implementation", includeDeleted)] };
+  // A carteira de implantação preserva o conjunto de equipes e a salvaguarda originais.
   const responsibility: Prisma.TicketWhereInput = { OR: [
     { ownerTeam: { in: indicatorTeams, mode: "insensitive" } },
     { ownerTeam: { in: coordinationTeams, mode: "insensitive" },

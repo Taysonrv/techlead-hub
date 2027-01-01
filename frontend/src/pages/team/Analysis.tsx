@@ -63,7 +63,7 @@ export function Quality({ results, inspect }: Props) {
     { id: "response-sla", title: "SLA de primeira resposta", sla: responseSla, base: opened,
       subtitle: "Abertos no período", info: "Compara o primeiro retorno com o prazo de resposta. Exclui cancelados." },
     { id: "solution-sla", title: "SLA de solução", sla: solutionSla, base: resolved,
-      subtitle: "Resolvidos no período", info: "Compara a resolução com o vencimento. Exclui adequações, evoluções e solicitações conforme a regra do Dashboard." },
+      subtitle: "Resolvidos no período", info: "Compara a resolução com o vencimento. No Suporte, exclui Adequação, Solicitação de serviço e Pesquisa de satisfação." },
   ];
   return <Box sx={{ ...columns, gridTemplateColumns: { xs: "minmax(0,1fr)", lg: "repeat(3, minmax(0,1fr))" } }}>
     {metrics.map(({ id, title, subtitle, sla, base, info }) => {
@@ -108,7 +108,7 @@ export function TeamAnalysis({ results, inspect, scope, range, selected, onSelec
   });
   const rows = [
     { name: "Seleção", bounds: range, entries: opened, resolved, closed },
-    { name: "Comparação", bounds: { start: comparison.previousStart, end: comparison.previousEnd }, ...previous },
+    ...(comparison.available ? [{ name: "Comparação", bounds: { start: comparison.previousStart, end: comparison.previousEnd }, ...previous }] : []),
     ...windows.filter((w, index) => +w.bounds.start !== +range.start && windows.findIndex(entry => +entry.bounds.start === +w.bounds.start) === index),
   ];
   const cell = (label: string, items: Ticket[]) => <TableCell key={label} align="right" sx={{ whiteSpace: "nowrap" }}>

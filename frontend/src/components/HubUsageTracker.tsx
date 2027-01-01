@@ -6,7 +6,7 @@ import { canAccessRoutine } from "../utils/routineAccess";
 
 const PATH_PERMISSIONS: Readonly<Record<string, string | null>> = {
   "/visao-operacional": "dashboard",
-  "/visao-operacional/resultados-equipe": "dashboard",
+  "/visao-operacional/indicadores": "management",
   "/visao-operacional/desempenho": "performance",
   "/operacao/tickets": "tickets",
   "/operacao/minha-operacao": "my-operation",
