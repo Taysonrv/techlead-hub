@@ -16,7 +16,12 @@ export function HoverHint() {
       if (event.pointerType === "touch" || !(event.target instanceof Element)) return;
       const target = event.target.closest<HTMLElement>("[data-hint]");
       const text = target?.dataset.hint;
-      if (!target || !text || (target.tagName === "TD" && target.scrollWidth <= target.clientWidth)) return;
+      if (
+        !target ||
+        !text ||
+        (target.tagName === "TD" && target.textContent === text && target.scrollWidth <= target.clientWidth)
+      )
+        return;
       const { clientX: x, clientY: y } = event;
       timer = window.setTimeout(() => {
         if (!target.isConnected || !target.matches(":hover")) return;

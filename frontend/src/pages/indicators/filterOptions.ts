@@ -63,3 +63,24 @@ export function operationalRows<
 export function matches(row: Dimensions, filters: Options) {
   return dimensions.every((k) => !filters[k].length || filters[k].includes(row[k]));
 }
+
+// Nomes abreviados servem só para leitura. Agrupamento e seleção usam sempre o valor original.
+export function personLabels(names: string[]) {
+  const labels = new Map<string, string>();
+  const counts = new Map<string, number>();
+  for (const name of new Set(names)) {
+    const parts = name.trim().split(/\s+/);
+    const short = parts.length > 2 ? parts[0] + " " + parts.at(-1) : name;
+    const label =
+      short === short.toUpperCase()
+        ? short.toLocaleLowerCase("pt-BR").replace(/(^|[\s-])\p{L}/gu, (c) => c.toLocaleUpperCase("pt-BR"))
+        : short;
+    const key = normalizeLabel(label);
+    labels.set(name, label);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (const [name, label] of labels) {
+    if (counts.get(normalizeLabel(label))! > 1) labels.set(name, name);
+  }
+  return labels;
+}

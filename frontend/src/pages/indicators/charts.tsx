@@ -1,3 +1,4 @@
+import { personLabels } from "./filterOptions";
 import { useContext, useId, type ReactNode, type CSSProperties } from "react";
 import {
   group,
@@ -128,16 +129,15 @@ export function Columns({ groups, stack = false }: { groups: Category[]; stack?:
   const unit = 10 ** Math.floor(Math.log10(highest / 4));
   const tick = Math.max(1, Math.ceil(highest / (unit * 4)) * unit);
   const top = tick * Math.ceil(highest / tick);
+  const people = !stack && groups[0]?.parts.length > 2 ? personLabels(groups.map((g) => g.name)) : undefined;
   if (!groups.length) return <div className="si-empty">Sem registros no período</div>;
+  const columnWidth = people ? 104 : stack || groups[0].parts.length === 1 ? 29 : 54;
   return (
     <div className="si-plot">
       <div
         className="si-columns"
         style={{
-          minWidth:
-            groups.length *
-              (groups[0].parts.length > 2 && !stack ? 114 : stack || groups[0].parts.length === 1 ? 29 : 54) +
-            8,
+          minWidth: columnWidth === 29 && groups.length <= 12 ? 0 : groups.length * columnWidth + 8,
         }}
       >
         {Array.from({ length: Math.round(top / tick) + 1 }, (_, i) => (
@@ -180,7 +180,9 @@ export function Columns({ groups, stack = false }: { groups: Category[]; stack?:
                   {nf(total.length)}
                 </Pick>
               )}
-              <small>{name}</small>
+              <small data-hint={name} aria-label={name}>
+                {people?.get(name) ?? name}
+              </small>
             </div>
           );
         })}
@@ -223,7 +225,7 @@ export function Area({
   const color = field === "aging" ? ageColors[2] : blue;
   return (
     <div className="si-plot">
-      <div className="si-area" style={{ minWidth: points.length * 30 }}>
+      <div className="si-area" style={{ minWidth: points.length <= 12 ? 0 : points.length * 38 }}>
         {[0, 1, 2, 3, 4].map((i) => (
           <div className="si-gridline" key={i} style={{ bottom: i * 25 + "%" }}>
             <span>{Number((min + ((max - min) * i) / 4).toFixed(1)).toLocaleString("pt-BR")}%</span>
@@ -264,6 +266,7 @@ export function Area({
             name={label(p.range) + " · " + pct(v)}
             range={p.range}
             className="si-point"
+            title={label(p.range) + " · " + pct(v)}
             style={{ left: x(i) + "%", top: y(v) + "%", backgroundColor: color }}
           >
             <span>{pct(v)}</span>
@@ -324,6 +327,7 @@ export function Breakdown({
   const data = hours && field === "responsavel" ? byAuthor(rows) : group(rows, field);
   const value = (r: Row[]) => (hours ? minutes(r) / 60 : r.length);
   if (hours) data.sort((a, b) => value(b[1]) - value(a[1]));
+  const people = field === "responsavel" ? personLabels(data.map(([key]) => key)) : undefined;
   const max = value(data[0]?.[1] ?? []) || 1;
   const heading =
     field === "responsavel"
@@ -334,7 +338,7 @@ export function Breakdown({
         ? "Por cliente"
         : "Por categoria";
   return (
-    <div className={"si-break " + (compact ? "compact" : "")}>
+    <div className={"si-break " + (compact ? "compact" : "")} data-field={field}>
       {compact && <strong>{heading}</strong>}
       {data.map(([key, r]) => {
         const base = heading + " · " + key;
@@ -358,12 +362,17 @@ export function Breakdown({
         return (
           <div className="si-bar" key={key}>
             <Pick name={base} rows={r} title={key}>
-              {key}
+              {people?.get(key) ?? key}
             </Pick>
             {parts.length ? (
               <Segments parts={parts} total={max} base={base} />
             ) : (
-              <Pick name={base} rows={r} className="si-track">
+              <Pick
+                name={base}
+                rows={r}
+                className="si-track"
+                title={base + " · " + nf(value(r), hours ? 1 : 0) + (hours ? " h" : "")}
+              >
                 <i style={{ width: (100 * value(r)) / max + "%", background: kind === "done" ? teal : blue }} />
               </Pick>
             )}

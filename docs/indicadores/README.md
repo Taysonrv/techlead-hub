@@ -20,6 +20,13 @@ As cinco seções usam a consulta de atendimentos públicos da carteira operacio
 
 O backlog oficial reconstrói a posição do último dia selecionado. O backlog operacional mostra chamados ativos na última consulta, ainda que tenham sido abertos antes da seleção. As medições de qualidade operacionais continuam seguindo a regra da carteira e podem divergir dos indicadores oficiais.
 
+## Consulta na tela expandida
+
+- **Ampliar lista** oculta os gráficos temporariamente. **Mostrar gráficos** retorna ao quadro com o mesmo recorte, pesquisa e ordenação.
+- No quadro e na lista, nomes longos são abreviados para leitura. Se houver coincidência de primeiro e último nome na mesma lista, os nomes originais são mantidos. Passe o mouse para conferir o nome completo. A pesquisa, os agrupamentos e a exportação usam os nomes originais.
+- No Backlog, a tabela identifica o dia da posição. Ao selecionar um valor no Backlog ou no celular, a lista fica logo abaixo dos filtros. Nos demais quadros, em monitor, a tabela tem rolagem independente.
+- Para investigar diferenças em relação ao pacote, confira a posição do Movidesk e exporte a lista sem termos de pesquisa e sem seleção de gráfico. Compare pelo número do ticket e pela coluna correspondente ao movimento no CSV. A referência é uma fotografia de 31/12/2026 às 08h56. A carteira atual pode conter aberturas posteriores e trocas de equipe.
+
 ## Dados e cobertura
 
 O endpoint de leitura `GET /api/support-indicators` usa o banco já sincronizado pelo Hub. Não requer migração. O botão de atualização relê o banco. A posição vem da última importação bem-sucedida da API do Movidesk. Na ausência dela, a tela sinaliza o uso da última importação local. A data civil segue Brasília.
@@ -48,13 +55,13 @@ Se o Vite escolher outra porta, ajuste `VITE_PORT`. A conferência carrega a ref
 | Critério | Evidência local |
 | --- | --- |
 | 1 e 2. Totais e filtros | Dez cenários de referência, incluindo cliente, equipe e combinação. Conferência por ticket em novembro e dezembro. |
-| 3. Seleções | Teste de 696 seleções nos 11 quadros. Em SLA de Solução, **Fora do prazo** retorna 19 registros de 173. |
+| 3. Seleções | Teste de 696 seleções nos 11 quadros, incluindo ida e volta da lista ampliada com pesquisa ativa. Em SLA de Solução, **Fora do prazo** retorna 19 registros de 173. |
 | 4. Somas | Soma por agente, total por faixa e posse de Suporte e cliente conferidos nos cenários. |
 | 5. Escopo | Testes de domínio para exclusões, transições de status e exceções. Ticket interno contribui apenas nas horas. |
 | 6. Períodos | Testes dos dez períodos, dia útil, limites e comparações. |
 | 7. Retorno | X e Esc, preservação do período e do cliente, limpeza seletiva. |
 | 8. Volume | Consulta anual de 4.096 movimentos, rolagem até a última linha e inversão da ordem. |
-| 9. Layout | Componente verificado no Chromium a 1920 × 1080, 1366 × 768 e 390 × 844 nos temas do Hub. Conferir também no aplicativo instalado. |
+| 9. Layout | O teste de cliques verifica a altura da tabela e a largura da página nos 11 quadros a 1920 × 1080, 1366 × 768 e 390 × 844. A revisão com nomes longos também incluiu 1536 × 695 e 1024 × 640 no Chromium. Conferir também no aplicativo instalado. |
 | 10. Homologação | Pendente de validação lado a lado com a Coordenação e definição de visibilidade nominal antes da liberação. |
 
 ### Contagem esperada e obtida na base de conferência

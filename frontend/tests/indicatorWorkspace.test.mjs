@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   indicatorOptions,
   operationalRows,
+  personLabels,
   matches,
   selectableOwner,
 } from "../src/pages/indicators/filterOptions.ts";
@@ -41,4 +42,20 @@ test("semanas parciais comparam os mesmos dias e a semana passada termina no dom
   assert.deepEqual(ranges("week").previous, { from: "2026-12-21", to: "2026-12-24" });
   assert.deepEqual(ranges("lastWeek").current, { from: "2026-12-21", to: "2026-12-27" });
   assert.deepEqual(ranges("mes").previous, { from: "2026-11-01", to: "2026-11-30" });
+});
+
+test("nomes curtos preservam acentos e distinguem pessoas com mesmo nome e sobrenome", () => {
+  const names = [
+    "JOÃO DE SÁ",
+    "Ana Luiza Costa",
+    "Ana Maria Costa",
+    "Agente 01",
+    "Sem responsável",
+    "JOÃO DE SÁ",
+  ];
+  const labels = personLabels(names);
+  assert.deepEqual(
+    [...labels.values()],
+    ["João Sá", "Ana Luiza Costa", "Ana Maria Costa", "Agente 01", "Sem responsável"],
+  );
 });

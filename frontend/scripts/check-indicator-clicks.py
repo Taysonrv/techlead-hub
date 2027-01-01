@@ -69,6 +69,14 @@ def check(page):
             expect(zoom.locator("tbody tr[aria-rowindex] td:nth-child(3)").first).to_have_text("Fora do prazo")
             zoom.get_by_label("Pesquisar na lista").fill("coap")
             expect(count).to_have_attribute("data-rows", "6")
+            initial_height = zoom.locator(".si-scroll").bounding_box()["height"]
+            zoom.get_by_label("Ampliar lista").click()
+            expect(zoom.locator(".si-deep")).to_be_hidden()
+            assert zoom.locator(".si-scroll").bounding_box()["height"] > initial_height
+            expect(count).to_have_attribute("data-rows", "6")
+            zoom.get_by_label("Mostrar gráficos").click()
+            expect(zoom.locator(".si-deep")).to_be_visible()
+            expect(count).to_have_attribute("data-rows", "6")
             with page.expect_download() as download:
                 zoom.locator(".si-download").click()
             assert download.value.suggested_filename.endswith(".xls")
@@ -79,6 +87,23 @@ def check(page):
         page.keyboard.press("Escape")
         expect(zoom).to_have_count(0)
     print("Seleções verificadas", checks)
+    for width, height in [(1920, 1080), (390, 844), (1366, 768)]:
+        page.set_viewport_size({"width": width, "height": height})
+        for i in range(len(TOTALS)):
+            expand.nth(i).click()
+            expect(count).to_have_attribute("data-rows", str(TOTALS[i]))
+            sizes = zoom.evaluate("""el => {
+              const list = el.querySelector('.si-scroll')
+              const dims = el.querySelectorAll('.si-break.compact[data-field="responsavel"] .si-bar')
+              return [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight,
+                      list.clientHeight, Math.max(0, ...Array.from(dims, d => d.clientHeight))]
+            }""")
+            assert sizes[0] <= 1 and sizes[2] > 80 and sizes[3] < 30, (width, i, sizes)
+            if width >= 900 and i != 2:
+                assert sizes[1] <= 1, (width, i, sizes)
+            zoom.locator(".si-close").click()
+            expect(zoom).to_have_count(0)
+        print("Dimensões verificadas", width, height)
     page.locator(".si-toolbar select").first.select_option("ano")
     expand.nth(3).click()
     rows = int(count.get_attribute("data-rows"))

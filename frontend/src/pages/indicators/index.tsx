@@ -43,6 +43,7 @@ function Dashboard({
 }) {
   const dark = useTheme().palette.mode === "dark";
 
+  const [listOnly, setListOnly] = useState(false);
   const [zoom, setZoom] = useState<Card | null>(null);
   const [selection, setSelection] = useState<Selection>();
   const [steps, setSteps] = useState<Partial<Record<Card, Step>>>({});
@@ -54,6 +55,7 @@ function Dashboard({
   const cards = [...volume, ...quality];
   const zoomIndex = zoom ? cards.indexOf(zoom) : -1;
   function navigateCard(index: number) {
+    setListOnly(false);
     setSelection(undefined);
     setZoom(cards[index]);
     if (table.current?.parentElement) table.current.parentElement.scrollTop = 0;
@@ -71,6 +73,7 @@ function Dashboard({
   };
   const reset = () => {
     setSelection(undefined);
+    setListOnly(false);
     setZoom(null);
     requestAnimationFrame(() => origin.current?.focus({ preventScroll: true }));
   };
@@ -83,7 +86,14 @@ function Dashboard({
           {label(current)}
           {previous && ". Comparação com " + label(previous)}.
         </small>
-        {!full && (
+        {full ? (
+          <small
+            className="si-position"
+            data-hint={"Movidesk, posição de " + date(today) + " às " + feed.position.slice(11, 16)}
+          >
+            <ScheduleRounded fontSize="inherit" /> {date(today)} às {feed.position.slice(11, 16)}
+          </small>
+        ) : (
           <div className="si-fresh">
             <small>
               <ScheduleRounded fontSize="inherit" /> Movidesk, posição de {date(today)} às{" "}
@@ -139,8 +149,14 @@ function Dashboard({
         setZoom(card);
       }
       setSelection(value && value.name !== selection?.name ? value : undefined);
-      if (card === "back" && value)
-        requestAnimationFrame(() => table.current?.scrollIntoView({ block: "start" }));
+      if (value && (card === "back" || window.matchMedia("(max-width: 899px)").matches)) {
+        requestAnimationFrame(() => {
+          const root = table.current?.parentElement;
+          if (!root || !table.current) return;
+          const top = root.querySelector(".si-toolbar")!.getBoundingClientRect().bottom;
+          root.scrollTop += table.current.getBoundingClientRect().top - top - 8;
+        });
+      }
     };
     return (
       <Scope.Provider
@@ -189,7 +205,11 @@ function Dashboard({
         aria-label="Indicador expandido"
       >
         {zoom && (
-          <div className={style + " si-zoom " + (zoom === "back" ? "si-backpage" : "")}>
+          <div
+            className={
+              style + " si-zoom " + (zoom === "back" ? "si-backpage" : "") + (listOnly ? " si-list-only" : "")
+            }
+          >
             <HoverHint />
             {band(true)}
             {panel(zoom, true)}
@@ -201,6 +221,11 @@ function Dashboard({
                 s={s}
                 kind={selection?.kind ?? metric(zoom)}
                 selection={selection}
+                listOnly={listOnly}
+                toggleList={() => {
+                  setListOnly(!listOnly);
+                  table.current?.parentElement?.scrollTo({ top: 0 });
+                }}
                 clear={() => setSelection(undefined)}
               />
             </div>
